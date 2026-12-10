@@ -135,3 +135,37 @@ nav.top { display:flex; gap:1rem; margin-right:auto; margin-left:2rem; }
 .decision .reject { background:#b91c1c; }
 .decision blockquote { margin:.5rem 0; padding:.4rem .75rem; border-left:3px solid var(--line); color:#374151; }
 @media (max-width: 1000px) { .spec-page { grid-template-columns:1fr; } .decision { position:static; } }
+
+/* Agent settings */
+.form .row { display:flex; gap:1rem; flex-wrap:wrap; }
+.form .row .grow { flex:1; min-width:12rem; }
+.form .row .narrow { width:10rem; }
+.kind { font-size:.75rem; font-weight:600; border-radius:999px; padding:.1rem .55rem; }
+.kind-prompt { background:#e0e7ff; color:#3730a3; }
+.kind-workspace { background:#f3e8ff; color:#6b21a8; }
+
+/* Settings tabs and checkpoints */
+.tabs { display:flex; gap:.25rem; border-bottom:1px solid var(--line); margin:0 0 1rem; }
+.tabs a { padding:.5rem .9rem; text-decoration:none; color:var(--muted); border-bottom:2px solid transparent; margin-bottom:-1px; }
+.tabs a.active { color:var(--fg); border-bottom-color:var(--accent); font-weight:600; }
+.stage { max-width:60rem; }
+.checkpoint { padding:.75rem 1rem; margin-bottom:.6rem; }
+.checkpoint p { margin:.3rem 0; }
+.cp-head { display:flex; align-items:center; gap:.75rem; flex-wrap:wrap; }
+.cp-head h3 { margin:0; font-size:1rem; }
+.cp-mode { margin-left:auto; display:flex; gap:1rem; }
+.cp-mode label { cursor:pointer; }
+.checkpoint[data-mode="auto"] { border-left:4px solid #15803d; }
+.checkpoint[data-mode="human"] { border-left:4px solid #b45309; }
+.cp-warning { display:none; color:#b91c1c; }
+.checkpoint[data-mode="auto"] .cp-warning { display:block; }
+
+/* Jobs */
+.implementation { margin-top:1rem; }
+.pill-job-queued { background:#e5e7eb; color:#374151; }
+.pill-job-running { background:#dbeafe; color:#1e40af; }
+.pill-job-done { background:#dcfce7; color:#166534; }
+.pill-job-failed { background:#fee2e2; color:#991b1b; }
+.pill-job-cancelled { background:#f3f4f6; color:#6b7280; }
+table.facts th { text-align:left; padding:.2rem 1rem .2rem 0; color:var(--muted); font-weight:500; vertical-align:top; }
+pre.log { background:#0f172a; color:#e2e8f0; padding:.75rem 1rem; border-radius:6px; overflow:auto; max-height:36rem; white-space:pre-wrap; font-size:.8rem; }

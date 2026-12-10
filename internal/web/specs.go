@@ -80,6 +80,11 @@ func (s *Server) implementModule(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
 	}
+	var busy store.AgentBusyError
+	if errors.As(err, &busy) {
+		s.renderPlanning(w, r, p, busy.Error())
+		return
+	}
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -89,7 +94,9 @@ func (s *Server) implementModule(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		if err := specwriter.Run(ctx, s.store, client, agent, p.ID, runID, m, prompt); err != nil {
 			log.Printf("spec run %d (project %d, module %s): %v", runID, p.ID, m.Key, err)
+			return
 		}
+		s.autoStart(ctx, p.ID, m.Key) // specs may have been approved automatically
 	}()
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
@@ -147,7 +154,43 @@ func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.render(w, "spec", map[string]any{"Project": p, "Spec": sp, "HTML": s.renderHTML(sp.BodyMD)})
+	ctx := r.Context()
+	jobs, err := s.store.SpecJobs(ctx, p.ID, sp.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	// Another spec of the same module may be the module's active job.
+	var moduleJob store.Job
+	all, err := s.store.Jobs(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	for _, j := range all {
+		if j.ModuleKey == sp.ModuleKey && j.Active() {
+			moduleJob = j
+		}
+	}
+	repos, err := s.store.Repositories(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	var usable []store.Repository
+	for _, repo := range repos {
+		if repo.LocalPath != "" {
+			usable = append(usable, repo)
+		}
+	}
+	startCoding, err := s.store.Checkpoint(ctx, "start_coding")
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "spec", map[string]any{"Project": p, "Spec": sp, "HTML": s.renderHTML(sp.BodyMD),
+		"Jobs": jobs, "ModuleJob": moduleJob, "Repos": usable, "AutoStart": startCoding.IsAuto(),
+		"CanStart": s.opts.Orchestrator != nil})
 }
 
 // decideSpec approves or rejects a spec (form: decision, note), then returns
@@ -171,6 +214,9 @@ func (s *Server) decideSpec(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fail(w, err)
 		return
+	}
+	if r.PostFormValue("decision") == store.SpecApproved {
+		s.autoStart(r.Context(), p.ID, sp.ModuleKey)
 	}
 	http.Redirect(w, r, specsURL(p.ID), http.StatusSeeOther)
 }

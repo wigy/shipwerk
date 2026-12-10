@@ -13,7 +13,8 @@
   </div>
   <p class="muted">The {{.Agent.Name}} agent turns the vision into modules and their relations, and asks questions where it needs more information.
     Choose <strong>Implement</strong> on a module to have specs written for it.</p>
-  <p><a href="/projects/{{.Project.ID}}/specs">Specs</a>{{if .Waiting}} <span class="badge">{{.Waiting}} waiting for approval</span>{{end}}</p>
+  <p><a href="/projects/{{.Project.ID}}/specs">Specs</a>{{if .Waiting}} <span class="badge">{{.Waiting}} waiting for approval</span>{{end}}
+    · <a href="/projects/{{.Project.ID}}/jobs">Jobs</a>{{if .ActiveJobs}} <span class="badge">{{.ActiveJobs}} active</span>{{end}}</p>
 </section>
 {{range .Lists}}{{$kind := .Kind}}
 <section class="items" id="{{.Kind.Key}}">

@@ -73,17 +73,33 @@ type APIError struct {
 
 func (e APIError) Error() string { return e.Type + ": " + e.Message }
 
-// Provider is a selectable model backend.
+// Provider is a selectable model backend. Kind matches the agent kinds in
+// store: "prompt" providers answer Messages API requests; "workspace"
+// providers run an agent with tools inside a git worktree.
 type Provider struct {
 	Key   string
 	Label string
+	Kind  string
 	Note  string
 }
 
 // Providers lists the backends offered in configuration.
 var Providers = []Provider{
-	{Key: "local-dev", Label: "Local development",
+	{Key: "local-dev", Label: "Local development", Kind: "prompt",
 		Note: "Serves the Messages API from this server by running the claude CLI in an isolated temporary directory. For development only."},
+	{Key: "claude-code", Label: "Claude Code (local CLI)", Kind: "workspace",
+		Note: "Runs the claude CLI headlessly inside the job's git worktree, with file and command tools limited to it. Uses your Claude account."},
+}
+
+// ProvidersFor lists the providers usable by agents of the given kind.
+func ProvidersFor(kind string) []Provider {
+	var out []Provider
+	for _, p := range Providers {
+		if p.Kind == kind {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func ProviderByKey(key string) (Provider, bool) {

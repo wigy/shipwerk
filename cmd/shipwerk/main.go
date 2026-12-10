@@ -7,11 +7,15 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/wigy/shipwerk/internal/llm/localdev"
+	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/store"
 	"github.com/wigy/shipwerk/internal/web"
 )
@@ -20,6 +24,7 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "listen address")
 	dbPath := flag.String("db", "shipwerk.db", "SQLite database file")
 	actorName := flag.String("actor", "wigy", "actor all input is attributed to (no login yet)")
+	worktrees := flag.String("worktrees", "~/.local/share/shipwerk/worktrees", "directory for coding jobs' git worktrees")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -34,6 +39,18 @@ func main() {
 	if err := st.FailStaleRuns(ctx); err != nil {
 		log.Fatal(err)
 	}
+	if err := st.FailStaleJobs(ctx); err != nil {
+		log.Fatal(err)
+	}
+	root := *worktrees
+	if rest, ok := strings.CutPrefix(root, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			log.Fatal(err)
+		}
+		root = filepath.Join(home, rest)
+	}
+	orch := orchestrator.New(st, root)
 	actor, err := st.ActorByName(ctx, *actorName)
 	if err != nil {
 		log.Fatalf("actor %q: %v", *actorName, err)
@@ -46,6 +63,7 @@ func main() {
 	srv, err := web.New(st, actor, web.Options{
 		LocalLLM:        localdev.New(2),
 		LocalLLMBaseURL: localBase + "/local-llm",
+		Orchestrator:    orch,
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -56,7 +74,9 @@ func main() {
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		hs.Shutdown(shutdown)
+		orch.Shutdown(shutdown)
 	}()
+	orch.Dispatch(ctx) // jobs left queued by the previous process
 	log.Printf("shipwerk on http://%s (acting as %s, db %s)", *addr, actor.Name, *dbPath)
 	if err := hs.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatal(err)

@@ -18,6 +18,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 
+	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/planner"
 	"github.com/wigy/shipwerk/internal/store"
 )
@@ -37,6 +38,8 @@ type Options struct {
 	// LocalLLMBaseURL is how this server reaches itself, e.g.
 	// http://127.0.0.1:8080/local-llm.
 	LocalLLMBaseURL string
+	// Orchestrator runs coding jobs; nil disables starting them.
+	Orchestrator *orchestrator.Orchestrator
 }
 
 type Server struct {
@@ -64,7 +67,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"mul":  func(a, b any) float64 { return num(a) * num(b) },
 		"half": func(a any) float64 { return num(a) / 2 },
 	}
-	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec"} {
+	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
@@ -92,12 +95,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}/specs", s.specsPage)
 	mux.HandleFunc("GET /projects/{id}/specs/{spec}", s.specPage)
 	mux.HandleFunc("POST /projects/{id}/specs/{spec}/decision", s.decideSpec)
+	mux.HandleFunc("POST /projects/{id}/specs/{spec}/jobs", s.startJob)
+	mux.HandleFunc("GET /projects/{id}/jobs", s.jobsPage)
+	mux.HandleFunc("GET /projects/{id}/jobs/{job}", s.jobPage)
+	mux.HandleFunc("POST /projects/{id}/jobs/{job}/cancel", s.cancelJob)
 	s.itemRoutes(mux)
 	mux.HandleFunc("GET /projects/{id}/settings", s.projectSettings)
 	mux.HandleFunc("POST /projects/{id}/repositories", s.addRepository)
 	mux.HandleFunc("PUT /projects/{id}/repositories/{repo}", s.saveRepository)
 	mux.HandleFunc("POST /projects/{id}/repositories/{repo}/delete", s.deleteRepository)
 	mux.HandleFunc("GET /settings", s.settings)
+	mux.HandleFunc("GET /settings/checkpoints", s.checkpointsPage)
+	mux.HandleFunc("PUT /settings/checkpoints/{key}", s.saveCheckpoint)
 	mux.HandleFunc("POST /settings/agents/{key}", s.saveAgent)
 	mux.HandleFunc("POST /settings/agents/{key}/test", s.testAgent)
 	if s.opts.LocalLLM != nil {
@@ -186,8 +195,19 @@ func (s *Server) project(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	jobs, err := s.store.Jobs(r.Context(), p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	active := 0
+	for _, j := range jobs {
+		if j.Active() {
+			active++
+		}
+	}
 	s.render(w, "project", map[string]any{"Project": p, "Rows": rows, "Agent": agent, "Lists": lists,
-		"Repos": repos, "Waiting": waiting})
+		"Repos": repos, "Waiting": waiting, "ActiveJobs": active})
 }
 
 func (s *Server) document(w http.ResponseWriter, r *http.Request) {

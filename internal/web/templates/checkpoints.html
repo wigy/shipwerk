@@ -1,0 +1,30 @@
+{{define "title"}}Checkpoints · Settings · Shipwerk{{end}}
+{{define "content"}}
+<h1>Settings</h1>
+{{template "settings-nav" .}}
+<p class="muted">Where work waits for a person and where it continues automatically. Applies to all projects. Changes save immediately.</p>
+{{range .Stages}}
+<section class="stage">
+  <h2>{{.Name}}</h2>
+  {{range .Checkpoints}}
+  <div class="card checkpoint" data-mode="{{.Mode}}">
+    <div class="cp-head">
+      <h3>{{.Name}}</h3>
+      {{if not .InUse}}<span class="pill">not in use yet</span>{{end}}
+      <form data-autosave-url="/settings/checkpoints/{{.Key}}" data-status="cs-{{.Key}}" onsubmit="return false" class="cp-mode">
+        <label><input type="radio" name="mode" value="human" {{if eq .Mode "human"}}checked{{end}}> Human check</label>
+        <label><input type="radio" name="mode" value="auto" {{if eq .Mode "auto"}}checked{{end}}> Automatic</label>
+      </form>
+      <span id="cs-{{.Key}}" class="muted small" aria-live="polite"></span>
+    </div>
+    <p class="muted small">{{.Description}}</p>
+    {{if .Warning}}<p class="cp-warning small">⚠ {{.Warning}}</p>{{end}}
+    <p class="muted small">
+      {{if .UpdatedBy}}set by {{.UpdatedBy}} {{.UpdatedAt}}{{else}}default ({{if eq .Default "auto"}}automatic{{else}}human check{{end}}){{end}}
+      {{if not .InUse}}· takes effect when this part of the pipeline is built{{end}}
+    </p>
+  </div>
+  {{end}}
+</section>
+{{end}}
+{{end}}

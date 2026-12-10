@@ -1,6 +1,7 @@
 {{define "title"}}Settings · Shipwerk{{end}}
 {{define "content"}}
 <h1>Settings</h1>
+{{template "settings-nav" .}}
 {{if .FormError}}<p class="err">{{.FormError}}</p>{{end}}
 
 <h2>Projects</h2>
@@ -16,40 +17,47 @@
 
 <h2>Agents</h2>
 <p class="muted small">Agent settings apply to all projects.</p>
-{{range .Agents}}
+{{range .Agents}}{{$agent := .}}
 <section class="card" id="agent-{{.Key}}">
   <div class="bar">
     <h3>{{.Name}}</h3>
+    <span class="kind kind-{{.Kind}}">{{if eq .Kind "workspace"}}works in a git worktree{{else}}answers a prompt{{end}}</span>
     <span class="muted">{{if .UpdatedBy}}updated {{.UpdatedAt}} by {{.UpdatedBy}}{{else}}default settings{{end}}</span>
     {{if eq $.Saved .Key}}<span class="ok">Saved</span>{{end}}
   </div>
-  <p class="muted">{{.Description}}</p>
+  <p class="muted">{{.Description}}.{{if eq .Key "reviewer"}} Not started by anything yet.{{end}}</p>
 
   <form method="post" action="/settings/agents/{{.Key}}" class="form">
-    <label>Provider
-      <select name="provider">
-        {{$cur := .Provider}}
-        {{range $.Providers}}<option value="{{.Key}}" {{if eq .Key $cur}}selected{{end}}>{{.Label}}</option>{{end}}
-      </select>
-    </label>
-    {{range $.Providers}}{{if eq .Key $cur}}<p class="muted note">{{.Note}}</p>{{end}}{{end}}
-    <label>Model
-      <input name="model" value="{{.Model}}" required>
-    </label>
+    <div class="row">
+      <label class="grow">Provider
+        <select name="provider">
+          {{range index $.Providers .Kind}}<option value="{{.Key}}" {{if eq .Key $agent.Provider}}selected{{end}}>{{.Label}}</option>{{end}}
+        </select>
+      </label>
+      <label class="grow">Model
+        <input name="model" value="{{.Model}}" required>
+      </label>
+      <label class="narrow" title="How many runs of this agent may be in progress at the same time, across all projects">Max parallel runs
+        <input type="number" name="max_parallel" value="{{.MaxParallel}}" min="1" max="{{$.MaxParallel}}" required>
+      </label>
+    </div>
+    {{range index $.Providers .Kind}}{{if eq .Key $agent.Provider}}<p class="muted note">{{.Note}}</p>{{end}}{{end}}
     <label>System prompt
-      <textarea name="system_prompt" rows="14" required>
+      <textarea name="system_prompt" rows="12" required>
 {{.SystemPrompt}}</textarea>
     </label>
     <div class="actions">
       <button type="submit">Save</button>
       <button type="submit" formaction="/settings/agents/{{.Key}}/test" class="secondary"
-              title="Sends a short message using the saved provider and model">Test connection</button>
+              title="{{if eq .Kind "workspace"}}Checks that the claude CLI is installed{{else}}Sends a short message using the saved provider and model{{end}}">Test connection</button>
     </div>
   </form>
 
   {{if and $.Test (eq $.Test.Agent .Key)}}
   <div class="test {{if $.Test.OK}}ok{{else}}err{{end}}">
-    {{if $.Test.OK}}
+    {{if and $.Test.OK $.Test.Workspace}}
+      Claude Code CLI found: {{$.Test.Reply}} ({{$.Test.Duration}}). The agent itself runs only inside a job's worktree.
+    {{else if $.Test.OK}}
       Connection works: replied “{{$.Test.Reply}}” in {{$.Test.Duration}}
       ({{$.Test.Usage.InputTokens}} input / {{$.Test.Usage.OutputTokens}} output tokens).
     {{else}}

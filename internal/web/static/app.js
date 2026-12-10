@@ -89,6 +89,10 @@
       box.classList.add("status-" + f.elements.status.value);
     }));
 
+  // Checkpoint cards reflect their mode (color, warning) as soon as it changes.
+  document.querySelectorAll("form.cp-mode").forEach((f) =>
+    f.addEventListener("change", () => { f.closest(".checkpoint").dataset.mode = f.elements.mode.value; }));
+
   // Highlight the diagram box whose details are open (#m-<key>).
   const mark = () => {
     document.querySelectorAll(".box.selected").forEach((b) => b.classList.remove("selected"));

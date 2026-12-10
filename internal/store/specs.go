@@ -31,10 +31,27 @@ type Spec struct {
 	CreatedAt    string
 }
 
-// ApplySpecs stores the specs an agent wrote for a module, moves the module
-// from planned to in progress (never backwards), and marks the run done, in
-// one transaction. Only Title, Summary and BodyMD of specs are used.
+// ApplySpecs stores the specs an agent wrote for a module and marks the run
+// done, in one transaction. Checkpoints decide the rest: "spec_approval" set
+// to automatic approves the specs at once; "module_in_progress" set to
+// automatic moves a planned module to in progress (never backwards). Only
+// Title, Summary and BodyMD of specs are used.
 func (s *Store) ApplySpecs(ctx context.Context, projectID, runID, actorID int64, m Module, specs []Spec, response string, in, out int) error {
+	// Read checkpoints before the transaction: the pool has one connection.
+	approval, err := s.Checkpoint(ctx, "spec_approval")
+	if err != nil {
+		return err
+	}
+	progress, err := s.Checkpoint(ctx, "module_in_progress")
+	if err != nil {
+		return err
+	}
+	status, note := SpecWaiting, ""
+	var decidedBy any
+	if approval.IsAuto() {
+		status, note, decidedBy = SpecApproved, "Approved automatically: the spec approval checkpoint is set to automatic.", actorID
+	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -43,13 +60,14 @@ func (s *Store) ApplySpecs(ctx context.Context, projectID, runID, actorID int64,
 	for i, sp := range specs {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO specs (project_id, module_id, module_key, module_title, run_id, position,
-			                   title, summary, body_md, created_by)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			projectID, m.ID, m.Key, m.Title, runID, i, sp.Title, sp.Summary, sp.BodyMD, actorID); err != nil {
+			                   title, summary, body_md, status, decision_note, decided_by, decided_at, created_by)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IS NULL THEN NULL ELSE `+isoNow+` END, ?)`,
+			projectID, m.ID, m.Key, m.Title, runID, i, sp.Title, sp.Summary, sp.BodyMD,
+			status, note, decidedBy, decidedBy, actorID); err != nil {
 			return err
 		}
 	}
-	if len(specs) > 0 {
+	if len(specs) > 0 && progress.IsAuto() {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE modules SET status = 'in_progress', updated_by = ?, updated_at = `+isoNow+`
 			WHERE id = ? AND project_id = ? AND status = 'planned'`, actorID, m.ID, projectID); err != nil {

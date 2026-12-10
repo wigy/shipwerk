@@ -171,3 +171,41 @@ func TestRunStoresSpecsForApproval(t *testing.T) {
 		t.Fatalf("specs after module removal: %+v", specs)
 	}
 }
+
+func TestCheckpointsShapeSpecRun(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	wigy, _ := st.ActorByName(ctx, "wigy")
+	plannerAgent, _ := st.Agent(ctx, planner.AgentKey)
+	agent, _ := st.Agent(ctx, AgentKey)
+	pr, _ := st.StartRun(ctx, 1, plannerAgent, 0, wigy.ID, "p")
+	if err := st.ApplyPlan(ctx, 1, pr, plannerAgent.ActorID,
+		store.Plan{Modules: []store.Module{{Key: "store", Title: "Store"}}}, "", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	mods, _ := st.Modules(ctx, 1)
+
+	// Specs approved automatically; module status left to humans.
+	if err := st.SetCheckpoint(ctx, "spec_approval", "auto", wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetCheckpoint(ctx, "module_in_progress", "human", wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	runID, _ := st.StartRun(ctx, 1, agent, mods[0].ID, wigy.ID, "p")
+	if err := Run(ctx, st, fakeModel(t, `{"specs":[{"title":"A","plan":"p"}]}`), agent, 1, runID, mods[0], "p"); err != nil {
+		t.Fatal(err)
+	}
+	specs, _ := st.ModuleSpecs(ctx, 1, "store")
+	if len(specs) != 1 || specs[0].Status != store.SpecApproved || specs[0].DecidedBy != "spec-writer" ||
+		specs[0].DecidedAt == "" || specs[0].DecisionNote == "" {
+		t.Fatalf("spec: %+v", specs[0])
+	}
+	if mods, _ = st.Modules(ctx, 1); mods[0].Status != "planned" {
+		t.Fatalf("module status changed to %s", mods[0].Status)
+	}
+}

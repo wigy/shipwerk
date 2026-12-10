@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{block "title" .}}Shipwerk{{end}}</title>
 <link rel="stylesheet" href="/static/app.css">
+{{block "head" .}}{{end}}
 </head>
 <body>
 <header>
@@ -13,6 +14,12 @@
   <span class="actor">acting as <strong>{{.Actor.Name}}</strong> ({{.Actor.Kind}})</span>
 </header>
 <main>{{block "content" .}}{{end}}</main>
+{{define "settings-nav"}}
+<nav class="tabs">
+  <a href="/settings" {{if eq .Section "agents"}}class="active"{{end}}>Agents &amp; projects</a>
+  <a href="/settings/checkpoints" {{if eq .Section "checkpoints"}}class="active"{{end}}>Checkpoints</a>
+</nav>
+{{end}}
 <script src="/static/app.js"></script>
 </body>
 </html>

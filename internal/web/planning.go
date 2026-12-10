@@ -172,6 +172,11 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, planningURL(p.ID), http.StatusSeeOther)
 		return
 	}
+	var busy store.AgentBusyError
+	if errors.As(err, &busy) {
+		s.renderPlanning(w, r, p, busy.Error())
+		return
+	}
 	if err != nil {
 		s.fail(w, err)
 		return

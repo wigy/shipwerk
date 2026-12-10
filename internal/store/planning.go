@@ -3,10 +3,22 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 )
 
 var ErrRunActive = errors.New("this agent is already working on it")
+
+// AgentBusyError means all of an agent's parallel run slots are taken.
+type AgentBusyError struct {
+	Agent   string
+	Running int
+	Max     int
+}
+
+func (e AgentBusyError) Error() string {
+	return fmt.Sprintf("%s is busy: %d of %d parallel runs in progress (raise the limit in Settings)", e.Agent, e.Running, e.Max)
+}
 
 // nullID maps 0 to SQL NULL for optional references.
 func nullID(id int64) any {
@@ -113,6 +125,15 @@ func (s *Store) StartRun(ctx context.Context, projectID int64, agent Agent, modu
 	}
 	if n > 0 {
 		return 0, ErrRunActive
+	}
+	var running, maxParallel int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT (SELECT COUNT(*) FROM agent_runs WHERE agent_id = ? AND status = 'running'), max_parallel
+		FROM agents WHERE id = ?`, agent.ID, agent.ID).Scan(&running, &maxParallel); err != nil {
+		return 0, err
+	}
+	if running >= maxParallel {
+		return 0, AgentBusyError{Agent: agent.Name, Running: running, Max: maxParallel}
 	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO agent_runs (project_id, agent_id, module_id, started_by, status, provider, model, request)

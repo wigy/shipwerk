@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 )
@@ -127,14 +128,54 @@ func TestAgents(t *testing.T) {
 	if err != nil || g.Provider != "local-dev" || g.SystemPrompt == "" || g.UpdatedBy != "" {
 		t.Fatalf("seed agent: %+v %v", g, err)
 	}
-	if err := s.UpdateAgent(ctx, g.Key, "local-dev", "m", "p", wigy.ID); err != nil {
+	if err := s.UpdateAgent(ctx, g.Key, "local-dev", "m", "p", 3, wigy.ID); err != nil {
 		t.Fatal(err)
 	}
 	g, _ = s.Agent(ctx, g.Key)
-	if g.Model != "m" || g.SystemPrompt != "p" || g.UpdatedBy != "wigy" {
+	if g.Model != "m" || g.SystemPrompt != "p" || g.MaxParallel != 3 || g.UpdatedBy != "wigy" {
 		t.Fatalf("updated agent: %+v", g)
 	}
-	if err := s.UpdateAgent(ctx, "nope", "x", "m", "p", wigy.ID); err != ErrNotFound {
+	if err := s.UpdateAgent(ctx, "nope", "x", "m", "p", 1, wigy.ID); err != ErrNotFound {
 		t.Fatalf("missing agent: %v", err)
+	}
+	for _, n := range []int{0, MaxParallelLimit + 1} {
+		if err := s.UpdateAgent(ctx, g.Key, "local-dev", "m", "p", n, wigy.ID); err == nil {
+			t.Errorf("max parallel %d accepted", n)
+		}
+	}
+	for key, kind := range map[string]string{"vision_to_plan": AgentPrompt, "module_to_specs": AgentPrompt,
+		"coder": AgentWorkspace, "reviewer": AgentWorkspace} {
+		g, err := s.Agent(ctx, key)
+		if err != nil || g.Kind != kind || g.MaxParallel < 1 {
+			t.Errorf("agent %s: %+v %v", key, g, err)
+		}
+	}
+}
+
+func TestAgentParallelLimit(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	wigy, _ := s.ActorByName(ctx, "wigy")
+	if _, err := s.db.Exec(`INSERT INTO projects (id, name, created_by) VALUES (2, 'Other', ?), (3, 'Third', ?)`, wigy.ID, wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := s.Agent(ctx, "vision_to_plan")
+	if _, err := s.StartRun(ctx, 1, g, 0, wigy.ID, "p"); err != nil {
+		t.Fatal(err)
+	}
+	// Default limit 1 applies across projects.
+	_, err := s.StartRun(ctx, 2, g, 0, wigy.ID, "p")
+	var busy AgentBusyError
+	if !errors.As(err, &busy) || busy.Running != 1 || busy.Max != 1 {
+		t.Fatalf("expected busy, got %v", err)
+	}
+	if err := s.UpdateAgent(ctx, g.Key, g.Provider, g.Model, g.SystemPrompt, 2, wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartRun(ctx, 2, g, 0, wigy.ID, "p"); err != nil {
+		t.Fatalf("second slot: %v", err)
+	}
+	if _, err := s.StartRun(ctx, 3, g, 0, wigy.ID, "p"); !errors.As(err, &busy) {
+		t.Fatalf("third run with limit 2: %v", err)
 	}
 }

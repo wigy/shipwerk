@@ -30,5 +30,31 @@
       </div>
     </form>
   </aside>
+
+  <aside class="card implementation">
+    <h2>Implementation</h2>
+    {{range .Jobs}}
+      <p><a href="/projects/{{$.Project.ID}}/jobs/{{.ID}}">Job {{.ID}}</a> <span class="pill pill-job-{{.Status}}">{{.Status}}</span>
+      <span class="muted small">{{if .Commits}}{{.Commits}} commit(s) on <code>{{.Branch}}</code>{{else if .Error}}{{.Error}}{{end}}</span></p>
+    {{end}}
+    {{if ne .Spec.Status "approved"}}
+      <p class="muted small">A coding agent can implement this spec once it is approved.</p>
+    {{else if .ModuleJob.ID}}
+      <p class="muted small">Module {{.Spec.ModuleTitle}} already has
+        <a href="/projects/{{.Project.ID}}/jobs/{{.ModuleJob.ID}}">job {{.ModuleJob.ID}}</a> {{.ModuleJob.Status}}. One job per module at a time.</p>
+    {{else if not .Repos}}
+      <p class="muted small">Set an agent checkout for a repository in the <a href="/projects/{{.Project.ID}}/settings">project settings</a> first.</p>
+    {{else if .CanStart}}
+      <form method="post" action="/projects/{{.Project.ID}}/specs/{{.Spec.ID}}/jobs">
+        {{if gt (len .Repos) 1}}
+          <label>Repository <select name="repository">{{range .Repos}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+        {{else}}{{with index .Repos 0}}<input type="hidden" name="repository" value="{{.ID}}">
+          <p class="muted small">In <strong>{{.Name}}</strong>: a coding agent works in its own worktree and branch, and commits there. Nothing is pushed.</p>{{end}}
+        {{end}}
+        <div class="actions"><button type="submit">{{if .Jobs}}Start again{{else}}Start coding{{end}}</button></div>
+      </form>
+      {{if .AutoStart}}<p class="muted small">The start coding checkpoint is automatic: approved specs start on their own.</p>{{end}}
+    {{end}}
+  </aside>
 </div>
 {{end}}
