@@ -83,6 +83,7 @@ func (s *Server) renderPlanning(w http.ResponseWriter, r *http.Request, p store.
 		"Runs":     runs,
 		"Running":  running,
 		"Error":    errMsg,
+		"Statuses": store.ModuleStatuses,
 	})
 }
 
@@ -217,4 +218,29 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request) {
 
 func planningURL(projectID int64) string {
 	return "/projects/" + strconv.FormatInt(projectID, 10) + "/planning"
+}
+
+// saveModuleStatus autosaves the status select of a module's detail panel.
+func (s *Server) saveModuleStatus(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("module"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	err = s.store.SetModuleStatus(r.Context(), p.ID, id, r.PostFormValue("status"), s.actor.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		http.NotFound(w, r)
+	case isUserError(err):
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+	case err != nil:
+		s.fail(w, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }

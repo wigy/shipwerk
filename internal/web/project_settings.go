@@ -1,0 +1,137 @@
+package web
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/wigy/shipwerk/internal/store"
+)
+
+// Project settings: currently the project's Git repositories.
+
+func projectSettingsURL(projectID int64) string {
+	return "/projects/" + strconv.FormatInt(projectID, 10) + "/settings"
+}
+
+func (s *Server) projectSettings(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	s.renderProjectSettings(w, r, p, store.Repository{DefaultBranch: "main"}, "")
+}
+
+// renderProjectSettings shows the page; draft refills the "add" form after a
+// rejected submission.
+func (s *Server) renderProjectSettings(w http.ResponseWriter, r *http.Request, p store.Project, draft store.Repository, addErr string) {
+	repos, err := s.store.Repositories(r.Context(), p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if addErr != "" {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+	}
+	s.render(w, "project_settings", map[string]any{
+		"Project": p, "Repos": repos, "Draft": draft, "AddError": addErr,
+	})
+}
+
+func repoFromForm(r *http.Request) store.Repository {
+	return store.Repository{
+		Name:          r.PostFormValue("name"),
+		URL:           r.PostFormValue("url"),
+		DefaultBranch: r.PostFormValue("default_branch"),
+		LocalPath:     r.PostFormValue("local_path"),
+	}
+}
+
+func (s *Server) addRepository(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	repo := repoFromForm(r)
+	repo.ProjectID = p.ID
+	if _, err := s.store.AddRepository(r.Context(), repo, s.actor.ID); err != nil {
+		if !isUserError(err) {
+			s.fail(w, err)
+			return
+		}
+		s.renderProjectSettings(w, r, p, repo, err.Error())
+		return
+	}
+	http.Redirect(w, r, projectSettingsURL(p.ID)+"#repositories", http.StatusSeeOther)
+}
+
+func (s *Server) loadRepository(w http.ResponseWriter, r *http.Request) (store.Project, store.Repository, bool) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return p, store.Repository{}, false
+	}
+	id, err := strconv.ParseInt(r.PathValue("repo"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return p, store.Repository{}, false
+	}
+	repo, err := s.store.Repository(r.Context(), p.ID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return p, repo, false
+	}
+	if err != nil {
+		s.fail(w, err)
+		return p, repo, false
+	}
+	return p, repo, true
+}
+
+// saveRepository autosaves one repository's form. Validation problems are
+// answered with 422 and a message the page shows next to the form.
+func (s *Server) saveRepository(w http.ResponseWriter, r *http.Request) {
+	_, repo, ok := s.loadRepository(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	upd := repoFromForm(r)
+	upd.ID, upd.ProjectID = repo.ID, repo.ProjectID
+	if err := s.store.UpdateRepository(r.Context(), upd, s.actor.ID); err != nil {
+		if !isUserError(err) {
+			s.fail(w, err)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) deleteRepository(w http.ResponseWriter, r *http.Request) {
+	p, repo, ok := s.loadRepository(w, r)
+	if !ok {
+		return
+	}
+	if err := s.store.DeleteRepository(r.Context(), p.ID, repo.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.fail(w, err)
+		return
+	}
+	http.Redirect(w, r, projectSettingsURL(p.ID)+"#repositories", http.StatusSeeOther)
+}
+
+// isUserError reports whether err is a validation problem to show the user
+// rather than an internal failure.
+func isUserError(err error) bool {
+	var v store.ValidationError
+	return errors.As(err, &v) || errors.Is(err, store.ErrDuplicateName)
+}

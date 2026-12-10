@@ -1,0 +1,41 @@
+{{define "title"}}Settings · {{.Project.Name}} · Shipwerk{{end}}
+{{define "content"}}
+<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / settings</nav>
+<h1>{{.Project.Name}} settings</h1>
+<p class="muted">Only for this project. Agent settings for all projects are under <a href="/settings">Settings</a>.</p>
+
+<h2 id="repositories">Git repositories</h2>
+<p class="muted small">Where the project's code lives. Changes save automatically.</p>
+{{range .Repos}}
+<section class="card repo">
+  <form data-autosave-url="/projects/{{$.Project.ID}}/repositories/{{.ID}}" data-status="rs-{{.ID}}" onsubmit="return false" class="repo-form">
+    <label>Name <input name="name" value="{{.Name}}" required></label>
+    <label class="wide">Remote URL <input name="url" value="{{.URL}}" required spellcheck="false"></label>
+    <label>Default branch <input name="default_branch" value="{{.DefaultBranch}}" required spellcheck="false"></label>
+    <label class="wide">Local path <span class="muted">(optional)</span> <input name="local_path" value="{{.LocalPath}}" placeholder="/absolute/path/to/checkout" spellcheck="false"></label>
+  </form>
+  <div class="repo-foot">
+    <span id="rs-{{.ID}}" class="muted" aria-live="polite"></span>
+    <span class="muted small">updated {{.UpdatedAt}} by {{.UpdatedBy}}</span>
+    <form method="post" action="/projects/{{$.Project.ID}}/repositories/{{.ID}}/delete" class="danger"
+          onsubmit="return confirm('Remove repository {{.Name}} from this project? The repository itself is not touched.')">
+      <button type="submit">Remove</button>
+    </form>
+  </div>
+</section>
+{{else}}
+<p class="muted">No repositories yet.</p>
+{{end}}
+
+<section class="card repo">
+  <h3>Add repository</h3>
+  {{if .AddError}}<p class="err">{{.AddError}}</p>{{end}}
+  <form method="post" action="/projects/{{.Project.ID}}/repositories" class="repo-form">
+    <label>Name <input name="name" value="{{.Draft.Name}}" required></label>
+    <label class="wide">Remote URL <input name="url" value="{{.Draft.URL}}" required placeholder="https://github.com/org/repo" spellcheck="false"></label>
+    <label>Default branch <input name="default_branch" value="{{.Draft.DefaultBranch}}" required spellcheck="false"></label>
+    <label class="wide">Local path <span class="muted">(optional)</span> <input name="local_path" value="{{.Draft.LocalPath}}" placeholder="/absolute/path/to/checkout" spellcheck="false"></label>
+    <div class="actions"><button type="submit">Add repository</button></div>
+  </form>
+</section>
+{{end}}

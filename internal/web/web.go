@@ -64,7 +64,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"mul":  func(a, b any) float64 { return num(a) * num(b) },
 		"half": func(a any) float64 { return num(a) / 2 },
 	}
-	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item"} {
+	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
@@ -87,7 +87,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /projects/{id}/planning/runs", s.startPlanning)
 	mux.HandleFunc("GET /projects/{id}/planning/status", s.planningStatus)
 	mux.HandleFunc("PUT /projects/{id}/questions/{qid}", s.answerQuestion)
+	mux.HandleFunc("PUT /projects/{id}/modules/{module}", s.saveModuleStatus)
 	s.itemRoutes(mux)
+	mux.HandleFunc("GET /projects/{id}/settings", s.projectSettings)
+	mux.HandleFunc("POST /projects/{id}/repositories", s.addRepository)
+	mux.HandleFunc("PUT /projects/{id}/repositories/{repo}", s.saveRepository)
+	mux.HandleFunc("POST /projects/{id}/repositories/{repo}/delete", s.deleteRepository)
 	mux.HandleFunc("GET /settings", s.settings)
 	mux.HandleFunc("POST /settings/agents/{key}", s.saveAgent)
 	mux.HandleFunc("POST /settings/agents/{key}/test", s.testAgent)

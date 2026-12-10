@@ -27,10 +27,17 @@
       show("Saving…", "muted");
       try {
         const res = await fetch(url, { method: "PUT", body, headers });
+        if (res.status >= 400 && res.status < 500) {
+          // Rejected input: show why, and wait for the next edit.
+          inFlight = false;
+          show((await res.text()).trim() || "Not saved", "err");
+          return;
+        }
         if (!res.ok) throw new Error(res.status);
         if (out) out.innerHTML = await res.text();
         saved = body;
         show("Saved", "ok");
+        src.dispatchEvent(new CustomEvent("autosaved"));
       } catch {
         inFlight = false;
         show("Save failed – will retry", "err");
@@ -72,6 +79,15 @@
     };
     setTimeout(tick, 2000);
   }
+
+  // Recolor a diagram box when its module status is saved.
+  document.querySelectorAll("form.module-status").forEach((f) =>
+    f.addEventListener("autosaved", () => {
+      const box = document.querySelector(`.box[data-key="${CSS.escape(f.dataset.key)}"]`);
+      if (!box) return;
+      [...box.classList].filter((c) => c.startsWith("status-")).forEach((c) => box.classList.remove(c));
+      box.classList.add("status-" + f.elements.status.value);
+    }));
 
   // Highlight the diagram box whose details are open (#m-<key>).
   const mark = () => {

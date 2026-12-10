@@ -31,7 +31,8 @@
         <text class="edge-label" x="{{.LabelX}}" y="{{.LabelY}}" text-anchor="middle">{{.Label}}</text>
         {{end}}{{end}}
         {{range .Diagram.Boxes}}
-        <a href="#m-{{.Key}}" class="box" data-key="{{.Key}}">
+        <a href="#m-{{.Key}}" class="box status-{{.Status}}" data-key="{{.Key}}">
+          <title>{{.Title}} ({{label .Status}})</title>
           <rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="4"/>
           <line x1="{{.X}}" y1="{{add .Y 30}}" x2="{{add .X .W}}" y2="{{add .Y 30}}"/>
           <text class="box-title" x="{{add .X (half .W)}}" y="{{add .Y 20}}" text-anchor="middle">{{.Title}}</text>
@@ -48,6 +49,9 @@
       <svg width="40" height="10"><path d="M0 5 L6 1 L12 5 L6 9 Z" fill="#475569"/><line x1="12" y1="5" x2="38" y2="5" stroke="#475569"/></svg> contains
       <svg width="40" height="10"><line x1="0" y1="5" x2="28" y2="5" stroke="#475569"/><path d="M28 1 L37 5 L28 9 Z" fill="#fff" stroke="#475569"/></svg> extends
       · click a module for its full description
+    </p>
+    <p class="legend muted">
+      {{range .Statuses}}<span class="swatch status-{{.}}"></span> {{label .}}{{end}}
     </p>
     {{else if not .Running}}
     <p class="empty muted">No plan yet. <strong>Launch planning</strong> to have the agent turn the
@@ -71,6 +75,15 @@
     <section class="module-detail card" id="m-{{.Key}}">
       <div class="bar"><h2>{{.Title}}</h2><a href="#" class="close" aria-label="Close">×</a></div>
       <p class="muted">{{.Summary}}</p>
+      <form class="module-status" data-autosave-url="/projects/{{$.Project.ID}}/modules/{{.ID}}"
+            data-status="ms-{{.ID}}" data-key="{{.Key}}" onsubmit="return false">
+        <label>Status
+          <select name="status">{{$cur := .Status}}
+            {{range $.Statuses}}<option value="{{.}}" {{if eq . $cur}}selected{{end}}>{{label .}}</option>{{end}}
+          </select>
+        </label>
+        <span id="ms-{{.ID}}" class="muted small" aria-live="polite"></span>
+      </form>
       <article class="md">{{.HTML}}</article>
       <p class="muted small">updated {{.UpdatedAt}} by {{.UpdatedBy}}</p>
     </section>

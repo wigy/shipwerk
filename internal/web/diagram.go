@@ -23,6 +23,7 @@ type Diagram struct {
 
 type Box struct {
 	Key, Title string
+	Status     string
 	X, Y, W, H float64
 	Lines      []string // wrapped summary
 }
@@ -241,7 +242,7 @@ func layoutDiagram(mods []store.Module, rels []store.Relation) Diagram {
 	d.Boxes = make([]Box, len(mods))
 	for i, m := range mods {
 		n := nodes[i]
-		d.Boxes[i] = Box{Key: m.Key, Title: m.Title, X: n.x, Y: n.y, W: n.w, H: n.h,
+		d.Boxes[i] = Box{Key: m.Key, Title: m.Title, Status: m.Status, X: n.x, Y: n.y, W: n.w, H: n.h,
 			Lines: wrap(m.Summary, charsLine, maxLines)}
 	}
 

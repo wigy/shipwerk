@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 )
 
 var ErrRunActive = errors.New("an agent run is already in progress for this project")
@@ -30,8 +31,31 @@ type Module struct {
 	Title     string
 	Summary   string
 	BodyMD    string
+	Status    string // one of ModuleStatuses; not set by agents
 	UpdatedBy string
 	UpdatedAt string
+}
+
+// ModuleStatuses are the allowed module states, in display order.
+var ModuleStatuses = []string{"planned", "in_progress", "complete"}
+
+// SetModuleStatus records how far a module is.
+func (s *Store) SetModuleStatus(ctx context.Context, projectID, moduleID int64, status string, actorID int64) error {
+	if !slices.Contains(ModuleStatuses, status) {
+		return ValidationError("unknown module status " + status)
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE modules SET status = ?, updated_by = ?, updated_at = `+isoNow+`
+		WHERE project_id = ? AND id = ? AND status IS NOT ?`, status, actorID, projectID, moduleID, status)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	var one int
+	return notFound(s.db.QueryRowContext(ctx,
+		`SELECT 1 FROM modules WHERE project_id = ? AND id = ?`, projectID, moduleID).Scan(&one))
 }
 
 type Relation struct {
@@ -185,7 +209,7 @@ func (s *Store) ApplyPlan(ctx context.Context, projectID, runID, actorID int64, 
 
 func (s *Store) Modules(ctx context.Context, projectID int64) ([]Module, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT m.id, m.key, m.title, m.summary, m.body_md, a.name, m.updated_at
+		SELECT m.id, m.key, m.title, m.summary, m.body_md, m.status, a.name, m.updated_at
 		FROM modules m JOIN actors a ON a.id = m.updated_by
 		WHERE m.project_id = ? ORDER BY m.position, m.id`, projectID)
 	if err != nil {
@@ -195,7 +219,7 @@ func (s *Store) Modules(ctx context.Context, projectID int64) ([]Module, error) 
 	var out []Module
 	for rows.Next() {
 		var m Module
-		if err := rows.Scan(&m.ID, &m.Key, &m.Title, &m.Summary, &m.BodyMD, &m.UpdatedBy, &m.UpdatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.Key, &m.Title, &m.Summary, &m.BodyMD, &m.Status, &m.UpdatedBy, &m.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

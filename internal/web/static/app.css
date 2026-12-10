@@ -51,8 +51,17 @@ nav.top { display:flex; gap:1rem; margin-right:auto; margin-left:2rem; }
 .box line { stroke:#334155; }
 .box-title { font-weight:700; font-size:14px; fill:#0f172a; }
 .box-line { font-size:12.5px; fill:#475569; }
-.box:hover rect { fill:#eff6ff; }
-.box.selected rect { fill:#dbeafe; stroke:var(--accent); stroke-width:2.5; }
+/* Module status colors (boxes, legend swatches). */
+.box.status-in_progress rect, .swatch.status-in_progress { fill:#fef3c7; background:#fef3c7; stroke:#b45309; border-color:#b45309; }
+.box.status-complete rect, .swatch.status-complete { fill:#dcfce7; background:#dcfce7; stroke:#15803d; border-color:#15803d; }
+.box.status-in_progress line { stroke:#b45309; }
+.box.status-complete line { stroke:#15803d; }
+.swatch { display:inline-block; width:1.4rem; height:.9rem; border:1.5px solid #334155; border-radius:3px; background:#fff; vertical-align:middle; margin-left:.6rem; }
+.box:hover rect { filter:brightness(.96); }
+.box.selected rect { stroke:var(--accent); stroke-width:3; }
+.module-status { display:flex; align-items:center; gap:.75rem; margin:.25rem 0 .75rem; }
+.module-status label { font-weight:600; font-size:.9rem; }
+.module-status select { margin-left:.4rem; padding:.3rem .4rem; border:1px solid var(--line); border-radius:6px; font:inherit; font-weight:400; }
 .legend { font-size:.85rem; display:flex; flex-wrap:wrap; align-items:center; gap:.4rem 1rem; }
 .legend svg { vertical-align:middle; }
 .empty, .working { background:#fff; border:1px dashed var(--line); border-radius:8px; padding:2rem; text-align:center; }
@@ -88,3 +97,18 @@ nav.top { display:flex; gap:1rem; margin-right:auto; margin-left:2rem; }
 .item-form .panes { height:calc(100vh - 14rem); }
 .danger { margin-top:1rem; }
 .danger button { background:#fff; color:#b91c1c; border:1px solid #fca5a5; }
+
+/* Project settings */
+.bar.head { display:flex; align-items:baseline; gap:1rem; }
+.bar.head a { margin-left:auto; }
+.repo { max-width:60rem; }
+.repo h3 { margin-top:0; }
+.repo-form { display:grid; grid-template-columns:1fr 2fr; gap:.5rem 1rem; }
+.repo-form label { font-weight:600; font-size:.9rem; }
+.repo-form label .muted { font-weight:400; }
+.repo-form input { display:block; width:100%; margin-top:.25rem; padding:.4rem .6rem; border:1px solid var(--line); border-radius:6px; font:inherit; font-weight:400; }
+.repo-form input[name=url], .repo-form input[name=local_path], .repo-form input[name=default_branch] { font-family:ui-monospace, monospace; font-size:.9rem; }
+.repo-form .actions { grid-column:1 / -1; }
+.repo-foot { display:flex; align-items:center; gap:1rem; margin-top:.5rem; }
+.repo-foot .danger { margin:0 0 0 auto; }
+@media (max-width: 700px) { .repo-form { grid-template-columns:1fr; } }

@@ -1,7 +1,7 @@
 {{define "title"}}{{.Project.Name}} · Shipwerk{{end}}
 {{define "content"}}
 <nav class="crumbs"><a href="/">Projects</a> / {{.Project.Name}}</nav>
-<h1>{{.Project.Name}}</h1>
+<div class="bar head"><h1>{{.Project.Name}}</h1><a href="/projects/{{.Project.ID}}/settings">Project settings</a></div>
 <p class="muted">{{.Project.Description}}</p>
 <section class="card launch">
   <div class="bar">

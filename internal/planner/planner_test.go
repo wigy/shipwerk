@@ -140,7 +140,7 @@ func TestRunAppliesPlanAndRetriesBadReply(t *testing.T) {
 	mods, _ := st.Modules(ctx, 1)
 	rels, _ := st.Relations(ctx, 1)
 	qs, _ := st.Questions(ctx, 1, store.TopicPlanning)
-	if len(mods) != 2 || mods[0].UpdatedBy != "vision-to-plan" || len(rels) != 2 || len(qs) != 1 || qs[0].AskedBy != "vision-to-plan" {
+	if len(mods) != 2 || mods[0].UpdatedBy != "vision-to-plan" || mods[0].Status != "planned" || len(rels) != 2 || len(qs) != 1 || qs[0].AskedBy != "vision-to-plan" {
 		t.Fatalf("plan: %+v %+v %+v", mods, rels, qs)
 	}
 	runs, _ := st.Runs(ctx, 1, 1)
@@ -148,14 +148,27 @@ func TestRunAppliesPlanAndRetriesBadReply(t *testing.T) {
 		t.Fatalf("run: %+v", runs[0])
 	}
 
-	// Re-planning keeps module identity by key and removes dropped modules.
+	if err := st.SetModuleStatus(ctx, 1, mods[1].ID, "in_progress", wigy); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetModuleStatus(ctx, 1, mods[1].ID, "done", wigy); err == nil {
+		t.Fatal("milestone status accepted for a module")
+	}
+	if err := st.SetModuleStatus(ctx, 2, mods[1].ID, "complete", wigy); err != store.ErrNotFound {
+		t.Fatalf("other project: %v", err)
+	}
+	if p := Prompt(Input{Modules: []store.Module{{Key: "store", Status: "in_progress"}}}); !strings.Contains(p, `"status": "in_progress"`) {
+		t.Errorf("prompt lacks module status:\n%s", p)
+	}
+
+	// Re-planning keeps module identity and status by key and removes dropped modules.
 	client2, _ := fakeModel(t, `{"modules":[{"key":"store","title":"Storage","summary":"s"}],"relations":[],"questions":[]}`)
 	runID, _ = st.StartRun(ctx, 1, agent, wigy, "p2")
 	if err := Run(ctx, st, client2, agent, 1, runID, "p2"); err != nil {
 		t.Fatal(err)
 	}
 	mods2, _ := st.Modules(ctx, 1)
-	if len(mods2) != 1 || mods2[0].ID != mods[1].ID || mods2[0].Title != "Storage" {
+	if len(mods2) != 1 || mods2[0].ID != mods[1].ID || mods2[0].Title != "Storage" || mods2[0].Status != "in_progress" {
 		t.Fatalf("replanned: %+v (before %+v)", mods2, mods)
 	}
 	if rels, _ := st.Relations(ctx, 1); len(rels) != 0 {

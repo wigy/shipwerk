@@ -44,6 +44,7 @@ Reply with one JSON object and nothing else (no Markdown fences, no commentary):
 }
 
 Always return the complete plan: modules missing from your reply are removed.
+A module's "status" in the current plan (planned, in_progress, complete) is set by humans: use it to know what already exists, and keep the key of a module that is in progress or complete. Do not return a status, and do not describe status or progress in descriptions.
 "questions" lists only new questions; do not repeat questions already asked. Use an empty array when nothing is unclear.`
 
 // Input is what one planning run is based on.
@@ -73,6 +74,7 @@ func Prompt(in Input) string {
 			Title       string `json:"title"`
 			Summary     string `json:"summary"`
 			Description string `json:"description"`
+			Status      string `json:"status"` // set by humans, read-only for the agent
 		}
 		type rel struct {
 			From  string `json:"from"`
@@ -85,7 +87,7 @@ func Prompt(in Input) string {
 			Relations []rel `json:"relations"`
 		}{Modules: []mod{}, Relations: []rel{}}
 		for _, m := range in.Modules {
-			cur.Modules = append(cur.Modules, mod{m.Key, m.Title, m.Summary, m.BodyMD})
+			cur.Modules = append(cur.Modules, mod{m.Key, m.Title, m.Summary, m.BodyMD, m.Status})
 		}
 		for _, r := range in.Relations {
 			cur.Relations = append(cur.Relations, rel{r.From, r.To, r.Kind, r.Label})
