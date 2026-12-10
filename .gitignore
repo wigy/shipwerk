@@ -1,0 +1,5 @@
+/.internal/
+/shipwerk
+*.db
+*.db-shm
+*.db-wal

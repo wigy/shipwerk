@@ -1,0 +1,10 @@
+{{define "content"}}
+<h1>Projects</h1>
+<ul class="list">
+{{range .Projects}}
+  <li><a href="/projects/{{.ID}}">{{.Name}}</a> <span class="muted">{{.Description}}</span></li>
+{{else}}
+  <li class="muted">No projects yet.</li>
+{{end}}
+</ul>
+{{end}}

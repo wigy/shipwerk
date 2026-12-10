@@ -1,0 +1,18 @@
+{{define "title"}}{{.Context.Name}} · {{.Project.Name}} · Shipwerk{{end}}
+{{define "content"}}
+<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / {{.Context.Name}}</nav>
+<form method="post" class="editor">
+  <div class="bar">
+    <h1>{{.Context.Name}}</h1>
+    <span class="muted">{{if .Doc.ID}}updated {{.Doc.UpdatedAt}} by {{.Doc.UpdatedBy}}{{else}}not written yet{{end}}</span>
+    {{if .Saved}}<span class="ok">Saved</span>{{end}}
+    <a href="/projects/{{.Project.ID}}/docs/{{.Context.Name}}/history">History</a>
+    <button type="submit">Save</button>
+  </div>
+  <div class="panes">
+    <textarea name="body_md" id="body_md" spellcheck="true" autofocus>
+{{.Doc.BodyMD}}</textarea>
+    <article id="preview" class="md">{{markdown .Doc.BodyMD}}</article>
+  </div>
+</form>
+{{end}}

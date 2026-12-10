@@ -1,0 +1,259 @@
+// Package store owns the SQLite database: schema migrations and queries.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"sort"
+	"strings"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed migrations/*.sql
+var migrationsFS embed.FS
+
+var ErrNotFound = errors.New("not found")
+
+type Store struct {
+	db *sql.DB
+}
+
+// Open opens (creating if needed) the SQLite database at path and applies
+// any pending migrations.
+func Open(ctx context.Context, path string) (*Store, error) {
+	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1) // SQLite: serialize writers.
+	s := &Store{db: db}
+	if err := s.migrate(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+// migrate applies migrations/NNNN_*.sql in order, tracking progress in
+// PRAGMA user_version (= number of applied migrations).
+func (s *Store) migrate(ctx context.Context) error {
+	names, err := fs.Glob(migrationsFS, "migrations/*.sql")
+	if err != nil {
+		return err
+	}
+	sort.Strings(names)
+
+	var version int
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	for i := version; i < len(names); i++ {
+		body, err := migrationsFS.ReadFile(names[i])
+		if err != nil {
+			return err
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("%s: %w", names[i], err)
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type Actor struct {
+	ID   int64
+	Name string
+	Kind string
+}
+
+type Project struct {
+	ID          int64
+	Name        string
+	Description string
+}
+
+type Context struct {
+	ID          int64
+	Name        string
+	Description string
+}
+
+type Document struct {
+	ID        int64
+	ProjectID int64
+	Context   Context
+	BodyMD    string
+	UpdatedBy string
+	UpdatedAt string
+}
+
+type Revision struct {
+	ID        int64
+	BodyMD    string
+	Actor     string
+	CreatedAt string
+}
+
+func (s *Store) ActorByName(ctx context.Context, name string) (Actor, error) {
+	var a Actor
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, name, kind FROM actors WHERE name = ?`, name).
+		Scan(&a.ID, &a.Name, &a.Kind)
+	return a, notFound(err)
+}
+
+func (s *Store) Projects(ctx context.Context) ([]Project, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, name, description FROM projects ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Project
+	for rows.Next() {
+		var p Project
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) Project(ctx context.Context, id int64) (Project, error) {
+	var p Project
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, name, description FROM projects WHERE id = ?`, id).
+		Scan(&p.ID, &p.Name, &p.Description)
+	return p, notFound(err)
+}
+
+func (s *Store) Contexts(ctx context.Context) ([]Context, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, name, description FROM document_contexts ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Context
+	for rows.Next() {
+		var c Context
+		if err := rows.Scan(&c.ID, &c.Name, &c.Description); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ContextByName(ctx context.Context, name string) (Context, error) {
+	var c Context
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, name, description FROM document_contexts WHERE name = ?`, name).
+		Scan(&c.ID, &c.Name, &c.Description)
+	return c, notFound(err)
+}
+
+// Document returns the project's document for the given context, or
+// ErrNotFound if none has been written yet.
+func (s *Store) Document(ctx context.Context, projectID int64, c Context) (Document, error) {
+	d := Document{ProjectID: projectID, Context: c}
+	err := s.db.QueryRowContext(ctx, `
+		SELECT d.id, d.body_md, a.name, d.updated_at
+		FROM documents d JOIN actors a ON a.id = d.updated_by
+		WHERE d.project_id = ? AND d.context_id = ?`, projectID, c.ID).
+		Scan(&d.ID, &d.BodyMD, &d.UpdatedBy, &d.UpdatedAt)
+	return d, notFound(err)
+}
+
+// SaveDocument creates or updates the project's document for the context and
+// records a revision attributed to actor. Saving unchanged content is a no-op.
+func (s *Store) SaveDocument(ctx context.Context, projectID, contextID, actorID int64, body string) error {
+	body = strings.ReplaceAll(body, "\r\n", "\n")
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var docID int64
+	var current string
+	err = tx.QueryRowContext(ctx,
+		`SELECT id, body_md FROM documents WHERE project_id = ? AND context_id = ?`,
+		projectID, contextID).Scan(&docID, &current)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO documents (project_id, context_id, body_md, created_by, updated_by)
+			VALUES (?, ?, ?, ?, ?)`, projectID, contextID, body, actorID, actorID)
+		if err != nil {
+			return err
+		}
+		if docID, err = res.LastInsertId(); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	case current == body:
+		return nil
+	default:
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE documents
+			SET body_md = ?, updated_by = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+			WHERE id = ?`, body, actorID, docID); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO document_revisions (document_id, body_md, actor_id) VALUES (?, ?, ?)`,
+		docID, body, actorID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) Revisions(ctx context.Context, documentID int64) ([]Revision, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT r.id, r.body_md, a.name, r.created_at
+		FROM document_revisions r JOIN actors a ON a.id = r.actor_id
+		WHERE r.document_id = ? ORDER BY r.id DESC`, documentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Revision
+	for rows.Next() {
+		var r Revision
+		if err := rows.Scan(&r.ID, &r.BodyMD, &r.Actor, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func notFound(err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}

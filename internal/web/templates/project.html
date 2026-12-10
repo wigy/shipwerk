@@ -1,0 +1,16 @@
+{{define "title"}}{{.Project.Name}} · Shipwerk{{end}}
+{{define "content"}}
+<nav class="crumbs"><a href="/">Projects</a> / {{.Project.Name}}</nav>
+<h1>{{.Project.Name}}</h1>
+<p class="muted">{{.Project.Description}}</p>
+<h2>Documents</h2>
+<ul class="list">
+{{range .Rows}}
+  <li>
+    <a href="/projects/{{$.Project.ID}}/docs/{{.Context.Name}}">{{.Context.Name}}</a>
+    <span class="muted">{{.Context.Description}}</span>
+    {{if .Doc}}<span class="muted">· updated {{.Doc.UpdatedAt}} by {{.Doc.UpdatedBy}}</span>{{else}}<span class="muted">· not written yet</span>{{end}}
+  </li>
+{{end}}
+</ul>
+{{end}}

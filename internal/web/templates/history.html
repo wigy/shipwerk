@@ -1,0 +1,13 @@
+{{define "title"}}History · {{.Context.Name}} · Shipwerk{{end}}
+{{define "content"}}
+<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}/docs/{{.Context.Name}}">{{.Context.Name}}</a> / history</nav>
+<h1>History</h1>
+{{range .Revisions}}
+<details class="rev">
+  <summary>#{{.ID}} · {{.CreatedAt}} · {{.Actor}}</summary>
+  <pre>{{.BodyMD}}</pre>
+</details>
+{{else}}
+<p class="muted">No revisions yet.</p>
+{{end}}
+{{end}}
