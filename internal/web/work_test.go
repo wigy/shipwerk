@@ -1,0 +1,152 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/wigy/shipwerk/internal/store"
+	"github.com/wigy/shipwerk/internal/workflow"
+)
+
+func workEnv(t *testing.T) *testEnv {
+	t.Helper()
+	e := newEnv(t, Options{})
+	e.srv.opts.Work = workflow.New(e.st) // every stage manual
+	return e
+}
+
+func (e *testEnv) item(t *testing.T, id int64) store.WorkItem {
+	t.Helper()
+	w, err := e.st.WorkItem(context.Background(), 1, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func (e *testEnv) act(t *testing.T, id int64, event, comment string) (*http.Response, string) {
+	t.Helper()
+	w := e.item(t, id)
+	return e.post(t, "/projects/1/work/"+strconv.FormatInt(id, 10)+"/actions", url.Values{
+		"event": {event}, "comment": {comment}, "version": {strconv.Itoa(w.Version)}})
+}
+
+func TestCreateWorkItems(t *testing.T) {
+	e := workEnv(t)
+	res, body := e.post(t, "/projects/1/work", url.Values{"type": {"bug"}, "title": {"  "}})
+	if res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "needs a title") {
+		t.Fatalf("empty title: %d", res.StatusCode)
+	}
+	res, _ = e.post(t, "/projects/1/work", url.Values{"type": {"bug"}, "title": {"Crash on save"},
+		"description": {"1. Save\r\n2. Crash"}, "start": {"1"}})
+	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/projects/1/work/1" {
+		t.Fatalf("create: %d %s", res.StatusCode, res.Header.Get("Location"))
+	}
+	w := e.item(t, 1)
+	if w.Type != store.WorkBug || w.State != store.WorkReady || w.DescriptionMD != "1. Save\n2. Crash" {
+		t.Fatalf("%+v", w)
+	}
+	e.post(t, "/projects/1/work", url.Values{"type": {"feature"}, "title": {"Export"}})
+	if w := e.item(t, 2); w.State != store.WorkNew {
+		t.Fatalf("not started: %s", w.State)
+	}
+	list := get(t, e.ts.URL+"/projects/1/work")
+	if !strings.Contains(list, "Crash on save") || !strings.Contains(list, "Export") {
+		t.Error("list lacks items")
+	}
+	if l := get(t, e.ts.URL+"/projects/1/work?type=bug"); strings.Contains(l, "Export") {
+		t.Error("type filter")
+	}
+	if l := get(t, e.ts.URL+"/projects/1/work?state=new"); strings.Contains(l, "Crash on save") {
+		t.Error("state filter")
+	}
+}
+
+func TestWorkActions(t *testing.T) {
+	e := workEnv(t)
+	ctx := context.Background()
+	id, err := e.srv.opts.Work.Create(ctx, store.WorkItem{ProjectID: 1, Type: store.WorkFeature, Title: "Export"}, true, e.actor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := get(t, e.ts.URL+"/projects/1/work/1")
+	if !strings.Contains(page, `value="pause"`) || strings.Contains(page, `value="approve"`) {
+		t.Error("ready item's actions")
+	}
+	e.srv.opts.Work.Tick(ctx) // specs is manual here: running, waiting for a report
+	page = get(t, e.ts.URL+"/projects/1/work/1")
+	if !strings.Contains(page, `value="succeed"`) || !strings.Contains(page, "Manual stage") {
+		t.Fatal("manual stage report not offered")
+	}
+	if res, _ := e.act(t, id, workflow.EvApprove, ""); res.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("approve while running: %d", res.StatusCode)
+	}
+	e.act(t, id, workflow.EvSucceed, "")
+	if w := e.item(t, id); w.State != store.WorkApproval {
+		t.Fatalf("after report: %s", w.State)
+	}
+	if res, body := e.act(t, id, workflow.EvReject, ""); res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "comment is required") {
+		t.Fatalf("reject without comment: %d", res.StatusCode)
+	}
+	e.act(t, id, workflow.EvReject, "Smaller please")
+	for _, ev := range []string{workflow.EvPause, workflow.EvResume} {
+		if res, _ := e.act(t, id, ev, ""); res.StatusCode != http.StatusSeeOther {
+			t.Fatalf("%s: %d", ev, res.StatusCode)
+		}
+	}
+	// A stale form changes nothing.
+	w := e.item(t, id)
+	res, body := e.post(t, "/projects/1/work/1/actions", url.Values{"event": {"cancel"}, "version": {strconv.Itoa(w.Version - 1)}})
+	if res.StatusCode != http.StatusConflict || !strings.Contains(body, "changed meanwhile") || e.item(t, id).State == store.WorkCancelled {
+		t.Fatalf("stale: %d", res.StatusCode)
+	}
+	if res, _ := e.act(t, id, workflow.EvCancel, ""); res.StatusCode != http.StatusSeeOther || e.item(t, id).State != store.WorkCancelled {
+		t.Fatal("cancel")
+	}
+	page = get(t, e.ts.URL+"/projects/1/work/1")
+	if !strings.Contains(page, "Smaller please") || strings.Contains(page, `name="event"`) {
+		t.Error("history lacks the comment, or a cancelled item offers actions")
+	}
+}
+
+func TestWorkItemNotFound(t *testing.T) {
+	e := workEnv(t)
+	e.srv.opts.Work.Create(context.Background(), store.WorkItem{ProjectID: 1, Type: store.WorkBug, Title: "x"}, false, e.actor.ID)
+	for _, path := range []string{"/projects/2/work/1", "/projects/1/work/9", "/projects/1/work/abc"} {
+		res, err := http.Get(e.ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: %d", path, res.StatusCode)
+		}
+	}
+	if res, _ := e.post(t, "/projects/2/work/1/actions", url.Values{"event": {"start"}, "version": {"1"}}); res.StatusCode != http.StatusNotFound {
+		t.Errorf("action in another project: %d", res.StatusCode)
+	}
+}
+
+func TestWorkItemEscaping(t *testing.T) {
+	e := workEnv(t)
+	ctx := context.Background()
+	id, _ := e.srv.opts.Work.Create(ctx, store.WorkItem{ProjectID: 1, Type: store.WorkFeature,
+		Title: `<script>alert(1)</script>`, DescriptionMD: "<img src=x onerror=alert(2)>\n\n**bold**"}, true, e.actor.ID)
+	e.srv.opts.Work.Tick(ctx)
+	e.act(t, id, workflow.EvSucceed, "")
+	e.act(t, id, workflow.EvReject, `<b onmouseover=alert(3)>no</b>`)
+	for _, page := range []string{get(t, e.ts.URL+"/projects/1/work/1"), get(t, e.ts.URL+"/projects/1/work")} {
+		for _, bad := range []string{"<script>alert", "<img src=x", "<b onmouseover"} {
+			if strings.Contains(page, bad) {
+				t.Errorf("unescaped %q", bad)
+			}
+		}
+	}
+	if !strings.Contains(get(t, e.ts.URL+"/projects/1/work/1"), "<strong>bold</strong>") {
+		t.Error("Markdown not rendered")
+	}
+}

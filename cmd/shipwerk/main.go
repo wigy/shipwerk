@@ -19,6 +19,7 @@ import (
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
 	"github.com/wigy/shipwerk/internal/web"
+	"github.com/wigy/shipwerk/internal/workflow"
 )
 
 func main() {
@@ -57,6 +58,7 @@ func main() {
 	}
 	runs := runctl.New(st)
 	orch := orchestrator.New(st, runs, root)
+	work := workflow.New(st)
 	actor, err := st.ActorByName(ctx, *actorName)
 	if err != nil {
 		log.Fatalf("actor %q: %v", *actorName, err)
@@ -71,23 +73,32 @@ func main() {
 		LocalLLMBaseURL: localBase + "/local-llm",
 		Orchestrator:    orch,
 		Runs:            runs,
+		Work:            work,
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
+	// QA and release stay manual: a person reports their outcome.
+	work.Register(workflow.StageSpecs, workflow.SpecsStage{Store: st, Writer: srv.SpecLauncher()})
+	work.Register(workflow.StageCoding, workflow.CodingStage{Store: st, Coding: workflow.Jobs{Store: st, Orchestrator: orch}})
 	hs := &http.Server{Addr: *addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		hs.Shutdown(shutdown)
+		work.Shutdown(shutdown)
 		orch.Shutdown(shutdown)
 	}()
 	orch.Start(ctx, 5*time.Second) // also resumes jobs of the previous process
+	work.Start(ctx, 5*time.Second) // and work items' active runs
 	log.Printf("shipwerk on http://%s (acting as %s, db %s)", *addr, actor.Name, *dbPath)
 	if err := hs.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+	<-stopped // let running steps record where they stopped
 }
 
 // selfURL is how the server reaches itself, e.g. for the local LLM API.

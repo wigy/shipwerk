@@ -52,7 +52,13 @@ type Input struct {
 	Module        store.Module
 	Modules       []store.Module // the whole plan, to describe neighbours
 	Relations     []store.Relation
-	ExistingSpecs []store.Spec // already written for this module
+	ExistingSpecs []store.Spec // already written for this module (or work item)
+
+	// WorkItem, when set, is the feature or bug to write specs for; Module
+	// is then the module it belongs to, if any, and Feedback holds the
+	// comments of people who rejected earlier specs.
+	WorkItem *store.WorkItem
+	Feedback []string
 
 	Questions         []store.Question // asked by the spec writer about this module
 	PlanningQuestions []store.Question
@@ -96,9 +102,26 @@ func Prompt(in Input) string {
 	}
 
 	m := in.Module
-	fmt.Fprintf(&b, "\n# Module to implement: %s (key %q, status %s)\n\n%s\n", m.Title, m.Key, label(m.Status), m.Summary)
-	if body := strings.TrimSpace(m.BodyMD); body != "" {
-		b.WriteString("\n" + body + "\n")
+	w := in.WorkItem
+	if w != nil {
+		kind := "Feature to implement"
+		if w.Type == store.WorkBug {
+			kind = "Bug to fix"
+		}
+		fmt.Fprintf(&b, "\n# %s: %s\n", kind, w.Title)
+		if d := strings.TrimSpace(w.DescriptionMD); d != "" {
+			b.WriteString("\n" + d + "\n")
+		}
+	}
+	if m.Key != "" {
+		heading := "Module to implement"
+		if w != nil {
+			heading = "Module it belongs to"
+		}
+		fmt.Fprintf(&b, "\n# %s: %s (key %q, status %s)\n\n%s\n", heading, m.Title, m.Key, label(m.Status), m.Summary)
+		if body := strings.TrimSpace(m.BodyMD); body != "" {
+			b.WriteString("\n" + body + "\n")
+		}
 	}
 
 	byKey := map[string]store.Module{}
@@ -129,7 +152,11 @@ func Prompt(in Input) string {
 	}
 
 	if len(in.ExistingSpecs) > 0 {
-		b.WriteString("\n# Specs this module already has (do not repeat them)\n")
+		if w != nil {
+			b.WriteString("\n# Specs already written for this item (do not repeat approved ones; replace rejected ones)\n")
+		} else {
+			b.WriteString("\n# Specs this module already has (do not repeat them)\n")
+		}
 		for _, sp := range in.ExistingSpecs {
 			fmt.Fprintf(&b, "\n## %s (%s)\n\n%s\n", sp.Title, label(sp.Status), sp.Summary)
 			if sp.Status == store.SpecRejected && sp.DecisionNote != "" {
@@ -150,9 +177,26 @@ func Prompt(in Input) string {
 			}
 		}
 	}
-	questions("Your earlier questions about this module (do not ask again)", in.Questions)
+	if len(in.Feedback) > 0 {
+		b.WriteString("\n# Why earlier specs were rejected (address this)\n\n")
+		for _, f := range in.Feedback {
+			b.WriteString("- " + strings.ReplaceAll(strings.TrimSpace(f), "\n", "\n  ") + "\n")
+		}
+	}
+	about := "this module"
+	if w != nil {
+		about = "this item"
+	}
+	questions("Your earlier questions about "+about+" (do not ask again)", in.Questions)
 	questions("Planning questions of the project (do not ask again)", in.PlanningQuestions)
-	b.WriteString("\nWrite the specs to implement this module.")
+	switch {
+	case w != nil && w.Type == store.WorkBug:
+		b.WriteString("\nWrite the specs to fix this bug: usually one small spec, including a test that reproduces it.")
+	case w != nil:
+		b.WriteString("\nWrite the specs to implement this feature.")
+	default:
+		b.WriteString("\nWrite the specs to implement this module.")
+	}
 	return b.String()
 }
 
@@ -197,6 +241,15 @@ func Parse(text string) (Output, error) {
 		return Output{}, errors.New("reply has no specs and no questions")
 	}
 	return out, nil
+}
+
+// RunWorkItem executes one spec run for a work item; approveNote, if set,
+// approves the specs it stores.
+func RunWorkItem(ctx context.Context, st *store.Store, client *llm.Client, agent store.Agent, runID int64, w store.WorkItem, approveNote, prompt string) error {
+	out, res, err := agentkit.CallJSON(ctx, client, agent, System(agent.SystemPrompt), prompt, Parse)
+	return agentkit.Finish(ctx, st, runID, res, err, func() error {
+		return st.ApplyWorkItemSpecs(ctx, w, runID, agent.ActorID, out.Specs, out.Questions, approveNote, res.Text, res.InputTokens, res.OutputTokens)
+	})
 }
 
 // Run executes one spec run that StartRun already recorded for module m.

@@ -50,43 +50,12 @@ func (s *Server) implementModule(w http.ResponseWriter, r *http.Request) {
 		back = specsURL(p.ID) + "/modules/" + url.PathEscape(m.Key)
 	}
 
-	agent, err := s.store.Agent(ctx, specwriter.AgentKey)
-	if err != nil {
-		s.fail(w, err)
+	_, err = s.specs.Module(ctx, p.ID, m, s.actor.ID)
+	var perr specwriter.ProviderError
+	if errors.As(err, &perr) {
+		s.renderPlanning(w, r, p, perr.Error())
 		return
 	}
-	client, err := s.client(agent.Provider)
-	if err != nil {
-		s.renderPlanning(w, r, p, "Spec writer provider: "+err.Error())
-		return
-	}
-	in := specwriter.Input{Module: m, Modules: mods}
-	if c, err := s.store.ContextByName(ctx, "vision"); err == nil {
-		if d, err := s.store.Document(ctx, p.ID, c); err == nil {
-			in.Vision = d.BodyMD
-		}
-	}
-	if in.Relations, err = s.store.Relations(ctx, p.ID); err == nil {
-		if in.Decisions, err = s.store.Items(ctx, store.Decisions, p.ID); err == nil {
-			if in.Milestones, err = s.store.Items(ctx, store.Milestones, p.ID); err == nil {
-				if in.Repositories, err = s.store.Repositories(ctx, p.ID); err == nil {
-					in.ExistingSpecs, err = s.store.ModuleSpecs(ctx, p.ID, m.Key)
-				}
-			}
-		}
-	}
-	if err == nil {
-		in.Questions, err = s.store.SourceQuestions(ctx, p.ID, store.TopicSpecs, store.SourceModule, m.Key)
-	}
-	if err == nil {
-		in.PlanningQuestions, err = s.store.Questions(ctx, p.ID, store.TopicPlanning)
-	}
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	prompt := specwriter.Prompt(in)
-	run, err := s.opts.Runs.Begin(context.Background(), p.ID, agent, m.ID, s.actor.ID, prompt)
 	if errors.Is(err, store.ErrRunActive) {
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
@@ -99,16 +68,6 @@ func (s *Server) implementModule(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	go func() {
-		defer run.End()
-		ctx, cancel := context.WithTimeout(run.Context, runTimeout)
-		defer cancel()
-		if err := specwriter.Run(ctx, s.store, client, agent, p.ID, run.ID, m, prompt); err != nil {
-			logRunError("spec", run.ID, p.ID, err)
-			return
-		}
-		s.autoStart(ctx, p.ID, m.Key) // specs may have been approved automatically
-	}()
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
@@ -138,12 +97,13 @@ func (s *Server) specsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	type moduleRow struct {
 		Key, Title string
+		Link       string // set for a work item's own specs
 		Counts     map[string]int
 		Total      int
 		Open       int // unanswered spec questions
 	}
 	rows := map[string]*moduleRow{}
-	var inPlan, removed []*moduleRow
+	var inPlan, removed, items []*moduleRow
 	for _, m := range mods {
 		row := &moduleRow{Key: m.Key, Title: m.Title, Counts: map[string]int{}}
 		rows[m.Key] = row
@@ -160,6 +120,12 @@ func (s *Server) specsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	var waiting []store.Spec
 	for _, sp := range specs {
+		if _, ok := rows[sp.ModuleKey]; !ok && sp.WorkItemID != 0 && sp.ModuleID == 0 {
+			// A work item without a module: its specs belong to the item.
+			row := &moduleRow{Key: sp.ModuleKey, Title: sp.ModuleTitle, Link: workItemURL(p.ID, sp.WorkItemID), Counts: map[string]int{}}
+			rows[sp.ModuleKey] = row
+			items = append(items, row)
+		}
 		row := get(sp.ModuleKey, sp.ModuleTitle)
 		row.Counts[sp.Status]++
 		row.Total++
@@ -171,7 +137,7 @@ func (s *Server) specsPage(w http.ResponseWriter, r *http.Request) {
 		get(q.Key, q.Title).Open = q.Open
 	}
 	s.render(w, "specs", map[string]any{"Project": p, "Waiting": waiting, "Modules": inPlan,
-		"Removed": removed, "Statuses": store.SpecStatuses, "Total": len(specs)})
+		"Removed": removed, "Items": items, "Statuses": store.SpecStatuses, "Total": len(specs)})
 }
 
 // questionSource is a module the spec writer has asked about.

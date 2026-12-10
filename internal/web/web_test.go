@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/wigy/shipwerk/internal/store"
+	"github.com/wigy/shipwerk/internal/workflow"
 )
 
 // Every link on the main pages must resolve (catches template path mistakes).
@@ -21,7 +22,7 @@ func TestPageLinksResolve(t *testing.T) {
 	}
 	defer st.Close()
 	actor, _ := st.ActorByName(ctx, "wigy")
-	srv, err := New(st, actor, Options{})
+	srv, err := New(st, actor, Options{Work: workflow.New(st)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +32,7 @@ func TestPageLinksResolve(t *testing.T) {
 	href := regexp.MustCompile(`href="(/[^"#]*)"`)
 	for _, page := range []string{"/", "/projects/1", "/projects/1/planning", "/settings",
 		"/projects/1/docs/vision", "/projects/1/milestones/1", "/projects/1/decisions/1",
-		"/projects/1/settings", "/projects/1/specs", "/settings/checkpoints", "/projects/1/jobs", "/overview"} {
+		"/projects/1/settings", "/projects/1/specs", "/settings/checkpoints", "/projects/1/jobs", "/overview", "/projects/1/work", "/projects/1/work/new"} {
 		body := get(t, ts.URL+page)
 		for _, m := range href.FindAllStringSubmatch(body, -1) {
 			if res, err := http.Get(ts.URL + m[1]); err != nil || res.StatusCode != 200 {

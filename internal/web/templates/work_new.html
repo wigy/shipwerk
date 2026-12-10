@@ -1,0 +1,24 @@
+{{define "title"}}New {{.Item.Type}} · {{.Project.Name}} · Shipwerk{{end}}
+{{define "content"}}
+<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}/work">work</a> / new</nav>
+<h1>{{if eq .Item.Type "bug"}}Report a bug{{else}}New feature{{end}}</h1>
+{{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}
+<form method="post" action="/projects/{{.Project.ID}}/work" class="stack">
+  <fieldset class="inline">
+    <legend>Type</legend>
+    <label><input type="radio" name="type" value="feature"{{if ne .Item.Type "bug"}} checked{{end}}> Feature</label>
+    <label><input type="radio" name="type" value="bug"{{if eq .Item.Type "bug"}} checked{{end}}> Bug</label>
+  </fieldset>
+  <label for="title">Title</label>
+  <input id="title" name="title" value="{{.Item.Title}}" required maxlength="200">
+  <label for="description">Description <span class="muted small">(Markdown)</span></label>
+  <textarea id="description" name="description" rows="10" placeholder="{{if eq .Item.Type "bug"}}Steps to reproduce, what you expected, and what happened instead.{{else}}What it should do and why.{{end}}">{{.Item.DescriptionMD}}</textarea>
+  <label for="module">Module <span class="muted small">(optional)</span></label>
+  <select id="module" name="module">
+    <option value="">none</option>
+    {{range .Modules}}<option value="{{.ID}}"{{if eq .ID $.Item.ModuleID}} selected{{end}}>{{.Title}}</option>{{end}}
+  </select>
+  <label><input type="checkbox" name="start" value="1"{{if .Start}} checked{{end}}> Start right away</label>
+  <div><button type="submit">Create</button></div>
+</form>
+{{end}}

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strconv"
 	"strings"
 )
 
@@ -22,6 +23,7 @@ type Spec struct {
 	ModuleID     int64 // 0 if the module was removed by re-planning
 	ModuleKey    string
 	ModuleTitle  string
+	WorkItemID   int64 // 0 unless written for a work item
 	RunID        int64
 	Title        string
 	Summary      string
@@ -60,59 +62,97 @@ func (sp Spec) Validate() error {
 // progress (never backwards, and only if there are specs). Only Title, Summary
 // and BodyMD of specs, and Question and Reason of questions, are used.
 func (s *Store) ApplySpecs(ctx context.Context, projectID, runID, actorID int64, m Module, specs []Spec, questions []Question, response string, in, out int) error {
-	// Read checkpoints before the transaction: the pool has one connection.
 	approval, err := s.Checkpoint(ctx, "spec_approval")
 	if err != nil {
 		return err
 	}
+	b := specBatch{projectID: projectID, runID: runID, actorID: actorID, module: m, specs: specs,
+		questions: questions, sourceKind: SourceModule, sourceRef: m.Key}
+	if approval.IsAuto() {
+		b.approveNote = "Approved automatically: the spec approval checkpoint is set to automatic."
+	}
+	return s.applySpecs(ctx, b, response, in, out)
+}
+
+// ApplyWorkItemSpecs is ApplySpecs for specs written for a work item: they
+// are filed under the item's module (or its own key), and its questions
+// under the item. approveNote, if set, approves the specs with that note;
+// the item's workflow decides that, not the spec approval checkpoint.
+func (s *Store) ApplyWorkItemSpecs(ctx context.Context, w WorkItem, runID, actorID int64, specs []Spec, questions []Question, approveNote, response string, in, out int) error {
+	m := Module{ID: w.ModuleID, Key: w.SpecModuleKey(), Title: workSpecTitle(w)}
+	return s.applySpecs(ctx, specBatch{projectID: w.ProjectID, runID: runID, actorID: actorID, module: m, workItemID: w.ID,
+		specs: specs, questions: questions, sourceKind: SourceWorkItem, sourceRef: strconv.FormatInt(w.ID, 10),
+		approveNote: approveNote}, response, in, out)
+}
+
+type specBatch struct {
+	projectID, runID, actorID int64
+	module                    Module
+	workItemID                int64
+	specs                     []Spec
+	questions                 []Question
+	sourceKind, sourceRef     string
+	approveNote               string // approves the specs when set
+}
+
+func (s *Store) applySpecs(ctx context.Context, b specBatch, response string, in, out int) error {
+	// Read checkpoints before the transaction: the pool has one connection.
 	progress, err := s.Checkpoint(ctx, "module_in_progress")
 	if err != nil {
 		return err
 	}
-	for _, sp := range specs {
+	for _, sp := range b.specs {
 		if err := sp.Validate(); err != nil {
 			return err
 		}
 	}
 	status, note := SpecWaiting, ""
 	var decidedBy any
-	if approval.IsAuto() {
-		status, note, decidedBy = SpecApproved, "Approved automatically: the spec approval checkpoint is set to automatic.", actorID
+	if b.approveNote != "" {
+		status, note, decidedBy = SpecApproved, b.approveNote, b.actorID
 	}
+	m := b.module
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := finishRun(ctx, tx, runID, response, in, out); err != nil {
+	if err := finishRun(ctx, tx, b.runID, response, in, out); err != nil {
 		return err
 	}
-	for i, sp := range specs {
+	for i, sp := range b.specs {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO specs (project_id, module_id, module_key, module_title, run_id, position,
+			INSERT INTO specs (project_id, module_id, module_key, module_title, work_item_id, run_id, position,
 			                   title, summary, body_md, status, decision_note, decided_by, decided_at, created_by)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IS NULL THEN NULL ELSE `+isoNow+` END, ?)`,
-			projectID, nullID(m.ID), m.Key, m.Title, runID, i, sp.Title, sp.Summary, sp.BodyMD,
-			status, note, decidedBy, decidedBy, actorID); err != nil {
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IS NULL THEN NULL ELSE `+isoNow+` END, ?)`,
+			b.projectID, nullID(m.ID), m.Key, m.Title, nullID(b.workItemID), b.runID, i, sp.Title, sp.Summary, sp.BodyMD,
+			status, note, decidedBy, decidedBy, b.actorID); err != nil {
 			return err
 		}
 	}
-	if err := addSourceQuestions(ctx, tx, projectID, runID, actorID, TopicSpecs, SourceModule, m.Key, questions); err != nil {
+	if err := addSourceQuestions(ctx, tx, b.projectID, b.runID, b.actorID, TopicSpecs, b.sourceKind, b.sourceRef, b.questions); err != nil {
 		return err
 	}
-	if len(specs) > 0 && progress.IsAuto() {
+	if len(b.specs) > 0 && progress.IsAuto() && m.ID != 0 {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE modules SET status = 'in_progress', updated_by = ?, updated_at = `+isoNow+`
-			WHERE id = ? AND project_id = ? AND status = 'planned'`, actorID, m.ID, projectID); err != nil {
+			WHERE id = ? AND project_id = ? AND status = 'planned'`, b.actorID, m.ID, b.projectID); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
+// RunSpecCount returns how many specs an agent run stored.
+func (s *Store) RunSpecCount(ctx context.Context, runID int64) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM specs WHERE run_id = ?`, runID).Scan(&n)
+	return n, err
+}
+
 const specColumns = `
-	s.id, s.project_id, COALESCE(s.module_id, 0), s.module_key, s.module_title, COALESCE(s.run_id, 0),
+	s.id, s.project_id, COALESCE(s.module_id, 0), s.module_key, s.module_title, COALESCE(s.work_item_id, 0), COALESCE(s.run_id, 0),
 	s.title, s.summary, s.body_md, s.status, s.decision_note, COALESCE(d.name, ''),
 	COALESCE(s.decided_at, ''), c.name, s.created_at, s.version, COALESCE(u.name, ''), COALESCE(s.updated_at, '')
 	FROM specs s
@@ -129,7 +169,7 @@ func (s *Store) querySpecs(ctx context.Context, where string, args ...any) ([]Sp
 	var out []Spec
 	for rows.Next() {
 		var sp Spec
-		if err := rows.Scan(&sp.ID, &sp.ProjectID, &sp.ModuleID, &sp.ModuleKey, &sp.ModuleTitle, &sp.RunID,
+		if err := rows.Scan(&sp.ID, &sp.ProjectID, &sp.ModuleID, &sp.ModuleKey, &sp.ModuleTitle, &sp.WorkItemID, &sp.RunID,
 			&sp.Title, &sp.Summary, &sp.BodyMD, &sp.Status, &sp.DecisionNote, &sp.DecidedBy,
 			&sp.DecidedAt, &sp.CreatedBy, &sp.CreatedAt, &sp.Version, &sp.UpdatedBy, &sp.UpdatedAt); err != nil {
 			return nil, err

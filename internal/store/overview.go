@@ -15,6 +15,18 @@ type ProjectOverview struct {
 	RunningRuns   int
 	WaitingSpecs  int
 	ActiveJobs    int
+	Work          map[string]int // work items by state
+}
+
+// OpenWork counts work items that are neither done nor cancelled.
+func (p ProjectOverview) OpenWork() int {
+	n := 0
+	for state, c := range p.Work {
+		if state != WorkDone && state != WorkCancelled {
+			n += c
+		}
+	}
+	return n
 }
 
 // AgentOverview is an agent with its running runs (all projects).
@@ -44,7 +56,7 @@ func (s *Store) Overview(ctx context.Context) (Overview, error) {
 	byID := map[int64]*ProjectOverview{}
 	o.Projects = make([]ProjectOverview, len(ps))
 	for i, p := range ps {
-		o.Projects[i] = ProjectOverview{Project: p, Milestones: map[string]int{}, Modules: map[string]int{}}
+		o.Projects[i] = ProjectOverview{Project: p, Milestones: map[string]int{}, Modules: map[string]int{}, Work: map[string]int{}}
 		byID[p.ID] = &o.Projects[i]
 	}
 	// count runs a "project_id, key, n" query into the projects.
@@ -86,6 +98,8 @@ func (s *Store) Overview(ctx context.Context) (Overview, error) {
 			func(p *ProjectOverview, _ string, n int) { p.WaitingSpecs = n }},
 		{`SELECT project_id, NULL, COUNT(*) FROM jobs WHERE status IN ('queued', 'running', 'waiting') GROUP BY project_id`,
 			func(p *ProjectOverview, _ string, n int) { p.ActiveJobs = n }},
+		{`SELECT project_id, state, COUNT(*) FROM work_items GROUP BY project_id, state`,
+			func(p *ProjectOverview, k string, n int) { p.Work[k] = n }},
 	}
 	for _, q := range queries {
 		if err := count(q.q, q.add); err != nil {

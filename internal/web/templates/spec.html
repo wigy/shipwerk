@@ -1,6 +1,7 @@
 {{define "title"}}{{.Spec.Title}} · Specs · Shipwerk{{end}}
 {{define "content"}}
-<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}/specs">specs</a> / <a href="/projects/{{.Project.ID}}/specs/modules/{{.Spec.ModuleKey}}">{{.Spec.ModuleTitle}}</a></nav>
+<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}/specs">specs</a> / {{if and .Spec.WorkItemID (not .Spec.ModuleID)}}<a href="/projects/{{.Project.ID}}/work/{{.Spec.WorkItemID}}">{{.Spec.ModuleTitle}}</a>{{else}}<a href="/projects/{{.Project.ID}}/specs/modules/{{.Spec.ModuleKey}}">{{.Spec.ModuleTitle}}</a>{{end}}</nav>
+{{if .Spec.WorkItemID}}<p class="muted small">Written for <a href="/projects/{{.Project.ID}}/work/{{.Spec.WorkItemID}}">work item {{.Spec.WorkItemID}}</a>; its workflow starts coding.</p>{{end}}
 {{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}
 <div class="spec-page">
   <article class="card">

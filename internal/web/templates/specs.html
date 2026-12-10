@@ -31,6 +31,18 @@
   {{else}}<p class="muted">The plan has no modules yet. Start on the <a href="/projects/{{.Project.ID}}/planning">planning</a> page.</p>{{end}}
 </section>
 
+{{if .Items}}
+<section class="items">
+  <h2>Work items</h2>
+  <p class="muted small">Specs written for <a href="/projects/{{.Project.ID}}/work">features and bugs</a> that belong to no module.</p>
+  <table class="counts">
+    <thead><tr><th>Item</th>{{range $.Statuses}}<th>{{label .}}</th>{{end}}<th>Questions</th></tr></thead>
+    <tbody>
+    {{range .Items}}{{template "spec-row" (dict "Row" . "Statuses" $.Statuses "Project" $.Project)}}{{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}
 {{if .Removed}}
 <section class="items">
   <h2>Removed from the plan</h2>
@@ -47,7 +59,7 @@
 
 {{define "spec-row"}}{{$row := .Row}}
 <tr>
-  <td><a href="/projects/{{.Project.ID}}/specs/modules/{{$row.Key}}"><strong>{{$row.Title}}</strong></a>{{if not $row.Total}} <span class="muted small">· no specs yet</span>{{end}}</td>
+  <td><a href="{{if $row.Link}}{{$row.Link}}{{else}}/projects/{{.Project.ID}}/specs/modules/{{$row.Key}}{{end}}"><strong>{{$row.Title}}</strong></a>{{if not $row.Total}} <span class="muted small">· no specs yet</span>{{end}}</td>
   {{range $st := .Statuses}}<td>{{with index $row.Counts $st}}<span class="pill pill-{{$st}}">{{.}}</span>{{else}}<span class="muted">0</span>{{end}}</td>{{end}}
   <td>{{if $row.Open}}<span class="badge">{{$row.Open}} open</span>{{else}}<span class="muted">–</span>{{end}}</td>
 </tr>

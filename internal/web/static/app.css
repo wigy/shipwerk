@@ -215,3 +215,20 @@ button.small { padding:.15rem .55rem; font-size:.8rem; border:0; border-radius:5
 .events { list-style:none; padding:0; }
 .events li { padding:.25rem 0; border-bottom:1px solid var(--line); }
 .review + .review { border-top:1px solid var(--line); margin-top:.5rem; }
+
+/* Work items */
+.pill-type-feature { background:#e0e7ff; color:#3730a3; }
+.pill-type-bug { background:#fee2e2; color:#991b1b; }
+.pill-work-new, .pill-work-ready { background:#f3f4f6; color:#374151; }
+.pill-work-running { background:#dbeafe; color:#1e40af; }
+.pill-work-waiting_approval { background:#fef3c7; color:#92400e; }
+.pill-work-failed { background:#fee2e2; color:#991b1b; }
+.pill-work-done { background:#dcfce7; color:#166534; }
+.pill-work-cancelled, .pill-paused { background:#e5e7eb; color:#4b5563; }
+.badge-err { background:#fee2e2; color:#991b1b; }
+.list li.attention { border-left:3px solid #f59e0b; padding-left:.5rem; }
+.filters { display:flex; gap:1rem; align-items:end; margin:.75rem 0; flex-wrap:wrap; }
+.stack { display:flex; flex-direction:column; gap:.4rem; max-width:50rem; }
+.stack input:not([type]), .stack textarea, .stack select { padding:.45rem .6rem; border:1px solid var(--line); border-radius:6px; font:inherit; }
+fieldset.inline { border:0; padding:0; display:flex; gap:1rem; }
+button.small { font-size:.85rem; padding:.3rem .7rem; margin-top:.5rem; }

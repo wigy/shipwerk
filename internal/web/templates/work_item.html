@@ -1,0 +1,88 @@
+{{define "title"}}{{.Item.Title}} · {{.Project.Name}} · Shipwerk{{end}}
+{{define "head"}}{{if .Active}}<meta http-equiv="refresh" content="10">{{end}}{{end}}
+{{define "content"}}
+<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}/work">work</a> / {{.Item.ID}}</nav>
+<div class="bar">
+  <span class="pill pill-type-{{.Item.Type}}">{{.Item.Type}}</span>
+  <h1>{{.Item.Title}}</h1>
+  <span class="pill pill-work-{{.Item.State}}">{{label .Item.State}}</span>
+  {{if .Item.Paused}}<span class="pill pill-paused">paused</span>{{end}}
+</div>
+{{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}
+
+<ol class="stages" aria-label="Workflow">
+  {{range .Stages}}<li class="stage stage-{{.State}}">{{.Label}}{{if eq .State "current"}}<span class="visually-hidden"> (current)</span>{{end}}</li>{{end}}
+</ol>
+{{if .Item.Message}}<p class="{{if eq .Item.State "failed"}}err{{else}}muted{{end}}">{{.Item.Message}}</p>{{end}}
+
+{{if .Allowed}}
+<section class="card job-actions">
+  <h2>What next</h2>
+  {{if .Allowed.approve}}<p class="muted small">{{if eq .Item.Stage "specs"}}Approving approves the specs below; rejecting rejects them and has new ones written.{{else}}Approve to continue to the next stage.{{end}}</p>{{end}}
+  <form method="post" action="/projects/{{.Project.ID}}/work/{{.Item.ID}}/actions">
+    <input type="hidden" name="version" value="{{.Item.Version}}">
+    {{if or .Allowed.reject .Allowed.return .Allowed.succeed}}
+    <label for="comment">Comment <span class="muted">(required to reject or return)</span></label>
+    <textarea id="comment" name="comment" rows="3"></textarea>
+    {{end}}
+    <div class="actions">
+      {{if .Allowed.start}}<button type="submit" name="event" value="start" class="approve">Start</button>{{end}}
+      {{if .Allowed.approve}}<button type="submit" name="event" value="approve" class="approve">Approve</button>{{end}}
+      {{if .Allowed.reject}}<button type="submit" name="event" value="reject" class="reject">Reject</button>{{end}}
+      {{if .Allowed.succeed}}<button type="submit" name="event" value="succeed" class="approve">Report {{label .Item.Stage}} done</button>{{end}}
+      {{if .Allowed.fail}}<button type="submit" name="event" value="fail" class="reject">Report {{label .Item.Stage}} failed</button>{{end}}
+      {{if .Allowed.return}}<button type="submit" name="event" value="return">Return to coding</button>{{end}}
+      {{if .Allowed.retry}}<button type="submit" name="event" value="retry" class="secondary">Retry {{label .Item.Stage}}</button>{{end}}
+      {{if .Allowed.pause}}<button type="submit" name="event" value="pause" class="secondary">Pause</button>{{end}}
+      {{if .Allowed.resume}}<button type="submit" name="event" value="resume" class="secondary">Resume</button>{{end}}
+    </div>
+  </form>
+  {{if .Allowed.cancel}}
+  <form method="post" action="/projects/{{.Project.ID}}/work/{{.Item.ID}}/actions" data-confirm="Cancel this item? Its current work is stopped and it can't be restarted.">
+    <input type="hidden" name="version" value="{{.Item.Version}}">
+    <button type="submit" name="event" value="cancel" class="reject small">Cancel item</button>
+  </form>
+  {{end}}
+</section>
+{{end}}
+
+<section class="card">
+  {{if .Item.ModuleTitle}}<p class="muted small">Module: <a href="/projects/{{.Project.ID}}/planning#m-{{.Item.ModuleKey}}">{{.Item.ModuleTitle}}</a></p>{{end}}
+  {{if .Item.DescriptionMD}}<div class="md">{{.DescriptionHTML}}</div>{{else}}<p class="muted">No description.</p>{{end}}
+  <p class="muted small">Created {{.Item.CreatedAt}} by {{.Item.CreatedBy}}</p>
+</section>
+
+<section>
+  <h2>Specs</h2>
+  {{if .Specs}}
+  <ul class="list">
+    {{range .Specs}}
+    <li>
+      <a href="/projects/{{$.Project.ID}}/specs/{{.ID}}"><strong>{{.Title}}</strong></a>
+      <span class="pill pill-{{.Status}}">{{label .Status}}</span>
+      {{with .Job}}· <a href="/projects/{{$.Project.ID}}/jobs/{{.ID}}">job {{.ID}}</a> <span class="pill pill-job-{{.Status}}">{{.Status}}</span> <span class="muted small">{{label .Stage}}</span>{{if .PRURL}} · <a href="{{.PRURL}}">PR #{{.PRNumber}}</a>{{end}}{{end}}
+      {{if .Summary}}<div class="muted small">{{.Summary}}</div>{{end}}
+      {{if and (eq .Status "rejected") .DecisionNote}}<div class="small">Rejected: {{.DecisionNote}}</div>{{end}}
+    </li>
+    {{end}}
+  </ul>
+  {{else}}<p class="muted">No specs yet: the specs stage writes them.</p>{{end}}
+</section>
+
+{{if .Questions}}
+<section>
+  <h2>Questions from the spec writer</h2>
+  <p class="muted small">Answers are saved as you type and used when specs are written again (retry the specs stage).</p>
+  {{range .Questions}}{{template "question" .}}{{end}}
+</section>
+{{end}}
+
+<section>
+  <h2>History</h2>
+  {{if .History}}
+  <ol class="events">
+    {{range .History}}<li><span class="muted small">{{.CreatedAt}} ·</span> <strong>{{.Actor}}</strong> {{.Event}}: {{label .FromStage}} {{label .FromState}} → {{label .ToStage}} {{label .ToState}}{{if .Comment}}<div class="small">{{.Comment}}</div>{{end}}</li>{{end}}
+  </ol>
+  {{else}}<p class="muted">Created, not started.</p>{{end}}
+</section>
+{{end}}

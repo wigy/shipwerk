@@ -21,7 +21,9 @@ import (
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/planner"
 	"github.com/wigy/shipwerk/internal/runctl"
+	"github.com/wigy/shipwerk/internal/specwriter"
 	"github.com/wigy/shipwerk/internal/store"
+	"github.com/wigy/shipwerk/internal/workflow"
 )
 
 //go:embed templates/*.html
@@ -43,6 +45,8 @@ type Options struct {
 	Orchestrator *orchestrator.Orchestrator
 	// Runs starts and stops agent runs; New makes one if nil.
 	Runs *runctl.Controller
+	// Work carries work items through their workflows; nil disables them.
+	Work *workflow.Service
 }
 
 type Server struct {
@@ -51,7 +55,11 @@ type Server struct {
 	opts  Options
 	tmpl  map[string]*template.Template
 	md    goldmark.Markdown
+	specs *specwriter.Launcher
 }
+
+// SpecLauncher starts spec runs with this server's providers.
+func (s *Server) SpecLauncher() *specwriter.Launcher { return s.specs }
 
 func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 	if opts.Runs == nil {
@@ -65,6 +73,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		// Raw HTML in Markdown is escaped (goldmark's default, no WithUnsafe).
 		md: goldmark.New(goldmark.WithExtensions(extension.GFM)),
 	}
+	srv.specs = &specwriter.Launcher{Store: s, Runs: opts.Runs, Client: srv.client, Timeout: runTimeout, After: srv.autoStart}
 	funcs := template.FuncMap{
 		"markdown": srv.renderHTML,
 		"label":    func(status string) string { return strings.ReplaceAll(status, "_", " ") },
@@ -81,7 +90,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"mul":  func(a, b any) float64 { return num(a) * num(b) },
 		"half": func(a any) float64 { return num(a) / 2 },
 	}
-	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm"} {
+	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/"+page+".html")
 		if err != nil {
@@ -116,6 +125,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}/jobs/{job}", s.jobPage)
 	mux.HandleFunc("POST /projects/{id}/jobs/{job}/cancel", s.cancelJob)
 	mux.HandleFunc("POST /projects/{id}/jobs/{job}/actions", s.jobAction)
+	mux.HandleFunc("GET /projects/{id}/work", s.workPage)
+	mux.HandleFunc("GET /projects/{id}/work/new", s.newWorkPage)
+	mux.HandleFunc("POST /projects/{id}/work", s.createWork)
+	mux.HandleFunc("GET /projects/{id}/work/{item}", s.workItemPage)
+	mux.HandleFunc("POST /projects/{id}/work/{item}/actions", s.workAction)
 	s.itemRoutes(mux)
 	mux.HandleFunc("GET /projects/{id}/settings", s.projectSettings)
 	mux.HandleFunc("POST /projects/{id}/repositories", s.addRepository)

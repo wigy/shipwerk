@@ -1,0 +1,30 @@
+{{define "title"}}Work · {{.Project.Name}} · Shipwerk{{end}}
+{{define "content"}}
+<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / work</nav>
+<div class="bar head">
+  <h1>Work</h1>
+  <a class="button" href="/projects/{{.Project.ID}}/work/new">New feature</a>
+  <a class="button secondary" href="/projects/{{.Project.ID}}/work/new?type=bug">Report a bug</a>
+</div>
+<p class="muted">Features and bugs go through specs, coding, QA and release. Stages marked ✓ wait for your approval; QA and release are reported by hand.</p>
+<form method="get" class="filters">
+  <label>Type <select name="type"><option value="">all</option>{{range .Types}}<option value="{{.}}"{{if eq . $.Filter.Type}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label>State <select name="state"><option value="">all</option>{{range .States}}<option value="{{.}}"{{if eq . $.Filter.State}} selected{{end}}>{{label .}}</option>{{end}}</select></label>
+  <button type="submit" class="secondary">Filter</button>
+</form>
+{{if .Items}}
+<ul class="list">
+  {{range .Items}}
+  <li{{if .Attention}} class="attention"{{end}}>
+    <span class="pill pill-type-{{.Type}}">{{.Type}}</span>
+    <a href="/projects/{{$.Project.ID}}/work/{{.ID}}"><strong>{{.Title}}</strong></a>
+    <span class="pill pill-work-{{.State}}">{{label .Stage}} · {{label .State}}</span>
+    {{if .Paused}}<span class="pill pill-paused">paused</span>{{end}}
+    {{if eq .Attention "approval"}}<span class="badge">needs approval</span>{{else if eq .Attention "failed"}}<span class="badge badge-err">failed</span>{{else if eq .Attention "report"}}<span class="badge">report outcome</span>{{end}}
+    <span class="muted small">· updated {{.UpdatedAt}}</span>
+    {{if .Message}}<div class="muted small">{{.Message}}</div>{{end}}
+  </li>
+  {{end}}
+</ul>
+{{else}}<p class="muted">No items{{if or .Filter.Type .Filter.State}} match the filter{{end}}.</p>{{end}}
+{{end}}
