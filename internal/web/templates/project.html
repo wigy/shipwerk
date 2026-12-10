@@ -13,6 +13,26 @@
   </div>
   <p class="muted">The {{.Agent.Name}} agent turns the vision into modules and their relations, and asks questions where it needs more information.</p>
 </section>
+{{range .Lists}}{{$kind := .Kind}}
+<section class="items" id="{{.Kind.Key}}">
+  <h2>{{.Kind.Plural}}</h2>
+  {{if .Items}}
+  <ol class="list">
+    {{range .Items}}
+    <li>
+      <span class="pill pill-{{.Status}}">{{label .Status}}</span>
+      <a href="/projects/{{$.Project.ID}}/{{$kind.Key}}/{{.ID}}">{{.Title}}</a>
+      <span class="muted small">· updated {{.UpdatedAt}} by {{.UpdatedBy}}</span>
+    </li>
+    {{end}}
+  </ol>
+  {{else}}<p class="muted">No {{.Kind.Key}} yet.</p>{{end}}
+  <form method="post" action="/projects/{{$.Project.ID}}/{{.Kind.Key}}" class="add">
+    <input name="title" placeholder="New {{.Kind.Singular}} title" required>
+    <button type="submit">Add</button>
+  </form>
+</section>
+{{end}}
 <h2>Documents</h2>
 <ul class="list">
 {{range .Rows}}

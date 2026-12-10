@@ -1,15 +1,19 @@
-// Autosave for any <textarea data-autosave-url>: after a short pause in typing
-// the text is PUT to that URL. Saves are serialized so an older one can never
-// overwrite a newer one. Optional attributes:
+// Autosave for any element with data-autosave-url: a <textarea> (its text is
+// PUT as the raw body) or a <form> (its fields are PUT form-encoded). The PUT
+// happens after a short pause in typing. Saves are serialized so an older one
+// can never overwrite a newer one. Optional attributes:
 //   data-preview="id"  element whose HTML is replaced by the response body
 //   data-status="id"   element showing Unsaved / Saving… / Saved
-// Ctrl/Cmd+S saves the focused textarea immediately.
+// Ctrl/Cmd+S saves immediately.
 (() => {
   function autosave(src) {
     const url = src.dataset.autosaveUrl;
+    const isForm = src.tagName === "FORM";
+    const read = () => (isForm ? new URLSearchParams(new FormData(src)).toString() : src.value);
+    const headers = isForm ? { "Content-Type": "application/x-www-form-urlencoded" } : {};
     const out = src.dataset.preview && document.getElementById(src.dataset.preview);
     const status = src.dataset.status && document.getElementById(src.dataset.status);
-    let saved = src.value; // last content the server has
+    let saved = read(); // last content the server has
     let inFlight = false;
     let timer;
 
@@ -17,12 +21,12 @@
 
     async function save() {
       clearTimeout(timer);
-      if (inFlight || src.value === saved) return;
+      if (inFlight || read() === saved) return;
       inFlight = true;
-      const body = src.value;
+      const body = read();
       show("Saving…", "muted");
       try {
-        const res = await fetch(url, { method: "PUT", body });
+        const res = await fetch(url, { method: "PUT", body, headers });
         if (!res.ok) throw new Error(res.status);
         if (out) out.innerHTML = await res.text();
         saved = body;
@@ -34,7 +38,7 @@
         return;
       }
       inFlight = false;
-      if (src.value !== saved) schedule(); // typed while saving
+      if (read() !== saved) schedule(); // typed while saving
     }
 
     function schedule() {
@@ -42,16 +46,19 @@
       timer = setTimeout(save, 500);
     }
 
-    src.addEventListener("input", () => { show("Unsaved", "muted"); schedule(); });
+    const changed = () => { if (read() !== saved) { show("Unsaved", "muted"); schedule(); } };
+    src.addEventListener("input", changed);
+    src.addEventListener("change", changed);
     src.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); }
     });
     // Flush on leaving the page; keepalive lets the request outlive it.
     window.addEventListener("pagehide", () => {
-      if (src.value !== saved) fetch(url, { method: "PUT", body: src.value, keepalive: true });
+      const body = read();
+      if (body !== saved) fetch(url, { method: "PUT", body, headers, keepalive: true });
     });
   }
-  document.querySelectorAll("textarea[data-autosave-url]").forEach(autosave);
+  document.querySelectorAll("textarea[data-autosave-url], form[data-autosave-url]").forEach(autosave);
 
   // While an agent run is in progress, poll and reload when it ends.
   const poll = document.querySelector("[data-poll-url]");

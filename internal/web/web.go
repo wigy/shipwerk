@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
@@ -57,12 +58,13 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 	}
 	funcs := template.FuncMap{
 		"markdown": srv.renderHTML,
+		"label":    func(status string) string { return strings.ReplaceAll(status, "_", " ") },
 		// Arithmetic for SVG coordinates.
 		"add":  func(a, b any) float64 { return num(a) + num(b) },
 		"mul":  func(a, b any) float64 { return num(a) * num(b) },
 		"half": func(a any) float64 { return num(a) / 2 },
 	}
-	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning"} {
+	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
@@ -84,7 +86,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}/planning", s.planning)
 	mux.HandleFunc("POST /projects/{id}/planning/runs", s.startPlanning)
 	mux.HandleFunc("GET /projects/{id}/planning/status", s.planningStatus)
-	mux.HandleFunc("PUT /projects/{id}/planning/questions/{qid}", s.answerQuestion)
+	mux.HandleFunc("PUT /projects/{id}/questions/{qid}", s.answerQuestion)
+	s.itemRoutes(mux)
 	mux.HandleFunc("GET /settings", s.settings)
 	mux.HandleFunc("POST /settings/agents/{key}", s.saveAgent)
 	mux.HandleFunc("POST /settings/agents/{key}/test", s.testAgent)
@@ -151,7 +154,20 @@ func (s *Server) project(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "project", map[string]any{"Project": p, "Rows": rows, "Agent": agent})
+	type itemList struct {
+		Kind  store.ItemKind
+		Items []store.Item
+	}
+	var lists []itemList
+	for _, k := range store.ItemKinds {
+		items, err := s.store.Items(r.Context(), k, p.ID)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		lists = append(lists, itemList{k, items})
+	}
+	s.render(w, "project", map[string]any{"Project": p, "Rows": rows, "Agent": agent, "Lists": lists})
 }
 
 func (s *Server) document(w http.ResponseWriter, r *http.Request) {

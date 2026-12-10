@@ -97,7 +97,7 @@
 <div class="question card">
   <p><strong>{{.Question}}</strong></p>
   {{if .Reason}}<p class="muted small">{{.Reason}}</p>{{end}}
-  <textarea rows="3" placeholder="Your answer…" data-autosave-url="/projects/{{.ProjectID}}/planning/questions/{{.ID}}"
+  <textarea rows="3" placeholder="Your answer…" data-autosave-url="/projects/{{.ProjectID}}/questions/{{.ID}}"
             data-status="qs-{{.ID}}">{{.Answer}}</textarea>
   <p class="small muted">asked by {{.AskedBy}}{{if .AnsweredBy}} · answered by {{.AnsweredBy}}{{end}} <span id="qs-{{.ID}}"></span></p>
 </div>

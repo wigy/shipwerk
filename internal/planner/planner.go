@@ -48,10 +48,12 @@ Always return the complete plan: modules missing from your reply are removed.
 
 // Input is what one planning run is based on.
 type Input struct {
-	Vision    string
-	Modules   []store.Module
-	Relations []store.Relation
-	Questions []store.Question
+	Vision     string
+	Decisions  []store.Item
+	Milestones []store.Item
+	Modules    []store.Module
+	Relations  []store.Relation
+	Questions  []store.Question
 }
 
 // Prompt builds the user message for a run.
@@ -59,7 +61,10 @@ func Prompt(in Input) string {
 	var b strings.Builder
 	b.WriteString("# Vision\n\n")
 	b.WriteString(strings.TrimSpace(in.Vision))
-	b.WriteString("\n\n# Current plan\n\n")
+	b.WriteString("\n")
+	writeItems(&b, "Decisions already made (follow them; superseded ones are history)", in.Decisions)
+	writeItems(&b, "Milestones", in.Milestones)
+	b.WriteString("\n# Current plan\n\n")
 	if len(in.Modules) == 0 {
 		b.WriteString("There is no plan yet.\n")
 	} else {
@@ -111,6 +116,19 @@ func Prompt(in Input) string {
 	}
 	b.WriteString("\nReturn the complete updated plan.")
 	return b.String()
+}
+
+func writeItems(b *strings.Builder, heading string, items []store.Item) {
+	if len(items) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "\n# %s\n", heading)
+	for _, it := range items {
+		fmt.Fprintf(b, "\n## %s (%s)\n", it.Title, strings.ReplaceAll(it.Status, "_", " "))
+		if body := strings.TrimSpace(it.BodyMD); body != "" {
+			b.WriteString("\n" + body + "\n")
+		}
+	}
 }
 
 // System combines the configured prompt with the fixed output contract.

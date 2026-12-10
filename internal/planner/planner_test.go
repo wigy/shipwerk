@@ -70,14 +70,16 @@ func TestParseErrors(t *testing.T) {
 
 func TestPrompt(t *testing.T) {
 	p := Prompt(Input{
-		Vision:  "Build X",
-		Modules: []store.Module{{Key: "a", Title: "A"}},
+		Vision:     "Build X",
+		Decisions:  []store.Item{{Title: "Use Go", Status: "accepted", BodyMD: "Single binary."}},
+		Milestones: []store.Item{{Title: "Foundation", Status: "in_progress"}},
+		Modules:    []store.Module{{Key: "a", Title: "A"}},
 		Questions: []store.Question{
 			{Question: "Q1?", Answer: "yes", AnsweredBy: "wigy"},
 			{Question: "Q2?"},
 		},
 	})
-	for _, want := range []string{"# Vision\n\nBuild X", `"key": "a"`, "Q: Q1?\nA (wigy): yes", "- Q2?", "complete updated plan"} {
+	for _, want := range []string{"# Vision\n\nBuild X", "## Use Go (accepted)\n\nSingle binary.", "# Milestones\n\n## Foundation (in progress)", `"key": "a"`, "Q: Q1?\nA (wigy): yes", "- Q2?", "complete updated plan"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt missing %q:\n%s", want, p)
 		}
@@ -137,7 +139,7 @@ func TestRunAppliesPlanAndRetriesBadReply(t *testing.T) {
 	}
 	mods, _ := st.Modules(ctx, 1)
 	rels, _ := st.Relations(ctx, 1)
-	qs, _ := st.Questions(ctx, 1)
+	qs, _ := st.Questions(ctx, 1, store.TopicPlanning)
 	if len(mods) != 2 || mods[0].UpdatedBy != "vision-to-plan" || len(rels) != 2 || len(qs) != 1 || qs[0].AskedBy != "vision-to-plan" {
 		t.Fatalf("plan: %+v %+v %+v", mods, rels, qs)
 	}
@@ -187,15 +189,18 @@ func TestAnswerQuestion(t *testing.T) {
 	if err := Run(ctx, st, client, agent, 1, runID, "p"); err != nil {
 		t.Fatal(err)
 	}
-	qs, _ := st.Questions(ctx, 1)
+	qs, _ := st.Questions(ctx, 1, store.TopicPlanning)
 	if err := st.AnswerQuestion(ctx, 1, qs[0].ID, "SQLite", wigy); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.AnswerQuestion(ctx, 2, qs[0].ID, "x", wigy); err != store.ErrNotFound {
 		t.Fatalf("other project: %v", err)
 	}
-	qs, _ = st.Questions(ctx, 1)
-	if qs[0].Answer != "SQLite" || qs[0].AnsweredBy != "wigy" {
+	qs, _ = st.Questions(ctx, 1, store.TopicPlanning)
+	if qs[0].Answer != "SQLite" || qs[0].AnsweredBy != "wigy" || qs[0].Topic != store.TopicPlanning {
 		t.Fatalf("answer: %+v", qs[0])
+	}
+	if other, _ := st.Questions(ctx, 1, "maintenance"); len(other) != 0 {
+		t.Fatalf("questions leaked across topics: %+v", other)
 	}
 }

@@ -44,7 +44,7 @@ func (s *Server) renderPlanning(w http.ResponseWriter, r *http.Request, p store.
 		s.fail(w, err)
 		return
 	}
-	qs, err := s.store.Questions(ctx, p.ID)
+	qs, err := s.store.Questions(ctx, p.ID, store.TopicPlanning)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -127,12 +127,23 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	qs, err := s.store.Questions(ctx, p.ID)
+	qs, err := s.store.Questions(ctx, p.ID, store.TopicPlanning)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	prompt := planner.Prompt(planner.Input{Vision: vision.BodyMD, Modules: mods, Relations: rels, Questions: qs})
+	decisions, err := s.store.Items(ctx, store.Decisions, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	milestones, err := s.store.Items(ctx, store.Milestones, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	prompt := planner.Prompt(planner.Input{Vision: vision.BodyMD, Decisions: decisions,
+		Milestones: milestones, Modules: mods, Relations: rels, Questions: qs})
 	runID, err := s.store.StartRun(ctx, p.ID, agent, s.actor.ID, prompt)
 	if errors.Is(err, store.ErrRunActive) {
 		http.Redirect(w, r, planningURL(p.ID), http.StatusSeeOther)

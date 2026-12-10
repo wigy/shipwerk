@@ -1,0 +1,25 @@
+{{define "title"}}{{.Item.Title}} · {{.Project.Name}} · Shipwerk{{end}}
+{{define "content"}}
+<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}#{{.Kind.Key}}">{{.Kind.Key}}</a></nav>
+<form class="editor item-form" data-autosave-url="/projects/{{.Project.ID}}/{{.Kind.Key}}/{{.Item.ID}}"
+      data-preview="preview" data-status="save-status" onsubmit="return false">
+  <div class="bar">
+    <input name="title" value="{{.Item.Title}}" class="title-input" aria-label="Title" required>
+    <select name="status" aria-label="Status">
+      {{$cur := .Item.Status}}
+      {{range .Kind.Statuses}}<option value="{{.}}" {{if eq . $cur}}selected{{end}}>{{label .}}</option>{{end}}
+    </select>
+    <span id="save-status" class="muted" aria-live="polite"></span>
+    <span class="muted small">created by {{.Item.CreatedBy}} · updated {{.Item.UpdatedAt}} by {{.Item.UpdatedBy}}</span>
+  </div>
+  <div class="panes">
+    <textarea name="body_md" placeholder="{{.Kind.BodyLabel}} (Markdown)" spellcheck="true">
+{{.Item.BodyMD}}</textarea>
+    <article id="preview" class="md">{{markdown .Item.BodyMD}}</article>
+  </div>
+</form>
+<form method="post" action="/projects/{{.Project.ID}}/{{.Kind.Key}}/{{.Item.ID}}/delete" class="danger"
+      onsubmit="return confirm('Delete this {{.Kind.Singular}}?')">
+  <button type="submit">Delete {{.Kind.Singular}}</button>
+</form>
+{{end}}

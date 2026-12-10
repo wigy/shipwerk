@@ -71,3 +71,20 @@ nav.top { display:flex; gap:1rem; margin-right:auto; margin-left:2rem; }
 .status-done { color:#15803d; }
 .status-failed { color:#b91c1c; }
 @media (max-width: 1000px) { .planning { grid-template-columns:1fr; } .side-pane { position:static; max-height:none; } }
+
+/* Milestones and decisions */
+.items { max-width:60rem; }
+.items ol.list { list-style:none; }
+.pill { display:inline-block; min-width:6.5rem; text-align:center; border-radius:999px; padding:.05rem .5rem; font-size:.8rem; font-weight:600; background:#e5e7eb; color:#374151; margin-right:.4rem; }
+.pill-done, .pill-accepted { background:#dcfce7; color:#166534; }
+.pill-in_progress, .pill-proposed { background:#dbeafe; color:#1e40af; }
+.pill-superseded { background:#f3f4f6; color:#9ca3af; text-decoration:line-through; }
+.add { display:flex; gap:.5rem; margin:.5rem 0 1.5rem; }
+.add input { flex:1; max-width:28rem; padding:.4rem .6rem; border:1px solid var(--line); border-radius:6px; font:inherit; }
+.add button, .danger button { padding:.4rem 1rem; border:0; border-radius:6px; background:var(--accent); color:#fff; font:inherit; cursor:pointer; }
+.item-form .bar { flex-wrap:wrap; }
+.title-input { flex:1; min-width:16rem; font:inherit; font-size:1.25rem; font-weight:700; padding:.3rem .5rem; border:1px solid var(--line); border-radius:6px; }
+.item-form select { padding:.35rem .5rem; border:1px solid var(--line); border-radius:6px; font:inherit; }
+.item-form .panes { height:calc(100vh - 14rem); }
+.danger { margin-top:1rem; }
+.danger button { background:#fff; color:#b91c1c; border:1px solid #fca5a5; }
