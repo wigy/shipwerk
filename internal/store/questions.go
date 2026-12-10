@@ -3,16 +3,26 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 // Topics group questions by the work that asked them.
-const TopicPlanning = "planning"
+const (
+	TopicPlanning = "planning"
+	TopicSpecs    = "specs"
+)
+
+// SourceModule is the source kind of questions about a module; the source ref
+// is the module's key.
+const SourceModule = "module"
 
 // Question is something an agent needs a human to answer.
 type Question struct {
 	ID         int64
 	ProjectID  int64
 	Topic      string
+	SourceKind string // what the question is about; empty if the whole project
+	SourceRef  string
 	RunID      int64
 	AskedBy    string
 	Question   string
@@ -24,12 +34,24 @@ type Question struct {
 
 // Questions returns a project's questions on one topic, oldest first.
 func (s *Store) Questions(ctx context.Context, projectID int64, topic string) ([]Question, error) {
+	return s.queryQuestions(ctx, `WHERE q.project_id = ? AND q.topic = ?`, projectID, topic)
+}
+
+// SourceQuestions returns the questions on one topic about one source, oldest
+// first.
+func (s *Store) SourceQuestions(ctx context.Context, projectID int64, topic, kind, ref string) ([]Question, error) {
+	return s.queryQuestions(ctx, `WHERE q.project_id = ? AND q.topic = ? AND q.source_kind = ? AND q.source_ref = ?`,
+		projectID, topic, kind, ref)
+}
+
+func (s *Store) queryQuestions(ctx context.Context, where string, args ...any) ([]Question, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT q.id, q.project_id, q.topic, q.run_id, a.name, q.question, q.reason, q.answer, COALESCE(b.name, ''), q.created_at
+		SELECT q.id, q.project_id, q.topic, COALESCE(q.source_kind, ''), COALESCE(q.source_ref, ''),
+		       q.run_id, a.name, q.question, q.reason, q.answer, COALESCE(b.name, ''), q.created_at
 		FROM questions q
 		JOIN actors a ON a.id = q.asked_by
 		LEFT JOIN actors b ON b.id = q.answered_by
-		WHERE q.project_id = ? AND q.topic = ? ORDER BY q.id`, projectID, topic)
+		`+where+` ORDER BY q.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -37,12 +59,59 @@ func (s *Store) Questions(ctx context.Context, projectID int64, topic string) ([
 	var out []Question
 	for rows.Next() {
 		var q Question
-		if err := rows.Scan(&q.ID, &q.ProjectID, &q.Topic, &q.RunID, &q.AskedBy, &q.Question, &q.Reason, &q.Answer, &q.AnsweredBy, &q.CreatedAt); err != nil {
+		if err := rows.Scan(&q.ID, &q.ProjectID, &q.Topic, &q.SourceKind, &q.SourceRef,
+			&q.RunID, &q.AskedBy, &q.Question, &q.Reason, &q.Answer, &q.AnsweredBy, &q.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, q)
 	}
 	return out, rows.Err()
+}
+
+// normalizeQuestion ignores case, spacing and closing punctuation, to
+// recognize a question that was already asked.
+func normalizeQuestion(q string) string {
+	return strings.TrimRight(strings.Join(strings.Fields(strings.ToLower(q)), " "), " ?.!:")
+}
+
+// addSourceQuestions stores the questions an agent asked about one source,
+// skipping those already asked about it on the same topic.
+func addSourceQuestions(ctx context.Context, tx *sql.Tx, projectID, runID, actorID int64, topic, kind, ref string, qs []Question) error {
+	if len(qs) == 0 {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT question FROM questions
+		WHERE project_id = ? AND topic = ? AND source_kind = ? AND source_ref = ?`, projectID, topic, kind, ref)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return err
+		}
+		seen[normalizeQuestion(text)] = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, q := range qs {
+		n := normalizeQuestion(q.Question)
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO questions (project_id, topic, source_kind, source_ref, run_id, asked_by, question, reason)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			projectID, topic, kind, ref, runID, actorID, q.Question, q.Reason); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // AnswerQuestion stores (or clears, when empty) the answer to a question of

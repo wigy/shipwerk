@@ -3,6 +3,19 @@
 <nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / specs</nav>
 <h1>Specs</h1>
 <p class="muted">Implementation specs written by the spec writer agent. Open the <a href="/projects/{{.Project.ID}}/planning">planning</a> page and choose <strong>Implement</strong> on a module to get more.</p>
+{{if .Sources}}
+<section class="items">
+  <h2>Questions</h2>
+  <ul class="list">
+    {{range .Sources}}
+    <li>
+      <a href="/projects/{{$.Project.ID}}/specs/modules/{{.Key}}"><strong>{{.Title}}</strong></a>
+      {{if .Open}}<span class="badge">{{.Open}} open</span>{{else}}<span class="muted small">· {{.Total}} answered</span>{{end}}
+    </li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
 {{range .Groups}}
 <section class="items">
   <h2>{{label .Status}} {{if and (eq .Status "waiting_approval") .Specs}}<span class="badge">{{len .Specs}}</span>{{end}}</h2>
@@ -11,7 +24,7 @@
     {{range .Specs}}
     <li>
       <a href="/projects/{{.ProjectID}}/specs/{{.ID}}"><strong>{{.Title}}</strong></a>
-      <span class="muted small">· module {{.ModuleTitle}} · by {{.CreatedBy}} {{.CreatedAt}}{{if .DecidedBy}} · {{label .Status}} by {{.DecidedBy}}{{end}}</span>
+      <span class="muted small">· module <a href="/projects/{{.ProjectID}}/specs/modules/{{.ModuleKey}}">{{.ModuleTitle}}</a> · by {{.CreatedBy}} {{.CreatedAt}}{{if .DecidedBy}} · {{label .Status}} by {{.DecidedBy}}{{end}}</span>
       {{if .Summary}}<div class="muted small">{{.Summary}}</div>{{end}}
     </li>
     {{end}}

@@ -1,0 +1,33 @@
+{{define "title"}}{{.Title}} · Specs · Shipwerk{{end}}
+{{define "content"}}
+<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}/specs">specs</a> / {{.Title}}</nav>
+<div class="items">
+  <h1>{{.Title}}</h1>
+  <p class="muted">{{if .InPlan}}Specs and questions for this <a href="/projects/{{.Project.ID}}/planning#m-{{.Key}}">module</a>.{{else}}This module is no longer in the plan.{{end}}</p>
+
+  <h2>Questions {{with .Open}}<span class="badge">{{len .}} open</span>{{end}}</h2>
+  {{if or .Open .Answered}}
+    {{if and .Open .InPlan}}<p class="muted small">Answers save automatically. The spec writer gets them the next time you choose <strong>Implement</strong> on the module.</p>{{end}}
+    {{range .Open}}{{template "question" .}}{{end}}
+    {{if .Answered}}
+    <details class="answered">
+      <summary>{{len .Answered}} answered</summary>
+      {{range .Answered}}{{template "question" .}}{{end}}
+    </details>
+    {{end}}
+  {{else}}<p class="muted">The spec writer has no questions.</p>{{end}}
+
+  <h2>Specs</h2>
+  {{if .Specs}}
+  <ul class="list">
+    {{range .Specs}}
+    <li>
+      <span class="pill pill-{{.Status}}">{{label .Status}}</span>
+      <a href="/projects/{{.ProjectID}}/specs/{{.ID}}"><strong>{{.Title}}</strong></a>
+      {{if .Summary}}<div class="muted small">{{.Summary}}</div>{{end}}
+    </li>
+    {{end}}
+  </ul>
+  {{else}}<p class="muted">No specs yet.</p>{{end}}
+</div>
+{{end}}

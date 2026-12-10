@@ -85,15 +85,7 @@ func (s *Server) renderPlanning(w http.ResponseWriter, r *http.Request, p store.
 		}
 		views[i] = moduleView{Module: m, HTML: s.renderHTML(m.BodyMD), Specs: specs, Specifying: specifying[m.ID]}
 	}
-	// Unanswered questions first, newest first within each group.
-	var open, answered []store.Question
-	for i := len(qs) - 1; i >= 0; i-- {
-		if strings.TrimSpace(qs[i].Answer) == "" {
-			open = append(open, qs[i])
-		} else {
-			answered = append(answered, qs[i])
-		}
-	}
+	open, answered := splitQuestions(qs)
 	s.render(w, "planning", map[string]any{
 		"Project":  p,
 		"Agent":    agent,
@@ -107,6 +99,19 @@ func (s *Server) renderPlanning(w http.ResponseWriter, r *http.Request, p store.
 		"Error":    errMsg,
 		"Statuses": store.ModuleStatuses,
 	})
+}
+
+// splitQuestions separates unanswered questions from answered ones, newest
+// first within each group.
+func splitQuestions(qs []store.Question) (open, answered []store.Question) {
+	for i := len(qs) - 1; i >= 0; i-- {
+		if strings.TrimSpace(qs[i].Answer) == "" {
+			open = append(open, qs[i])
+		} else {
+			answered = append(answered, qs[i])
+		}
+	}
+	return open, answered
 }
 
 // startPlanning records a run and executes it in the background.

@@ -1,0 +1,120 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/wigy/shipwerk/internal/llm"
+	"github.com/wigy/shipwerk/internal/planner"
+	"github.com/wigy/shipwerk/internal/specwriter"
+	"github.com/wigy/shipwerk/internal/store"
+)
+
+func TestSpecQuestions(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	actor, _ := st.ActorByName(ctx, "wigy")
+
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(llm.Response{Type: "message", Role: "assistant",
+			Content: []llm.ContentBlock{{Type: "text", Text: `{"questions":[{"question":"Which format?"}]}`}}})
+	}))
+	defer model.Close()
+	srv, err := New(st, actor, Options{LocalLLM: model.Config.Handler, LocalLLMBaseURL: model.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// A plan with one module and one planning question.
+	plannerAgent, _ := st.Agent(ctx, planner.AgentKey)
+	run, _ := st.StartRun(ctx, 1, plannerAgent, 0, actor.ID, "p")
+	if err := st.ApplyPlan(ctx, 1, run, plannerAgent.ActorID, store.Plan{
+		Modules:   []store.Module{{Key: "store", Title: "Store"}},
+		Questions: []store.Question{{Question: "Who plans?"}},
+	}, "", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	mods, _ := st.Modules(ctx, 1)
+
+	implement := func() store.Run {
+		t.Helper()
+		res, err := http.Post(ts.URL+"/projects/1/modules/"+strconv.FormatInt(mods[0].ID, 10)+"/implement", "", nil)
+		if err != nil || res.StatusCode != 200 {
+			t.Fatalf("implement: %v %v", res, err)
+		}
+		res.Body.Close()
+		for range 500 {
+			active, err := st.ActiveRuns(ctx, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(active) == 0 {
+				runs, _ := st.Runs(ctx, 1, 1)
+				if runs[0].AgentKey != specwriter.AgentKey || runs[0].Status != "done" {
+					t.Fatalf("run: %+v", runs[0])
+				}
+				return runs[0]
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("run did not finish")
+		return store.Run{}
+	}
+	if first := implement(); !strings.Contains(first.Request, "Q: Who plans?") {
+		t.Errorf("planning question not in context:\n%s", first.Request)
+	}
+
+	page := get(t, ts.URL+"/projects/1/specs/modules/store")
+	for _, want := range []string{"Which format?", "asked by spec-writer", "1 open"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("module page missing %q", want)
+		}
+	}
+	if strings.Contains(page, "Who plans?") {
+		t.Error("planning question on the module specs page")
+	}
+	overview := get(t, ts.URL+"/projects/1/specs")
+	if !strings.Contains(overview, `href="/projects/1/specs/modules/store"`) || !strings.Contains(overview, "1 open") {
+		t.Errorf("overview lacks the open question count:\n%s", overview)
+	}
+	// The run history shows raw replies, so look at the questions panel only.
+	_, planning, _ := strings.Cut(get(t, ts.URL+"/projects/1/planning"), `<aside class="side-pane">`)
+	if !strings.Contains(planning, "Who plans?") || strings.Contains(planning, "Which format?") {
+		t.Error("planning page must show only planning questions")
+	}
+
+	qs, _ := st.Questions(ctx, 1, store.TopicSpecs)
+	req, _ := http.NewRequest(http.MethodPut, ts.URL+"/projects/1/questions/"+strconv.FormatInt(qs[0].ID, 10),
+		strings.NewReader("Markdown"))
+	res, err := http.DefaultClient.Do(req)
+	if err != nil || res.StatusCode != http.StatusNoContent {
+		t.Fatalf("answer: %v %v", res, err)
+	}
+	if page := get(t, ts.URL+"/projects/1/specs/modules/store"); !strings.Contains(page, "answered by wigy") {
+		t.Error("answer not attributed to the human")
+	}
+	if second := implement(); !strings.Contains(second.Request, "Q: Which format?\nA (wigy): Markdown") {
+		t.Errorf("answer not in context:\n%s", second.Request)
+	}
+	if qs, _ = st.Questions(ctx, 1, store.TopicSpecs); len(qs) != 1 {
+		t.Fatalf("duplicate stored: %+v", qs)
+	}
+
+	res, err = http.Get(ts.URL + "/projects/1/specs/modules/nope")
+	if err != nil || res.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown module: %v %v", res, err)
+	}
+}

@@ -67,9 +67,9 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"mul":  func(a, b any) float64 { return num(a) * num(b) },
 		"half": func(a any) float64 { return num(a) / 2 },
 	}
-	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs"} {
+	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs"} {
 		t, err := template.New("layout.html").Funcs(funcs).
-			ParseFS(templatesFS, "templates/layout.html", "templates/"+page+".html")
+			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
 		}
@@ -94,6 +94,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /projects/{id}/modules/{module}/implement", s.implementModule)
 	mux.HandleFunc("GET /projects/{id}/specs", s.specsPage)
 	mux.HandleFunc("GET /projects/{id}/specs/{spec}", s.specPage)
+	mux.HandleFunc("GET /projects/{id}/specs/modules/{key}", s.moduleSpecsPage)
 	mux.HandleFunc("POST /projects/{id}/specs/{spec}/decision", s.decideSpec)
 	mux.HandleFunc("POST /projects/{id}/specs/{spec}/jobs", s.startJob)
 	mux.HandleFunc("GET /projects/{id}/jobs", s.jobsPage)

@@ -7,6 +7,8 @@
     <p class="muted">
       Module {{if .Spec.ModuleID}}<a href="/projects/{{.Project.ID}}/planning#m-{{.Spec.ModuleKey}}">{{.Spec.ModuleTitle}}</a>{{else}}{{.Spec.ModuleTitle}} (no longer in the plan){{end}}
       · written by {{.Spec.CreatedBy}} {{.Spec.CreatedAt}}
+      · <a href="/projects/{{.Project.ID}}/specs/modules/{{.Spec.ModuleKey}}">module specs and questions</a>
+      {{if .OpenQuestions}}<span class="badge">{{.OpenQuestions}} open</span>{{end}}
     </p>
     {{if .Spec.Summary}}<p><strong>{{.Spec.Summary}}</strong></p>{{end}}
     <div class="md">{{.HTML}}</div>

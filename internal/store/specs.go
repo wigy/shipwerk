@@ -31,12 +31,13 @@ type Spec struct {
 	CreatedAt    string
 }
 
-// ApplySpecs stores the specs an agent wrote for a module and marks the run
-// done, in one transaction. Checkpoints decide the rest: "spec_approval" set
-// to automatic approves the specs at once; "module_in_progress" set to
-// automatic moves a planned module to in progress (never backwards). Only
-// Title, Summary and BodyMD of specs are used.
-func (s *Store) ApplySpecs(ctx context.Context, projectID, runID, actorID int64, m Module, specs []Spec, response string, in, out int) error {
+// ApplySpecs stores the specs an agent wrote for a module and the questions it
+// asked about it, and marks the run done, in one transaction. Checkpoints
+// decide the rest: "spec_approval" set to automatic approves the specs at
+// once; "module_in_progress" set to automatic moves a planned module to in
+// progress (never backwards, and only if there are specs). Only Title, Summary
+// and BodyMD of specs, and Question and Reason of questions, are used.
+func (s *Store) ApplySpecs(ctx context.Context, projectID, runID, actorID int64, m Module, specs []Spec, questions []Question, response string, in, out int) error {
 	// Read checkpoints before the transaction: the pool has one connection.
 	approval, err := s.Checkpoint(ctx, "spec_approval")
 	if err != nil {
@@ -66,6 +67,9 @@ func (s *Store) ApplySpecs(ctx context.Context, projectID, runID, actorID int64,
 			status, note, decidedBy, decidedBy, actorID); err != nil {
 			return err
 		}
+	}
+	if err := addSourceQuestions(ctx, tx, projectID, runID, actorID, TopicSpecs, SourceModule, m.Key, questions); err != nil {
+		return err
 	}
 	if len(specs) > 0 && progress.IsAuto() {
 		if _, err := tx.ExecContext(ctx, `

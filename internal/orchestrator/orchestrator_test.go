@@ -110,7 +110,7 @@ func (e env) approvedSpec(t *testing.T, key, title string) store.Spec {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.st.ApplySpecs(ctx, 1, run, writer.ActorID, m, []store.Spec{{Title: title, BodyMD: "Do it."}}, "", 0, 0); err != nil {
+	if err := e.st.ApplySpecs(ctx, 1, run, writer.ActorID, m, []store.Spec{{Title: title, BodyMD: "Do it."}}, nil, "", 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	specs, _ := e.st.ModuleSpecs(ctx, 1, key)

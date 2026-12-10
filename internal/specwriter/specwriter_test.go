@@ -30,15 +30,36 @@ func fakeModel(t *testing.T, reply string) *llm.Client {
 }
 
 func TestParse(t *testing.T) {
-	sp, err := Parse("Here:\n" + `{"specs":[{"title":" Schema ","summary":"s","plan":"# Plan"},{"title":"UI","plan":"p"}]}`)
-	if err != nil || len(sp) != 2 || sp[0].Title != "Schema" || sp[0].BodyMD != "# Plan" {
-		t.Fatalf("%+v %v", sp, err)
+	const spec = `{"title":" Schema ","summary":"s","plan":"# Plan"}`
+	const question = `{"question":" Which format? ","reason":"r"}`
+	for name, c := range map[string]struct {
+		in               string
+		specs, questions int
+	}{
+		"specs only":      {`Here: {"specs":[` + spec + `]}`, 1, 0},
+		"empty questions": {`{"specs":[` + spec + `],"questions":[]}`, 1, 0},
+		"questions only":  {`{"questions":[` + question + `]}`, 0, 1},
+		"empty specs":     {`{"specs":[],"questions":[` + question + `,{"question":"  "}]}`, 0, 1},
+		"both":            {`{"specs":[` + spec + `],"questions":[` + question + `]}`, 1, 1},
+	} {
+		out, err := Parse(c.in)
+		if err != nil || len(out.Specs) != c.specs || len(out.Questions) != c.questions {
+			t.Errorf("%s: %+v %v", name, out, err)
+			continue
+		}
+		if c.specs > 0 && (out.Specs[0].Title != "Schema" || out.Specs[0].BodyMD != "# Plan") {
+			t.Errorf("%s: spec %+v", name, out.Specs[0])
+		}
+		if c.questions > 0 && (out.Questions[0].Question != "Which format?" || out.Questions[0].Reason != "r") {
+			t.Errorf("%s: question %+v", name, out.Questions[0])
+		}
 	}
 	for name, in := range map[string]string{
-		"none":     `{"specs":[]}`,
-		"no plan":  `{"specs":[{"title":"x"}]}`,
-		"not json": "sorry",
-		"too many": `{"specs":[` + strings.Repeat(`{"title":"t","plan":"p"},`, MaxSpecs) + `{"title":"t","plan":"p"}]}`,
+		"neither":        `{"specs":[],"questions":[]}`,
+		"blank question": `{"questions":[{"question":" "}]}`,
+		"no plan":        `{"specs":[{"title":"x"}]}`,
+		"not json":       "sorry",
+		"too many":       `{"specs":[` + strings.Repeat(`{"title":"t","plan":"p"},`, MaxSpecs) + `{"title":"t","plan":"p"}]}`,
 	} {
 		if _, err := Parse(in); err == nil {
 			t.Errorf("%s: expected error", name)
@@ -56,10 +77,16 @@ func TestPrompt(t *testing.T) {
 		Relations:    []store.Relation{{From: "ui", To: "store", Kind: "depends_on", Label: "reads"}, {From: "ui", To: "zzz", Kind: "uses"}},
 		ExistingSpecs: []store.Spec{{Title: "Old", Status: store.SpecRejected, Summary: "s",
 			DecisionNote: "too big", DecidedBy: "wigy"}},
+		Questions: []store.Question{{Question: "Which format?", Answer: "JSON", AnsweredBy: "wigy"},
+			{Question: "Which limit?"}},
+		PlanningQuestions: []store.Question{{Question: "Who uses it?", Answer: "Me", AnsweredBy: "wigy"},
+			{Question: "Offline?"}},
 	})
 	for _, want := range []string{"# Vision\n\nBuild X", "## Use Go (accepted)", "- x: https://h/x (default branch main)",
 		`# Module to implement: Store (key "store", status planned)`, "Details",
-		"- UI depends on this module (reads). UI [complete]: Pages.", "## Old (rejected)", "Rejected by wigy: too big"} {
+		"- UI depends on this module (reads). UI [complete]: Pages.", "## Old (rejected)", "Rejected by wigy: too big",
+		"Q: Which format?\nA (wigy): JSON", "Q: Which limit?\nNot answered yet.",
+		"Q: Who uses it?\nA (wigy): Me", "Q: Offline?\nNot answered yet."} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt missing %q:\n%s", want, p)
 		}

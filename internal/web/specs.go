@@ -1,10 +1,12 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -70,6 +72,12 @@ func (s *Server) implementModule(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if err == nil {
+		in.Questions, err = s.store.SourceQuestions(ctx, p.ID, store.TopicSpecs, store.SourceModule, m.Key)
+	}
+	if err == nil {
+		in.PlanningQuestions, err = s.store.Questions(ctx, p.ID, store.TopicPlanning)
+	}
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -124,7 +132,98 @@ func (s *Server) specsPage(w http.ResponseWriter, r *http.Request) {
 	for _, st := range store.SpecStatuses {
 		gs = append(gs, group{st, groups[st]})
 	}
-	s.render(w, "specs", map[string]any{"Project": p, "Groups": gs})
+	sources, err := s.questionSources(r.Context(), p.ID, specs)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "specs", map[string]any{"Project": p, "Groups": gs, "Sources": sources})
+}
+
+// questionSource is a module the spec writer has asked about.
+type questionSource struct {
+	Key, Title  string
+	Open, Total int
+}
+
+// questionSources lists the modules with spec questions, those with open ones
+// first. A module removed from the plan is titled after its specs, or its key.
+func (s *Server) questionSources(ctx context.Context, projectID int64, specs []store.Spec) ([]questionSource, error) {
+	qs, err := s.store.Questions(ctx, projectID, store.TopicSpecs)
+	if err != nil {
+		return nil, err
+	}
+	mods, err := s.store.Modules(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	titles := map[string]string{}
+	for _, sp := range specs {
+		titles[sp.ModuleKey] = sp.ModuleTitle
+	}
+	for _, m := range mods {
+		titles[m.Key] = m.Title
+	}
+	var out []questionSource
+	index := map[string]int{}
+	for _, q := range qs {
+		if q.SourceKind != store.SourceModule {
+			continue
+		}
+		i, ok := index[q.SourceRef]
+		if !ok {
+			i = len(out)
+			index[q.SourceRef] = i
+			out = append(out, questionSource{Key: q.SourceRef, Title: cmp.Or(titles[q.SourceRef], q.SourceRef)})
+		}
+		out[i].Total++
+		if q.Answer == "" {
+			out[i].Open++
+		}
+	}
+	slices.SortStableFunc(out, func(a, b questionSource) int { return cmp.Compare(min(b.Open, 1), min(a.Open, 1)) })
+	return out, nil
+}
+
+// moduleSpecsPage shows one module's specs and the spec writer's questions
+// about it. It stays available if re-planning removed the module.
+func (s *Server) moduleSpecsPage(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	ctx, key := r.Context(), r.PathValue("key")
+	mods, err := s.store.Modules(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	specs, err := s.store.ModuleSpecs(ctx, p.ID, key)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	qs, err := s.store.SourceQuestions(ctx, p.ID, store.TopicSpecs, store.SourceModule, key)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	title, inPlan := key, false
+	if len(specs) > 0 {
+		title = specs[len(specs)-1].ModuleTitle
+	}
+	for _, m := range mods {
+		if m.Key == key {
+			title, inPlan = m.Title, true
+		}
+	}
+	if !inPlan && len(specs) == 0 && len(qs) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	open, answered := splitQuestions(qs)
+	s.render(w, "module_specs", map[string]any{"Project": p, "Key": key, "Title": title, "InPlan": inPlan,
+		"Specs": specs, "Open": open, "Answered": answered})
 }
 
 func (s *Server) loadSpec(w http.ResponseWriter, r *http.Request) (store.Project, store.Spec, bool) {
@@ -155,6 +254,12 @@ func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	qs, err := s.store.SourceQuestions(ctx, p.ID, store.TopicSpecs, store.SourceModule, sp.ModuleKey)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	open, _ := splitQuestions(qs)
 	jobs, err := s.store.SpecJobs(ctx, p.ID, sp.ID)
 	if err != nil {
 		s.fail(w, err)
@@ -190,7 +295,7 @@ func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, "spec", map[string]any{"Project": p, "Spec": sp, "HTML": s.renderHTML(sp.BodyMD),
 		"Jobs": jobs, "ModuleJob": moduleJob, "Repos": usable, "AutoStart": startCoding.IsAuto(),
-		"CanStart": s.opts.Orchestrator != nil})
+		"CanStart": s.opts.Orchestrator != nil, "OpenQuestions": len(open)})
 }
 
 // decideSpec approves or rejects a spec (form: decision, note), then returns

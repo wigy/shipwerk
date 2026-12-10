@@ -1,6 +1,6 @@
 // Package specwriter runs the module_to_specs agent: for one module of the
-// plan it writes one or more implementation specs, which then wait for human
-// approval.
+// plan it writes implementation specs, which then wait for human approval, and
+// asks questions about what it needs to know.
 package specwriter
 
 import (
@@ -31,10 +31,17 @@ Reply with one JSON object and nothing else (no Markdown fences, no commentary):
       "summary": "one or two sentences",
       "plan": "the full spec in Markdown"
     }
+  ],
+  "questions": [
+    {"question": "what you need to know", "reason": "how the answer affects what is built"}
   ]
 }
 
-Return only new specs, in implementation order, at least one.`
+Return only new specs, in implementation order. When you lack information, ask the human instead of guessing. Return specs, questions or both, but at least one of them; use an empty array for the other.
+Questions:
+- Ask only what changes what would be built.
+- Note smaller uncertainties under "Open questions" in the spec they affect, not here.
+- Do not ask again anything already listed in the input, answered or not, including planning questions.`
 
 // Input is what a spec run is based on.
 type Input struct {
@@ -46,6 +53,15 @@ type Input struct {
 	Modules       []store.Module // the whole plan, to describe neighbours
 	Relations     []store.Relation
 	ExistingSpecs []store.Spec // already written for this module
+
+	Questions         []store.Question // asked by the spec writer about this module
+	PlanningQuestions []store.Question
+}
+
+// Output is what a reply asks to be stored.
+type Output struct {
+	Specs     []store.Spec
+	Questions []store.Question // Question, Reason are set
 }
 
 func System(agentPrompt string) string {
@@ -121,15 +137,31 @@ func Prompt(in Input) string {
 			}
 		}
 	}
+	questions := func(heading string, list []store.Question) {
+		if len(list) == 0 {
+			return
+		}
+		fmt.Fprintf(&b, "\n# %s\n", heading)
+		for _, q := range list {
+			if answer := strings.TrimSpace(q.Answer); answer != "" {
+				fmt.Fprintf(&b, "\nQ: %s\nA (%s): %s\n", q.Question, q.AnsweredBy, answer)
+			} else {
+				fmt.Fprintf(&b, "\nQ: %s\nNot answered yet.\n", q.Question)
+			}
+		}
+	}
+	questions("Your earlier questions about this module (do not ask again)", in.Questions)
+	questions("Planning questions of the project (do not ask again)", in.PlanningQuestions)
 	b.WriteString("\nWrite the specs to implement this module.")
 	return b.String()
 }
 
-// Parse validates a reply into specs.
-func Parse(text string) ([]store.Spec, error) {
+// Parse validates a reply into specs and questions. Blank questions are
+// dropped; a reply must have at least one spec or question.
+func Parse(text string) (Output, error) {
 	raw, err := agentkit.ExtractJSON(text)
 	if err != nil {
-		return nil, err
+		return Output{}, err
 	}
 	var r struct {
 		Specs []struct {
@@ -137,31 +169,40 @@ func Parse(text string) ([]store.Spec, error) {
 			Summary string `json:"summary"`
 			Plan    string `json:"plan"`
 		} `json:"specs"`
+		Questions []struct {
+			Question string `json:"question"`
+			Reason   string `json:"reason"`
+		} `json:"questions"`
 	}
 	if err := json.Unmarshal([]byte(raw), &r); err != nil {
-		return nil, fmt.Errorf("reply is not valid JSON: %w", err)
-	}
-	if len(r.Specs) == 0 {
-		return nil, errors.New("reply has no specs")
+		return Output{}, fmt.Errorf("reply is not valid JSON: %w", err)
 	}
 	if len(r.Specs) > MaxSpecs {
-		return nil, fmt.Errorf("reply has %d specs; write at most %d larger ones", len(r.Specs), MaxSpecs)
+		return Output{}, fmt.Errorf("reply has %d specs; write at most %d larger ones", len(r.Specs), MaxSpecs)
 	}
-	out := make([]store.Spec, 0, len(r.Specs))
+	var out Output
 	for i, sp := range r.Specs {
 		title, plan := strings.TrimSpace(sp.Title), strings.TrimSpace(sp.Plan)
 		if title == "" || plan == "" {
-			return nil, fmt.Errorf("spec %d has no title or plan", i+1)
+			return Output{}, fmt.Errorf("spec %d has no title or plan", i+1)
 		}
-		out = append(out, store.Spec{Title: title, Summary: strings.TrimSpace(sp.Summary), BodyMD: plan})
+		out.Specs = append(out.Specs, store.Spec{Title: title, Summary: strings.TrimSpace(sp.Summary), BodyMD: plan})
+	}
+	for _, q := range r.Questions {
+		if t := strings.TrimSpace(q.Question); t != "" {
+			out.Questions = append(out.Questions, store.Question{Question: t, Reason: strings.TrimSpace(q.Reason)})
+		}
+	}
+	if len(out.Specs) == 0 && len(out.Questions) == 0 {
+		return Output{}, errors.New("reply has no specs and no questions")
 	}
 	return out, nil
 }
 
 // Run executes one spec run that StartRun already recorded for module m.
 func Run(ctx context.Context, st *store.Store, client *llm.Client, agent store.Agent, projectID, runID int64, m store.Module, prompt string) error {
-	specs, res, err := agentkit.CallJSON(ctx, client, agent, System(agent.SystemPrompt), prompt, Parse)
+	out, res, err := agentkit.CallJSON(ctx, client, agent, System(agent.SystemPrompt), prompt, Parse)
 	return agentkit.Finish(ctx, st, runID, res, err, func() error {
-		return st.ApplySpecs(ctx, projectID, runID, agent.ActorID, m, specs, res.Text, res.InputTokens, res.OutputTokens)
+		return st.ApplySpecs(ctx, projectID, runID, agent.ActorID, m, out.Specs, out.Questions, res.Text, res.InputTokens, res.OutputTokens)
 	})
 }
