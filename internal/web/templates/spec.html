@@ -1,34 +1,56 @@
 {{define "title"}}{{.Spec.Title}} · Specs · Shipwerk{{end}}
 {{define "content"}}
-<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}/specs">specs</a></nav>
+<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}/specs">specs</a> / <a href="/projects/{{.Project.ID}}/specs/modules/{{.Spec.ModuleKey}}">{{.Spec.ModuleTitle}}</a></nav>
+{{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}
 <div class="spec-page">
   <article class="card">
-    <div class="bar"><h1>{{.Spec.Title}}</h1><span class="pill pill-{{.Spec.Status}}">{{label .Spec.Status}}</span></div>
+    {{if .Editing}}
+    <form method="post" action="/projects/{{.Project.ID}}/specs/{{.Spec.ID}}/edit" class="form spec-edit">
+      <input type="hidden" name="version" value="{{.Form.Version}}">
+      {{if eq .Spec.Status "approved"}}<p class="warn">This spec is approved. Saving a change sends it back for approval, so coding never gets text nobody approved.</p>{{end}}
+      <label>Title <input name="title" value="{{.Form.Title}}" required></label>
+      <label>Summary <input name="summary" value="{{.Form.Summary}}"></label>
+      <label>Plan (Markdown) <textarea name="body" rows="28" required>
+{{.Form.Body}}</textarea></label>
+      <div class="actions">
+        <button type="submit">Save</button>
+        <a href="/projects/{{.Project.ID}}/specs/{{.Spec.ID}}" class="button secondary">Cancel</a>
+      </div>
+    </form>
+    {{else}}
+    <div class="bar"><h1>{{.Spec.Title}}</h1><span class="pill pill-{{.Spec.Status}}">{{label .Spec.Status}}</span>
+      {{if ne .Spec.Status "rejected"}}<a href="/projects/{{.Project.ID}}/specs/{{.Spec.ID}}?edit" class="edit-link">Edit</a>{{end}}</div>
     <p class="muted">
       Module {{if .Spec.ModuleID}}<a href="/projects/{{.Project.ID}}/planning#m-{{.Spec.ModuleKey}}">{{.Spec.ModuleTitle}}</a>{{else}}{{.Spec.ModuleTitle}} (no longer in the plan){{end}}
       · written by {{.Spec.CreatedBy}} {{.Spec.CreatedAt}}
+      {{if .Spec.UpdatedBy}}· edited by {{.Spec.UpdatedBy}} {{.Spec.UpdatedAt}}{{end}}
       · <a href="/projects/{{.Project.ID}}/specs/modules/{{.Spec.ModuleKey}}">module specs and questions</a>
       {{if .OpenQuestions}}<span class="badge">{{.OpenQuestions}} open</span>{{end}}
     </p>
     {{if .Spec.Summary}}<p><strong>{{.Spec.Summary}}</strong></p>{{end}}
     <div class="md">{{.HTML}}</div>
+    {{end}}
   </article>
 
   <aside class="card decision">
     <h2>Decision</h2>
     {{if .Spec.DecidedBy}}
       <p><span class="pill pill-{{.Spec.Status}}">{{label .Spec.Status}}</span> by {{.Spec.DecidedBy}} {{.Spec.DecidedAt}}</p>
-      {{if .Spec.DecisionNote}}<blockquote>{{.Spec.DecisionNote}}</blockquote>{{end}}
-      <p class="muted small">You can change the decision.</p>
     {{else}}
       <p class="muted small">This spec is waiting for approval.</p>
     {{end}}
+    {{if and .Spec.DecisionNote (not .Actions.reject)}}<blockquote>{{.Spec.DecisionNote}}</blockquote>{{end}}
     <form method="post" action="/projects/{{.Project.ID}}/specs/{{.Spec.ID}}/decision">
-      <label for="note">Note <span class="muted">(optional; the spec writer sees notes on rejected specs)</span></label>
+      <input type="hidden" name="version" value="{{.Spec.Version}}">
+      {{if .Actions.reject}}
+      <label for="note">Note <span class="muted">(required to reject; the spec writer sees notes on rejected specs)</span></label>
       <textarea id="note" name="note" rows="4">{{.Spec.DecisionNote}}</textarea>
+      {{end}}
       <div class="actions">
-        <button type="submit" name="decision" value="approved" class="approve">Approve</button>
-        <button type="submit" name="decision" value="rejected" class="reject">Reject</button>
+        {{if .Actions.approve}}<button type="submit" name="action" value="approve" class="approve">Approve</button>{{end}}
+        {{if .Actions.reject}}<button type="submit" name="action" value="reject" class="reject">Reject</button>{{end}}
+        {{if .Actions.reopen}}<button type="submit" name="action" value="reopen" class="secondary"
+          title="Back to waiting for approval{{if eq .Spec.Status "rejected"}}, so it can be edited{{end}}">Reopen</button>{{end}}
       </div>
     </form>
   </aside>
@@ -51,7 +73,7 @@
         {{if gt (len .Repos) 1}}
           <label>Repository <select name="repository">{{range .Repos}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
         {{else}}{{with index .Repos 0}}<input type="hidden" name="repository" value="{{.ID}}">
-          <p class="muted small">In <strong>{{.Name}}</strong>: a coding agent works in its own worktree and branch, and commits there. Nothing is pushed.</p>{{end}}
+          <p class="muted small">In <strong>{{.Name}}</strong>: a coding agent works in its own worktree and branch, and commits there.</p>{{end}}
         {{end}}
         <div class="actions"><button type="submit">{{if .Jobs}}Start again{{else}}Start coding{{end}}</button></div>
       </form>

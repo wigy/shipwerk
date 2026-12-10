@@ -5,9 +5,25 @@
   <h1>{{.Title}}</h1>
   <p class="muted">{{if .InPlan}}Specs and questions for this <a href="/projects/{{.Project.ID}}/planning#m-{{.Key}}">module</a>.{{else}}This module is no longer in the plan.{{end}}</p>
 
+  {{if .InPlan}}
+  <section class="card write-specs">
+    {{if .AgentProblem}}
+      <p class="err">The {{.Agent.Name}} agent can't run: {{.AgentProblem}}. Check its provider in <a href="/settings#agent-{{.Agent.Key}}">Settings</a>.</p>
+    {{end}}
+    {{with .LastRun}}
+      {{if eq .Status "running"}}<p class="working" data-poll-url="/projects/{{$.Project.ID}}/planning/status">The {{.AgentName}} is writing specs (started {{.StartedAt}} by {{.StartedBy}})…</p>
+      {{else if eq .Status "failed"}}<p class="err">The last run failed{{if .FinishedAt}} at {{.FinishedAt}}{{end}}: {{.Error}}</p>{{end}}
+    {{end}}
+    <form method="post" action="/projects/{{.Project.ID}}/modules/{{.ModuleID}}/implement?back=specs">
+      <div class="actions"><button type="submit" {{with .LastRun}}{{if eq .Status "running"}}disabled{{end}}{{end}}>Write specs</button></div>
+    </form>
+    <p class="muted small">The spec writer reads the plan, the specs below with notes on rejected ones, and the answered questions, then adds new specs or asks more questions.</p>
+  </section>
+  {{end}}
+
   <h2>Questions {{with .Open}}<span class="badge">{{len .}} open</span>{{end}}</h2>
   {{if or .Open .Answered}}
-    {{if and .Open .InPlan}}<p class="muted small">Answers save automatically. The spec writer gets them the next time you choose <strong>Implement</strong> on the module.</p>{{end}}
+    {{if and .Open .InPlan}}<p class="muted small">Answers save automatically. The spec writer gets them the next time you choose <strong>Write specs</strong>.</p>{{end}}
     {{range .Open}}{{template "question" .}}{{end}}
     {{if .Answered}}
     <details class="answered">

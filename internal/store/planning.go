@@ -288,6 +288,12 @@ func (s *Store) Runs(ctx context.Context, projectID int64, limit int) ([]Run, er
 	return s.queryRuns(ctx, `WHERE r.project_id = ? ORDER BY r.id DESC LIMIT ?`, projectID, limit)
 }
 
+// ModuleRuns returns the latest runs of one agent about one module.
+func (s *Store) ModuleRuns(ctx context.Context, projectID, moduleID int64, agentKey string, limit int) ([]Run, error) {
+	return s.queryRuns(ctx, `WHERE r.project_id = ? AND r.module_id = ? AND g.key = ? ORDER BY r.id DESC LIMIT ?`,
+		projectID, moduleID, agentKey, limit)
+}
+
 // ActiveRuns returns a project's runs that are still running.
 func (s *Store) ActiveRuns(ctx context.Context, projectID int64) ([]Run, error) {
 	return s.queryRuns(ctx, `WHERE r.project_id = ? AND r.status = 'running' ORDER BY r.id`, projectID)

@@ -115,7 +115,7 @@ func (e env) approvedSpec(t *testing.T, key, title string) store.Spec {
 	}
 	specs, _ := e.st.ModuleSpecs(ctx, 1, key)
 	sp := specs[len(specs)-1]
-	if err := e.st.DecideSpec(ctx, 1, sp.ID, store.SpecApproved, "", e.wigy.ID); err != nil {
+	if err := e.st.DecideSpec(ctx, 1, sp.ID, store.SpecApprove, "", 0, e.wigy.ID); err != nil {
 		t.Fatal(err)
 	}
 	return sp
@@ -244,7 +244,8 @@ func TestCreateJobRequiresApproval(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	sp := e.approvedSpec(t, "store", "One")
-	e.st.DecideSpec(ctx, 1, sp.ID, store.SpecRejected, "", e.wigy.ID)
+	e.st.DecideSpec(ctx, 1, sp.ID, store.SpecReopen, "", 0, e.wigy.ID)
+	e.st.DecideSpec(ctx, 1, sp.ID, store.SpecReject, "no", 0, e.wigy.ID)
 	if _, err := e.st.CreateJob(ctx, 1, sp.ID, 1, e.wigy.ID); err == nil {
 		t.Fatal("job for rejected spec")
 	}

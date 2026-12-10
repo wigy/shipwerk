@@ -167,13 +167,13 @@ func TestRunStoresSpecsForApproval(t *testing.T) {
 		t.Fatalf("active runs: %+v", runs)
 	}
 
-	if err := st.DecideSpec(ctx, 1, specs[0].ID, store.SpecRejected, "too big", wigy.ID); err != nil {
+	if err := st.DecideSpec(ctx, 1, specs[0].ID, store.SpecReject, "too big", 0, wigy.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DecideSpec(ctx, 1, specs[1].ID, store.SpecWaiting, "", wigy.ID); err == nil {
+	if err := st.DecideSpec(ctx, 1, specs[1].ID, store.SpecReopen, "", 0, wigy.ID); err == nil {
 		t.Fatal("waiting is not a decision")
 	}
-	if err := st.DecideSpec(ctx, 2, specs[1].ID, store.SpecApproved, "", wigy.ID); err != store.ErrNotFound {
+	if err := st.DecideSpec(ctx, 2, specs[1].ID, store.SpecApprove, "", 0, wigy.ID); err != store.ErrNotFound {
 		t.Fatalf("other project: %v", err)
 	}
 	sp, _ := st.Spec(ctx, 1, specs[0].ID)

@@ -2,34 +2,53 @@
 {{define "content"}}
 <nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / specs</nav>
 <h1>Specs</h1>
-<p class="muted">Implementation specs written by the spec writer agent. Open the <a href="/projects/{{.Project.ID}}/planning">planning</a> page and choose <strong>Implement</strong> on a module to get more.</p>
-{{if .Sources}}
+<p class="muted">Implementation specs written by the spec writer agent, one or more per module. Open a module to have specs written for it and to answer the spec writer's questions.</p>
+
 <section class="items">
-  <h2>Questions</h2>
+  <h2>Waiting for approval {{with .Waiting}}<span class="badge">{{len .}}</span>{{end}}</h2>
+  {{if .Waiting}}
   <ul class="list">
-    {{range .Sources}}
-    <li>
-      <a href="/projects/{{$.Project.ID}}/specs/modules/{{.Key}}"><strong>{{.Title}}</strong></a>
-      {{if .Open}}<span class="badge">{{.Open}} open</span>{{else}}<span class="muted small">· {{.Total}} answered</span>{{end}}
-    </li>
-    {{end}}
-  </ul>
-</section>
-{{end}}
-{{range .Groups}}
-<section class="items">
-  <h2>{{label .Status}} {{if and (eq .Status "waiting_approval") .Specs}}<span class="badge">{{len .Specs}}</span>{{end}}</h2>
-  {{if .Specs}}
-  <ul class="list">
-    {{range .Specs}}
+    {{range .Waiting}}
     <li>
       <a href="/projects/{{.ProjectID}}/specs/{{.ID}}"><strong>{{.Title}}</strong></a>
-      <span class="muted small">· module <a href="/projects/{{.ProjectID}}/specs/modules/{{.ModuleKey}}">{{.ModuleTitle}}</a> · by {{.CreatedBy}} {{.CreatedAt}}{{if .DecidedBy}} · {{label .Status}} by {{.DecidedBy}}{{end}}</span>
+      <span class="muted small">· module <a href="/projects/{{.ProjectID}}/specs/modules/{{.ModuleKey}}">{{.ModuleTitle}}</a> · by {{.CreatedBy}} {{.CreatedAt}}</span>
       {{if .Summary}}<div class="muted small">{{.Summary}}</div>{{end}}
     </li>
     {{end}}
   </ul>
-  {{else}}<p class="muted">None.</p>{{end}}
+  {{else}}<p class="muted">Nothing waits for approval.</p>{{end}}
+</section>
+
+<section class="items">
+  <h2>By module</h2>
+  {{if .Modules}}
+  <table class="counts">
+    <thead><tr><th>Module</th>{{range $.Statuses}}<th>{{label .}}</th>{{end}}<th>Questions</th></tr></thead>
+    <tbody>
+    {{range .Modules}}{{template "spec-row" (dict "Row" . "Statuses" $.Statuses "Project" $.Project)}}{{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted">The plan has no modules yet. Start on the <a href="/projects/{{.Project.ID}}/planning">planning</a> page.</p>{{end}}
+</section>
+
+{{if .Removed}}
+<section class="items">
+  <h2>Removed from the plan</h2>
+  <p class="muted small">Re-planning removed these modules. Their specs and questions are kept.</p>
+  <table class="counts">
+    <thead><tr><th>Module</th>{{range $.Statuses}}<th>{{label .}}</th>{{end}}<th>Questions</th></tr></thead>
+    <tbody>
+    {{range .Removed}}{{template "spec-row" (dict "Row" . "Statuses" $.Statuses "Project" $.Project)}}{{end}}
+    </tbody>
+  </table>
 </section>
 {{end}}
+{{end}}
+
+{{define "spec-row"}}{{$row := .Row}}
+<tr>
+  <td><a href="/projects/{{.Project.ID}}/specs/modules/{{$row.Key}}"><strong>{{$row.Title}}</strong></a>{{if not $row.Total}} <span class="muted small">· no specs yet</span>{{end}}</td>
+  {{range $st := .Statuses}}<td>{{with index $row.Counts $st}}<span class="pill pill-{{$st}}">{{.}}</span>{{else}}<span class="muted">0</span>{{end}}</td>{{end}}
+  <td>{{if $row.Open}}<span class="badge">{{$row.Open}} open</span>{{else}}<span class="muted">–</span>{{end}}</td>
+</tr>
 {{end}}

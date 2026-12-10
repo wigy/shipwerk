@@ -62,6 +62,14 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 	funcs := template.FuncMap{
 		"markdown": srv.renderHTML,
 		"label":    func(status string) string { return strings.ReplaceAll(status, "_", " ") },
+		// dict builds a map for passing several values to a template.
+		"dict": func(kv ...any) map[string]any {
+			m := map[string]any{}
+			for i := 0; i+1 < len(kv); i += 2 {
+				m[kv[i].(string)] = kv[i+1]
+			}
+			return m
+		},
 		// Arithmetic for SVG coordinates.
 		"add":  func(a, b any) float64 { return num(a) + num(b) },
 		"mul":  func(a, b any) float64 { return num(a) * num(b) },
@@ -96,6 +104,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}/specs/{spec}", s.specPage)
 	mux.HandleFunc("GET /projects/{id}/specs/modules/{key}", s.moduleSpecsPage)
 	mux.HandleFunc("POST /projects/{id}/specs/{spec}/decision", s.decideSpec)
+	mux.HandleFunc("POST /projects/{id}/specs/{spec}/edit", s.editSpec)
 	mux.HandleFunc("POST /projects/{id}/specs/{spec}/jobs", s.startJob)
 	mux.HandleFunc("GET /projects/{id}/jobs", s.jobsPage)
 	mux.HandleFunc("GET /projects/{id}/jobs/{job}", s.jobPage)
@@ -308,6 +317,12 @@ func (s *Server) renderHTML(src string) template.HTML {
 }
 
 func (s *Server) render(w http.ResponseWriter, page string, data map[string]any) {
+	s.renderStatus(w, http.StatusOK, page, data)
+}
+
+// renderStatus renders a page with the given HTTP status, e.g. a form
+// shown again because its input was refused.
+func (s *Server) renderStatus(w http.ResponseWriter, code int, page string, data map[string]any) {
 	data["Actor"] = s.actor
 	var buf bytes.Buffer
 	if err := s.tmpl[page].Execute(&buf, data); err != nil {
@@ -315,6 +330,7 @@ func (s *Server) render(w http.ResponseWriter, page string, data map[string]any)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
 	buf.WriteTo(w)
 }
 

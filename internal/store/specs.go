@@ -1,6 +1,9 @@
 package store
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 // Spec statuses. New specs wait for a human to approve or reject them.
 const (
@@ -29,6 +32,25 @@ type Spec struct {
 	DecidedAt    string
 	CreatedBy    string
 	CreatedAt    string
+	Version      int    // incremented by every write
+	UpdatedBy    string // empty if never edited
+	UpdatedAt    string
+}
+
+// Errors of spec writes.
+var (
+	ErrSpecStale = ValidationError("this spec was changed meanwhile; review the current version and try again")
+)
+
+// Validate checks the fields every stored spec needs.
+func (sp Spec) Validate() error {
+	if strings.TrimSpace(sp.Title) == "" {
+		return ValidationError("a spec needs a title")
+	}
+	if strings.TrimSpace(sp.BodyMD) == "" {
+		return ValidationError("a spec needs a plan")
+	}
+	return nil
 }
 
 // ApplySpecs stores the specs an agent wrote for a module and the questions it
@@ -47,6 +69,11 @@ func (s *Store) ApplySpecs(ctx context.Context, projectID, runID, actorID int64,
 	if err != nil {
 		return err
 	}
+	for _, sp := range specs {
+		if err := sp.Validate(); err != nil {
+			return err
+		}
+	}
 	status, note := SpecWaiting, ""
 	var decidedBy any
 	if approval.IsAuto() {
@@ -63,7 +90,7 @@ func (s *Store) ApplySpecs(ctx context.Context, projectID, runID, actorID int64,
 			INSERT INTO specs (project_id, module_id, module_key, module_title, run_id, position,
 			                   title, summary, body_md, status, decision_note, decided_by, decided_at, created_by)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IS NULL THEN NULL ELSE `+isoNow+` END, ?)`,
-			projectID, m.ID, m.Key, m.Title, runID, i, sp.Title, sp.Summary, sp.BodyMD,
+			projectID, nullID(m.ID), m.Key, m.Title, runID, i, sp.Title, sp.Summary, sp.BodyMD,
 			status, note, decidedBy, decidedBy, actorID); err != nil {
 			return err
 		}
@@ -90,10 +117,11 @@ func (s *Store) ApplySpecs(ctx context.Context, projectID, runID, actorID int64,
 const specColumns = `
 	s.id, s.project_id, COALESCE(s.module_id, 0), s.module_key, s.module_title, COALESCE(s.run_id, 0),
 	s.title, s.summary, s.body_md, s.status, s.decision_note, COALESCE(d.name, ''),
-	COALESCE(s.decided_at, ''), c.name, s.created_at
+	COALESCE(s.decided_at, ''), c.name, s.created_at, s.version, COALESCE(u.name, ''), COALESCE(s.updated_at, '')
 	FROM specs s
 	JOIN actors c ON c.id = s.created_by
-	LEFT JOIN actors d ON d.id = s.decided_by`
+	LEFT JOIN actors d ON d.id = s.decided_by
+	LEFT JOIN actors u ON u.id = s.updated_by`
 
 func (s *Store) querySpecs(ctx context.Context, where string, args ...any) ([]Spec, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+specColumns+` `+where, args...)
@@ -106,7 +134,7 @@ func (s *Store) querySpecs(ctx context.Context, where string, args ...any) ([]Sp
 		var sp Spec
 		if err := rows.Scan(&sp.ID, &sp.ProjectID, &sp.ModuleID, &sp.ModuleKey, &sp.ModuleTitle, &sp.RunID,
 			&sp.Title, &sp.Summary, &sp.BodyMD, &sp.Status, &sp.DecisionNote, &sp.DecidedBy,
-			&sp.DecidedAt, &sp.CreatedBy, &sp.CreatedAt); err != nil {
+			&sp.DecidedAt, &sp.CreatedBy, &sp.CreatedAt, &sp.Version, &sp.UpdatedBy, &sp.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, sp)
@@ -146,22 +174,119 @@ func (s *Store) CountSpecs(ctx context.Context, projectID int64, status string) 
 	return n, err
 }
 
-// DecideSpec approves or rejects a spec, recording who decided and why. A
-// decision can be changed later; the latest one is kept.
-func (s *Store) DecideSpec(ctx context.Context, projectID, id int64, status, note string, actorID int64) error {
-	if status != SpecApproved && status != SpecRejected {
-		return ValidationError("a spec can only be approved or rejected")
+// ApprovedSpecs returns a project's approved specs, by module and then in
+// writing order. This is what coding may implement.
+func (s *Store) ApprovedSpecs(ctx context.Context, projectID int64) ([]Spec, error) {
+	return s.querySpecs(ctx, `WHERE s.project_id = ? AND s.status = 'approved'
+		ORDER BY s.module_key, s.run_id, s.position, s.id`, projectID)
+}
+
+// Spec actions for DecideSpec.
+const (
+	SpecApprove = "approve"
+	SpecReject  = "reject"
+	SpecReopen  = "reopen"
+)
+
+// SpecActions lists the actions allowed for a spec in the given status.
+func SpecActions(status string) []string {
+	switch status {
+	case SpecWaiting:
+		return []string{SpecApprove, SpecReject}
+	case SpecApproved, SpecRejected:
+		return []string{SpecReopen}
 	}
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE specs SET status = ?, decision_note = ?, decided_by = ?, decided_at = `+isoNow+`
-		WHERE project_id = ? AND id = ?`, status, note, actorID, projectID, id)
+	return nil
+}
+
+// DecideSpec applies a review action to a spec seen at version (0 skips the
+// check, for automatic decisions):
+//   - approve: waiting → approved
+//   - reject: waiting → rejected; note is required
+//   - reopen: approved or rejected → waiting
+//
+// Approve and reject record who decided and when; reopen clears that but
+// keeps the note visible until the next decision. Other actions are refused.
+func (s *Store) DecideSpec(ctx context.Context, projectID, id int64, action, note string, version int, actorID int64) error {
+	note = strings.TrimSpace(note)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return err
-	} else if n == 0 {
-		return ErrNotFound
+	defer tx.Rollback()
+	var status string
+	var current int
+	if err := tx.QueryRowContext(ctx, `SELECT status, version FROM specs WHERE project_id = ? AND id = ?`,
+		projectID, id).Scan(&status, &current); err != nil {
+		return notFound(err)
 	}
-	return nil
+	if version != 0 && version != current {
+		return ErrSpecStale
+	}
+	allowed := false
+	for _, a := range SpecActions(status) {
+		allowed = allowed || a == action
+	}
+	if !allowed {
+		return ValidationError("a spec that is " + strings.ReplaceAll(status, "_", " ") + " can't be given the action " + action)
+	}
+	var q string
+	var args []any
+	switch action {
+	case SpecApprove:
+		q, args = `status = 'approved', decision_note = ?, decided_by = ?, decided_at = `+isoNow, []any{note, actorID}
+	case SpecReject:
+		if note == "" {
+			return ValidationError("say why the spec is rejected: the spec writer reads the note")
+		}
+		q, args = `status = 'rejected', decision_note = ?, decided_by = ?, decided_at = `+isoNow, []any{note, actorID}
+	case SpecReopen:
+		q = `status = 'waiting_approval', decided_by = NULL, decided_at = NULL`
+	}
+	args = append(args, actorID, projectID, id)
+	if _, err := tx.ExecContext(ctx, `UPDATE specs SET `+q+`, version = version + 1, updated_by = ?, updated_at = `+isoNow+`
+		WHERE project_id = ? AND id = ?`, args...); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// EditSpec changes a spec's title, summary and plan, if the spec is still at
+// version. Rejected specs must be reopened first. A real change to an approved
+// spec sends it back for approval, so coding never gets text nobody approved.
+// It reports whether anything changed.
+func (s *Store) EditSpec(ctx context.Context, projectID, id int64, title, summary, body string, version int, actorID int64) (bool, error) {
+	norm := func(v string) string { return strings.TrimSpace(strings.ReplaceAll(v, "\r\n", "\n")) }
+	title, summary, body = norm(title), norm(summary), norm(body)
+	if err := (Spec{Title: title, BodyMD: body}).Validate(); err != nil {
+		return false, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var cur Spec
+	if err := tx.QueryRowContext(ctx, `SELECT status, version, title, summary, body_md FROM specs
+		WHERE project_id = ? AND id = ?`, projectID, id).Scan(&cur.Status, &cur.Version, &cur.Title, &cur.Summary, &cur.BodyMD); err != nil {
+		return false, notFound(err)
+	}
+	if cur.Version != version {
+		return false, ErrSpecStale
+	}
+	if cur.Status == SpecRejected {
+		return false, ValidationError("reopen the spec before editing it")
+	}
+	if cur.Title == title && cur.Summary == summary && strings.TrimSpace(cur.BodyMD) == body {
+		return false, nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE specs SET title = ?, summary = ?, body_md = ?,
+		status = 'waiting_approval',
+		decided_by = CASE WHEN status = 'approved' THEN NULL ELSE decided_by END,
+		decided_at = CASE WHEN status = 'approved' THEN NULL ELSE decided_at END,
+		version = version + 1, updated_by = ?, updated_at = `+isoNow+`
+		WHERE project_id = ? AND id = ?`, title, summary, body, actorID, projectID, id); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }

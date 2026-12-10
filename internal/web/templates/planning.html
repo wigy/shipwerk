@@ -96,6 +96,7 @@
           {{range .Specs}}<li><span class="pill pill-{{.Status}}">{{label .Status}}</span> <a href="/projects/{{$.Project.ID}}/specs/{{.ID}}">{{.Title}}</a></li>{{end}}
         </ul>
         {{else if not .Specifying}}<p class="muted small">No specs yet.</p>{{end}}
+        <p class="small"><a href="/projects/{{$.Project.ID}}/specs/modules/{{.Key}}">Specs and questions of this module</a></p>
       </div>
       <article class="md">{{.HTML}}</article>
       <p class="muted small">updated {{.UpdatedAt}} by {{.UpdatedBy}}</p>

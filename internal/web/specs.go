@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,6 +47,9 @@ func (s *Server) implementModule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	back := planningURL(p.ID) + "#m-" + m.Key
+	if r.URL.Query().Get("back") == "specs" {
+		back = specsURL(p.ID) + "/modules/" + url.PathEscape(m.Key)
+	}
 
 	agent, err := s.store.Agent(ctx, specwriter.AgentKey)
 	if err != nil {
@@ -109,35 +113,66 @@ func (s *Server) implementModule(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
-// specsPage lists the project's specs, waiting for approval first.
+// specsPage lists the specs waiting for approval, then every module of the
+// plan with its spec counts by status and open questions, then modules that
+// re-planning removed but that still have specs or questions.
 func (s *Server) specsPage(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.loadProject(w, r)
 	if !ok {
 		return
 	}
-	specs, err := s.store.Specs(r.Context(), p.ID)
+	ctx := r.Context()
+	specs, err := s.store.Specs(ctx, p.ID)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	groups := map[string][]store.Spec{}
+	mods, err := s.store.Modules(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	sources, err := s.questionSources(ctx, p.ID, specs)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	type moduleRow struct {
+		Key, Title string
+		Counts     map[string]int
+		Total      int
+		Open       int // unanswered spec questions
+	}
+	rows := map[string]*moduleRow{}
+	var inPlan, removed []*moduleRow
+	for _, m := range mods {
+		row := &moduleRow{Key: m.Key, Title: m.Title, Counts: map[string]int{}}
+		rows[m.Key] = row
+		inPlan = append(inPlan, row)
+	}
+	get := func(key, title string) *moduleRow {
+		if row, ok := rows[key]; ok {
+			return row
+		}
+		row := &moduleRow{Key: key, Title: title, Counts: map[string]int{}}
+		rows[key] = row
+		removed = append(removed, row)
+		return row
+	}
+	var waiting []store.Spec
 	for _, sp := range specs {
-		groups[sp.Status] = append(groups[sp.Status], sp)
+		row := get(sp.ModuleKey, sp.ModuleTitle)
+		row.Counts[sp.Status]++
+		row.Total++
+		if sp.Status == store.SpecWaiting {
+			waiting = append(waiting, sp)
+		}
 	}
-	type group struct {
-		Status string
-		Specs  []store.Spec
+	for _, q := range sources {
+		get(q.Key, q.Title).Open = q.Open
 	}
-	var gs []group
-	for _, st := range store.SpecStatuses {
-		gs = append(gs, group{st, groups[st]})
-	}
-	sources, err := s.questionSources(r.Context(), p.ID, specs)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	s.render(w, "specs", map[string]any{"Project": p, "Groups": gs, "Sources": sources})
+	s.render(w, "specs", map[string]any{"Project": p, "Waiting": waiting, "Modules": inPlan,
+		"Removed": removed, "Statuses": store.SpecStatuses, "Total": len(specs)})
 }
 
 // questionSource is a module the spec writer has asked about.
@@ -222,8 +257,34 @@ func (s *Server) moduleSpecsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	open, answered := splitQuestions(qs)
-	s.render(w, "module_specs", map[string]any{"Project": p, "Key": key, "Title": title, "InPlan": inPlan,
-		"Specs": specs, "Open": open, "Answered": answered})
+	data := map[string]any{"Project": p, "Key": key, "Title": title, "InPlan": inPlan,
+		"Specs": specs, "Open": open, "Answered": answered}
+	if inPlan {
+		var moduleID int64
+		for _, m := range mods {
+			if m.Key == key {
+				moduleID = m.ID
+			}
+		}
+		agent, err := s.store.Agent(ctx, specwriter.AgentKey)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		runs, err := s.store.ModuleRuns(ctx, p.ID, moduleID, agent.Key, 1)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		if len(runs) > 0 {
+			data["LastRun"] = runs[0]
+		}
+		if _, err := s.client(agent.Provider); err != nil {
+			data["AgentProblem"] = err.Error()
+		}
+		data["Agent"], data["ModuleID"] = agent, moduleID
+	}
+	s.render(w, "module_specs", data)
 }
 
 func (s *Server) loadSpec(w http.ResponseWriter, r *http.Request) (store.Project, store.Spec, bool) {
@@ -253,6 +314,18 @@ func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.renderSpec(w, r, p, sp, nil, "", http.StatusOK)
+}
+
+// specForm is what the user submitted, kept when a save is refused.
+type specForm struct {
+	Title, Summary, Body string
+	Version              int
+}
+
+// renderSpec shows a spec. form holds refused input to show instead of the
+// stored text, and msg says why it was refused.
+func (s *Server) renderSpec(w http.ResponseWriter, r *http.Request, p store.Project, sp store.Spec, form *specForm, msg string, code int) {
 	ctx := r.Context()
 	qs, err := s.store.SourceQuestions(ctx, p.ID, store.TopicSpecs, store.SourceModule, sp.ModuleKey)
 	if err != nil {
@@ -293,13 +366,21 @@ func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "spec", map[string]any{"Project": p, "Spec": sp, "HTML": s.renderHTML(sp.BodyMD),
+	if form == nil {
+		form = &specForm{Title: sp.Title, Summary: sp.Summary, Body: sp.BodyMD, Version: sp.Version}
+	}
+	actions := map[string]bool{}
+	for _, a := range store.SpecActions(sp.Status) {
+		actions[a] = true
+	}
+	s.renderStatus(w, code, "spec", map[string]any{"Project": p, "Spec": sp, "HTML": s.renderHTML(sp.BodyMD),
 		"Jobs": jobs, "ModuleJob": moduleJob, "Repos": usable, "AutoStart": startCoding.IsAuto(),
-		"CanStart": s.opts.Orchestrator != nil, "OpenQuestions": len(open)})
+		"CanStart": s.opts.Orchestrator != nil, "OpenQuestions": len(open),
+		"Form": form, "Message": msg, "Actions": actions, "Editing": r.URL.Query().Has("edit") || code != http.StatusOK})
 }
 
-// decideSpec approves or rejects a spec (form: decision, note), then returns
-// to the spec list.
+// decideSpec applies a review action to a spec (form: action, note,
+// version), then returns to the spec.
 func (s *Server) decideSpec(w http.ResponseWriter, r *http.Request) {
 	p, sp, ok := s.loadSpec(w, r)
 	if !ok {
@@ -310,18 +391,62 @@ func (s *Server) decideSpec(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
-	note := strings.TrimSpace(strings.ReplaceAll(r.PostFormValue("note"), "\r\n", "\n"))
-	err := s.store.DecideSpec(r.Context(), p.ID, sp.ID, r.PostFormValue("decision"), note, s.actor.ID)
+	note := strings.ReplaceAll(r.PostFormValue("note"), "\r\n", "\n")
+	version, _ := strconv.Atoi(r.PostFormValue("version"))
+	action := r.PostFormValue("action")
+	err := s.store.DecideSpec(r.Context(), p.ID, sp.ID, action, note, version, s.actor.ID)
 	if isUserError(err) {
-		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		sp.DecisionNote = note
+		code := http.StatusUnprocessableEntity
+		if errors.Is(err, store.ErrSpecStale) {
+			code = http.StatusConflict
+			if cur, err := s.store.Spec(r.Context(), p.ID, sp.ID); err == nil {
+				sp = cur
+			}
+		}
+		s.renderSpec(w, r, p, sp, nil, err.Error(), code)
 		return
 	}
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	if r.PostFormValue("decision") == store.SpecApproved {
+	if action == store.SpecApprove {
 		s.autoStart(r.Context(), p.ID, sp.ModuleKey)
 	}
-	http.Redirect(w, r, specsURL(p.ID), http.StatusSeeOther)
+	http.Redirect(w, r, specURL(p.ID, sp.ID), http.StatusSeeOther)
+}
+
+// editSpec saves a spec's title, summary and plan (form: title, summary,
+// body, version). A refused save shows the form again with the input kept.
+func (s *Server) editSpec(w http.ResponseWriter, r *http.Request) {
+	p, sp, ok := s.loadSpec(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	form := &specForm{Title: r.PostFormValue("title"), Summary: r.PostFormValue("summary"), Body: r.PostFormValue("body")}
+	form.Version, _ = strconv.Atoi(r.PostFormValue("version"))
+	_, err := s.store.EditSpec(r.Context(), p.ID, sp.ID, form.Title, form.Summary, form.Body, form.Version, s.actor.ID)
+	if isUserError(err) {
+		code := http.StatusUnprocessableEntity
+		if errors.Is(err, store.ErrSpecStale) {
+			code = http.StatusConflict
+		}
+		s.renderSpec(w, r, p, sp, form, err.Error(), code)
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	http.Redirect(w, r, specURL(p.ID, sp.ID), http.StatusSeeOther)
+}
+
+func specURL(projectID, specID int64) string {
+	return specsURL(projectID) + "/" + strconv.FormatInt(specID, 10)
 }
