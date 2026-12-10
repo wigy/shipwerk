@@ -1,10 +1,21 @@
 {{define "title"}}Settings · Shipwerk{{end}}
 {{define "content"}}
 <h1>Settings</h1>
-<p class="muted">Applies to all projects.</p>
 {{if .FormError}}<p class="err">{{.FormError}}</p>{{end}}
 
+<h2>Projects</h2>
+<p class="muted small">Each project has its own settings, such as its Git repositories.</p>
+<ul class="list">
+{{range .Projects}}
+  <li>
+    <a href="/projects/{{.Project.ID}}/settings">{{.Project.Name}} settings</a>
+    <span class="muted small">· {{len .Repos}} {{if eq (len .Repos) 1}}repository{{else}}repositories{{end}}{{range .Repos}} · <code>{{.URL}}</code>{{end}}</span>
+  </li>
+{{end}}
+</ul>
+
 <h2>Agents</h2>
+<p class="muted small">Agent settings apply to all projects.</p>
 {{range .Agents}}
 <section class="card" id="agent-{{.Key}}">
   <div class="bar">

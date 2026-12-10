@@ -1,0 +1,34 @@
+{{define "title"}}{{.Spec.Title}} · Specs · Shipwerk{{end}}
+{{define "content"}}
+<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}/specs">specs</a></nav>
+<div class="spec-page">
+  <article class="card">
+    <div class="bar"><h1>{{.Spec.Title}}</h1><span class="pill pill-{{.Spec.Status}}">{{label .Spec.Status}}</span></div>
+    <p class="muted">
+      Module {{if .Spec.ModuleID}}<a href="/projects/{{.Project.ID}}/planning#m-{{.Spec.ModuleKey}}">{{.Spec.ModuleTitle}}</a>{{else}}{{.Spec.ModuleTitle}} (no longer in the plan){{end}}
+      · written by {{.Spec.CreatedBy}} {{.Spec.CreatedAt}}
+    </p>
+    {{if .Spec.Summary}}<p><strong>{{.Spec.Summary}}</strong></p>{{end}}
+    <div class="md">{{.HTML}}</div>
+  </article>
+
+  <aside class="card decision">
+    <h2>Decision</h2>
+    {{if .Spec.DecidedBy}}
+      <p><span class="pill pill-{{.Spec.Status}}">{{label .Spec.Status}}</span> by {{.Spec.DecidedBy}} {{.Spec.DecidedAt}}</p>
+      {{if .Spec.DecisionNote}}<blockquote>{{.Spec.DecisionNote}}</blockquote>{{end}}
+      <p class="muted small">You can change the decision.</p>
+    {{else}}
+      <p class="muted small">This spec is waiting for approval.</p>
+    {{end}}
+    <form method="post" action="/projects/{{.Project.ID}}/specs/{{.Spec.ID}}/decision">
+      <label for="note">Note <span class="muted">(optional; the spec writer sees notes on rejected specs)</span></label>
+      <textarea id="note" name="note" rows="4">{{.Spec.DecisionNote}}</textarea>
+      <div class="actions">
+        <button type="submit" name="decision" value="approved" class="approve">Approve</button>
+        <button type="submit" name="decision" value="rejected" class="reject">Reject</button>
+      </div>
+    </form>
+  </aside>
+</div>
+{{end}}

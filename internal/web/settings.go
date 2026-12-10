@@ -32,7 +32,26 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, test *te
 		s.fail(w, err)
 		return
 	}
+	type projectRepos struct {
+		Project store.Project
+		Repos   []store.Repository
+	}
+	ps, err := s.store.Projects(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	var projects []projectRepos
+	for _, p := range ps {
+		repos, err := s.store.Repositories(r.Context(), p.ID)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		projects = append(projects, projectRepos{p, repos})
+	}
 	s.render(w, "settings", map[string]any{
+		"Projects":  projects,
 		"Agents":    agents,
 		"Providers": llm.Providers,
 		"Saved":     r.URL.Query().Get("saved"),

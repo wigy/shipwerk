@@ -6,12 +6,23 @@ import (
 	"slices"
 )
 
-var ErrRunActive = errors.New("an agent run is already in progress for this project")
+var ErrRunActive = errors.New("this agent is already working on it")
+
+// nullID maps 0 to SQL NULL for optional references.
+func nullID(id int64) any {
+	if id == 0 {
+		return nil
+	}
+	return id
+}
 
 type Run struct {
 	ID           int64
 	ProjectID    int64
+	AgentKey     string
 	AgentName    string
+	ModuleID     int64  // 0 when the run isn't about one module
+	ModuleKey    string // empty if none, or the module was removed
 	StartedBy    string
 	Status       string // running, done, failed
 	Provider     string
@@ -84,9 +95,10 @@ func (s *Store) FailStaleRuns(ctx context.Context) error {
 	return err
 }
 
-// StartRun records a new running agent run. Only one run per project may be
-// active at a time.
-func (s *Store) StartRun(ctx context.Context, projectID int64, agent Agent, startedBy int64, request string) (int64, error) {
+// StartRun records a new running agent run, optionally about one module
+// (moduleID 0 for none). An agent runs at most once at a time per project and
+// module, so e.g. writing specs doesn't block planning.
+func (s *Store) StartRun(ctx context.Context, projectID int64, agent Agent, moduleID, startedBy int64, request string) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -94,17 +106,18 @@ func (s *Store) StartRun(ctx context.Context, projectID int64, agent Agent, star
 	defer tx.Rollback()
 	var n int
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM agent_runs WHERE project_id = ? AND status = 'running'`,
-		projectID).Scan(&n); err != nil {
+		`SELECT COUNT(*) FROM agent_runs
+		 WHERE project_id = ? AND agent_id = ? AND module_id IS ? AND status = 'running'`,
+		projectID, agent.ID, nullID(moduleID)).Scan(&n); err != nil {
 		return 0, err
 	}
 	if n > 0 {
 		return 0, ErrRunActive
 	}
 	res, err := tx.ExecContext(ctx, `
-		INSERT INTO agent_runs (project_id, agent_id, started_by, status, provider, model, request)
-		VALUES (?, ?, ?, 'running', ?, ?, ?)`,
-		projectID, agent.ID, startedBy, agent.Provider, agent.Model, request)
+		INSERT INTO agent_runs (project_id, agent_id, module_id, started_by, status, provider, model, request)
+		VALUES (?, ?, ?, ?, 'running', ?, ?, ?)`,
+		projectID, agent.ID, nullID(moduleID), startedBy, agent.Provider, agent.Model, request)
 	if err != nil {
 		return 0, err
 	}
@@ -249,15 +262,27 @@ func (s *Store) Relations(ctx context.Context, projectID int64) ([]Relation, err
 	return out, rows.Err()
 }
 
+// Runs returns a project's most recent runs, newest first.
 func (s *Store) Runs(ctx context.Context, projectID int64, limit int) ([]Run, error) {
+	return s.queryRuns(ctx, `WHERE r.project_id = ? ORDER BY r.id DESC LIMIT ?`, projectID, limit)
+}
+
+// ActiveRuns returns a project's runs that are still running.
+func (s *Store) ActiveRuns(ctx context.Context, projectID int64) ([]Run, error) {
+	return s.queryRuns(ctx, `WHERE r.project_id = ? AND r.status = 'running' ORDER BY r.id`, projectID)
+}
+
+func (s *Store) queryRuns(ctx context.Context, where string, args ...any) ([]Run, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT r.id, r.project_id, g.name, a.name, r.status, r.provider, r.model, r.request,
+		SELECT r.id, r.project_id, g.key, g.name, COALESCE(r.module_id, 0), COALESCE(m.key, ''),
+		       a.name, r.status, r.provider, r.model, r.request,
 		       r.response, r.error, r.input_tokens, r.output_tokens, r.started_at,
 		       COALESCE(r.finished_at, '')
 		FROM agent_runs r
 		JOIN agents g ON g.id = r.agent_id
 		JOIN actors a ON a.id = r.started_by
-		WHERE r.project_id = ? ORDER BY r.id DESC LIMIT ?`, projectID, limit)
+		LEFT JOIN modules m ON m.id = r.module_id
+		`+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -265,7 +290,8 @@ func (s *Store) Runs(ctx context.Context, projectID int64, limit int) ([]Run, er
 	var out []Run
 	for rows.Next() {
 		var r Run
-		if err := rows.Scan(&r.ID, &r.ProjectID, &r.AgentName, &r.StartedBy, &r.Status, &r.Provider,
+		if err := rows.Scan(&r.ID, &r.ProjectID, &r.AgentKey, &r.AgentName, &r.ModuleID, &r.ModuleKey,
+			&r.StartedBy, &r.Status, &r.Provider,
 			&r.Model, &r.Request, &r.Response, &r.Error, &r.InputTokens, &r.OutputTokens,
 			&r.StartedAt, &r.FinishedAt); err != nil {
 			return nil, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -40,6 +41,11 @@ func (r *Repository) Validate() error {
 	r.URL = strings.TrimSpace(r.URL)
 	r.DefaultBranch = strings.TrimSpace(r.DefaultBranch)
 	r.LocalPath = strings.TrimSpace(r.LocalPath)
+	if rest, ok := strings.CutPrefix(r.LocalPath, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			r.LocalPath = filepath.Join(home, rest)
+		}
+	}
 	switch {
 	case !repoName.MatchString(r.Name):
 		return ValidationError("name: use letters, digits, '.', '_' or '-'")
@@ -48,7 +54,7 @@ func (r *Repository) Validate() error {
 	case !branchName.MatchString(r.DefaultBranch) || strings.Contains(r.DefaultBranch, ".."):
 		return ValidationError("default branch: not a valid branch name")
 	case r.LocalPath != "" && !filepath.IsAbs(r.LocalPath):
-		return ValidationError("local path: must be absolute")
+		return ValidationError("agent checkout: must be an absolute path or start with ~/")
 	}
 	if r.LocalPath != "" {
 		r.LocalPath = filepath.Clean(r.LocalPath)

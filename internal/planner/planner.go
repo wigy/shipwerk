@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/wigy/shipwerk/internal/agentkit"
 	"github.com/wigy/shipwerk/internal/llm"
 	"github.com/wigy/shipwerk/internal/store"
 )
@@ -167,13 +168,12 @@ func slug(s string) string {
 // unknown modules, self-relations and duplicates are dropped; an unknown kind
 // becomes "uses".
 func Parse(text string) (store.Plan, error) {
-	text = strings.TrimSpace(text)
-	start, end := strings.IndexByte(text, '{'), strings.LastIndexByte(text, '}')
-	if start < 0 || end < start {
-		return store.Plan{}, errors.New("reply contains no JSON object")
+	raw, err := agentkit.ExtractJSON(text)
+	if err != nil {
+		return store.Plan{}, err
 	}
 	var r reply
-	dec := json.NewDecoder(strings.NewReader(text[start : end+1]))
+	dec := json.NewDecoder(strings.NewReader(raw))
 	if err := dec.Decode(&r); err != nil {
 		return store.Plan{}, fmt.Errorf("reply is not valid JSON: %w", err)
 	}
@@ -236,40 +236,10 @@ func validKind(k string) bool {
 	return false
 }
 
-// Run executes one planning run that StartRun already recorded. On a reply
-// that doesn't parse, the model is asked once to correct it.
+// Run executes one planning run that StartRun already recorded.
 func Run(ctx context.Context, st *store.Store, client *llm.Client, agent store.Agent, projectID, runID int64, prompt string) error {
-	req := llm.Request{
-		Model:     agent.Model,
-		MaxTokens: 16000,
-		System:    System(agent.SystemPrompt),
-		Messages:  []llm.Message{{Role: "user", Content: prompt}},
-	}
-	var in, out int
-	var text string
-	var plan store.Plan
-	var err error
-	for attempt := 0; attempt < 2; attempt++ {
-		var res llm.Response
-		res, err = client.Messages(ctx, req)
-		if err != nil {
-			break
-		}
-		in, out = in+res.Usage.InputTokens, out+res.Usage.OutputTokens
-		text = res.Text()
-		if plan, err = Parse(text); err == nil {
-			break
-		}
-		req.Messages = append(req.Messages,
-			llm.Message{Role: "assistant", Content: text},
-			llm.Message{Role: "user", Content: "Your reply could not be used: " + err.Error() +
-				". Reply again with only the JSON object described in the output format."})
-	}
-	if err != nil {
-		return errors.Join(err, st.FailRun(context.WithoutCancel(ctx), runID, text, err.Error(), in, out))
-	}
-	if err := st.ApplyPlan(ctx, projectID, runID, agent.ActorID, plan, text, in, out); err != nil {
-		return errors.Join(err, st.FailRun(context.WithoutCancel(ctx), runID, text, "saving plan: "+err.Error(), in, out))
-	}
-	return nil
+	plan, res, err := agentkit.CallJSON(ctx, client, agent, System(agent.SystemPrompt), prompt, Parse)
+	return agentkit.Finish(ctx, st, runID, res, err, func() error {
+		return st.ApplyPlan(ctx, projectID, runID, agent.ActorID, plan, res.Text, res.InputTokens, res.OutputTokens)
+	})
 }

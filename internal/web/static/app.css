@@ -112,3 +112,26 @@ nav.top { display:flex; gap:1rem; margin-right:auto; margin-left:2rem; }
 .repo-foot { display:flex; align-items:center; gap:1rem; margin-top:.5rem; }
 .repo-foot .danger { margin:0 0 0 auto; }
 @media (max-width: 700px) { .repo-form { grid-template-columns:1fr; } }
+
+/* Specs */
+.implement { margin:.25rem 0 1rem; padding:.75rem; background:#f8fafc; border:1px solid var(--line); border-radius:6px; }
+.implement button { padding:.45rem 1.1rem; border:0; border-radius:6px; background:#7c3aed; color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+.implement button:disabled { background:#a78bfa; cursor:progress; }
+.spec-list { list-style:none; padding:0; margin:.6rem 0 0; }
+.spec-list li { margin:.3rem 0; font-size:.92rem; }
+.pill-waiting_approval { background:#fef3c7; color:#92400e; }
+.pill-approved { background:#dcfce7; color:#166534; }
+.pill-rejected { background:#fee2e2; color:#991b1b; }
+.spec-page { display:grid; grid-template-columns:minmax(0,1fr) 22rem; gap:1.25rem; align-items:start; }
+.spec-page h1 { margin:0; font-size:1.4rem; }
+.spec-page .bar { display:flex; align-items:center; gap:1rem; }
+.decision { position:sticky; top:1rem; }
+.decision h2 { margin-top:0; font-size:1.1rem; }
+.decision label { display:block; font-weight:600; font-size:.9rem; margin-bottom:.3rem; }
+.decision textarea { width:100%; padding:.45rem .6rem; border:1px solid var(--line); border-radius:6px; font:inherit; resize:vertical; }
+.decision .actions { margin-top:.6rem; }
+.decision button { padding:.45rem 1.1rem; border:0; border-radius:6px; font:inherit; font-weight:600; cursor:pointer; color:#fff; }
+.decision .approve { background:#15803d; }
+.decision .reject { background:#b91c1c; }
+.decision blockquote { margin:.5rem 0; padding:.4rem .75rem; border-left:3px solid var(--line); color:#374151; }
+@media (max-width: 1000px) { .spec-page { grid-template-columns:1fr; } .decision { position:static; } }

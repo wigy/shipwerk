@@ -124,11 +124,11 @@ func TestRunAppliesPlanAndRetriesBadReply(t *testing.T) {
 	st, agent, wigy := setup(t)
 	client, calls := fakeModel(t, "Sorry, here you go:", goodReply)
 
-	runID, err := st.StartRun(ctx, 1, agent, wigy, "prompt")
+	runID, err := st.StartRun(ctx, 1, agent, 0, wigy, "prompt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.StartRun(ctx, 1, agent, wigy, "prompt"); err != store.ErrRunActive {
+	if _, err := st.StartRun(ctx, 1, agent, 0, wigy, "prompt"); err != store.ErrRunActive {
 		t.Fatalf("second run: %v", err)
 	}
 	if err := Run(ctx, st, client, agent, 1, runID, "prompt"); err != nil {
@@ -163,7 +163,7 @@ func TestRunAppliesPlanAndRetriesBadReply(t *testing.T) {
 
 	// Re-planning keeps module identity and status by key and removes dropped modules.
 	client2, _ := fakeModel(t, `{"modules":[{"key":"store","title":"Storage","summary":"s"}],"relations":[],"questions":[]}`)
-	runID, _ = st.StartRun(ctx, 1, agent, wigy, "p2")
+	runID, _ = st.StartRun(ctx, 1, agent, 0, wigy, "p2")
 	if err := Run(ctx, st, client2, agent, 1, runID, "p2"); err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestRunFailureIsRecorded(t *testing.T) {
 	ctx := context.Background()
 	st, agent, wigy := setup(t)
 	client, _ := fakeModel(t, "no json at all")
-	runID, _ := st.StartRun(ctx, 1, agent, wigy, "prompt")
+	runID, _ := st.StartRun(ctx, 1, agent, 0, wigy, "prompt")
 	if err := Run(ctx, st, client, agent, 1, runID, "prompt"); err == nil {
 		t.Fatal("expected error")
 	}
@@ -189,7 +189,7 @@ func TestRunFailureIsRecorded(t *testing.T) {
 		t.Fatalf("run: %+v", runs[0])
 	}
 	// A failed run doesn't block the next one.
-	if _, err := st.StartRun(ctx, 1, agent, wigy, "again"); err != nil {
+	if _, err := st.StartRun(ctx, 1, agent, 0, wigy, "again"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -198,7 +198,7 @@ func TestAnswerQuestion(t *testing.T) {
 	ctx := context.Background()
 	st, agent, wigy := setup(t)
 	client, _ := fakeModel(t, goodReply)
-	runID, _ := st.StartRun(ctx, 1, agent, wigy, "p")
+	runID, _ := st.StartRun(ctx, 1, agent, 0, wigy, "p")
 	if err := Run(ctx, st, client, agent, 1, runID, "p"); err != nil {
 		t.Fatal(err)
 	}

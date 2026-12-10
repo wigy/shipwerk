@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -56,6 +58,11 @@ func TestRepositoryValidate(t *testing.T) {
 		if err := r.Validate(); err != nil {
 			t.Errorf("%+v: %v", r, err)
 		}
+	}
+	home, _ := os.UserHomeDir()
+	r := Repository{Name: "a", URL: "https://x/y", DefaultBranch: "main", LocalPath: "~/repos/a"}
+	if err := r.Validate(); err != nil || r.LocalPath != filepath.Join(home, "repos/a") {
+		t.Errorf("~ not expanded: %q %v", r.LocalPath, err)
 	}
 	bad := []Repository{
 		{Name: "", URL: "https://x/y", DefaultBranch: "main"},

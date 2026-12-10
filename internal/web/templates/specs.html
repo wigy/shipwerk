@@ -1,0 +1,22 @@
+{{define "title"}}Specs · {{.Project.Name}} · Shipwerk{{end}}
+{{define "content"}}
+<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / specs</nav>
+<h1>Specs</h1>
+<p class="muted">Implementation specs written by the spec writer agent. Open the <a href="/projects/{{.Project.ID}}/planning">planning</a> page and choose <strong>Implement</strong> on a module to get more.</p>
+{{range .Groups}}
+<section class="items">
+  <h2>{{label .Status}} {{if and (eq .Status "waiting_approval") .Specs}}<span class="badge">{{len .Specs}}</span>{{end}}</h2>
+  {{if .Specs}}
+  <ul class="list">
+    {{range .Specs}}
+    <li>
+      <a href="/projects/{{.ProjectID}}/specs/{{.ID}}"><strong>{{.Title}}</strong></a>
+      <span class="muted small">· module {{.ModuleTitle}} · by {{.CreatedBy}} {{.CreatedAt}}{{if .DecidedBy}} · {{label .Status}} by {{.DecidedBy}}{{end}}</span>
+      {{if .Summary}}<div class="muted small">{{.Summary}}</div>{{end}}
+    </li>
+    {{end}}
+  </ul>
+  {{else}}<p class="muted">None.</p>{{end}}
+</section>
+{{end}}
+{{end}}

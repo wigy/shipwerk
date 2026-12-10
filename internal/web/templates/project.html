@@ -11,7 +11,9 @@
       <button type="submit">Launch planning</button>
     </form>
   </div>
-  <p class="muted">The {{.Agent.Name}} agent turns the vision into modules and their relations, and asks questions where it needs more information.</p>
+  <p class="muted">The {{.Agent.Name}} agent turns the vision into modules and their relations, and asks questions where it needs more information.
+    Choose <strong>Implement</strong> on a module to have specs written for it.</p>
+  <p><a href="/projects/{{.Project.ID}}/specs">Specs</a>{{if .Waiting}} <span class="badge">{{.Waiting}} waiting for approval</span>{{end}}</p>
 </section>
 {{range .Lists}}{{$kind := .Kind}}
 <section class="items" id="{{.Kind.Key}}">
@@ -33,6 +35,17 @@
   </form>
 </section>
 {{end}}
+<section class="items" id="repositories">
+  <h2>Git repositories</h2>
+  {{if .Repos}}
+  <ul class="list">
+    {{range .Repos}}
+    <li><strong>{{.Name}}</strong> <code>{{.URL}}</code> <span class="muted small">· branch {{.DefaultBranch}}{{if .LocalPath}} · agent checkout {{.LocalPath}}{{end}}</span></li>
+    {{end}}
+  </ul>
+  {{else}}<p class="muted">No repositories yet.</p>{{end}}
+  <p><a href="/projects/{{.Project.ID}}/settings#repositories">Manage repositories</a></p>
+</section>
 <h2>Documents</h2>
 <ul class="list">
 {{range .Rows}}

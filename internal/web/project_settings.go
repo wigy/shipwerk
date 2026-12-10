@@ -3,6 +3,8 @@ package web
 import (
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 
 	"github.com/wigy/shipwerk/internal/store"
@@ -33,9 +35,33 @@ func (s *Server) renderProjectSettings(w http.ResponseWriter, r *http.Request, p
 	if addErr != "" {
 		w.WriteHeader(http.StatusUnprocessableEntity)
 	}
+	views := make([]repoView, len(repos))
+	for i, repo := range repos {
+		views[i] = repoView{Repository: repo, Checkout: checkoutState(repo.LocalPath)}
+	}
 	s.render(w, "project_settings", map[string]any{
-		"Project": p, "Repos": repos, "Draft": draft, "AddError": addErr,
+		"Project": p, "Repos": views, "Draft": draft, "AddError": addErr,
 	})
+}
+
+type repoView struct {
+	store.Repository
+	Checkout string // "", "ok", "missing" or "not-git"
+}
+
+// checkoutState tells whether a repository's checkout directory exists and is
+// a Git working tree (.git is a directory, or a file for linked worktrees).
+func checkoutState(path string) string {
+	if path == "" {
+		return ""
+	}
+	if fi, err := os.Stat(path); err != nil || !fi.IsDir() {
+		return "missing"
+	}
+	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
+		return "not-git"
+	}
+	return "ok"
 }
 
 func repoFromForm(r *http.Request) store.Repository {

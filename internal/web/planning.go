@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/wigy/shipwerk/internal/planner"
+	"github.com/wigy/shipwerk/internal/specwriter"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -21,7 +22,9 @@ const runTimeout = 20 * time.Minute
 
 type moduleView struct {
 	store.Module
-	HTML template.HTML
+	HTML       template.HTML
+	Specs      []store.Spec
+	Specifying bool // the spec writer is working on this module
 }
 
 func (s *Server) planning(w http.ResponseWriter, r *http.Request) {
@@ -59,9 +62,28 @@ func (s *Server) renderPlanning(w http.ResponseWriter, r *http.Request, p store.
 		s.fail(w, err)
 		return
 	}
+	active, err := s.store.ActiveRuns(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	planning, specifying := false, map[int64]bool{}
+	for _, run := range active {
+		switch run.AgentKey {
+		case planner.AgentKey:
+			planning = true
+		case specwriter.AgentKey:
+			specifying[run.ModuleID] = true
+		}
+	}
 	views := make([]moduleView, len(mods))
 	for i, m := range mods {
-		views[i] = moduleView{Module: m, HTML: s.renderHTML(m.BodyMD)}
+		specs, err := s.store.ModuleSpecs(ctx, p.ID, m.Key)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		views[i] = moduleView{Module: m, HTML: s.renderHTML(m.BodyMD), Specs: specs, Specifying: specifying[m.ID]}
 	}
 	// Unanswered questions first, newest first within each group.
 	var open, answered []store.Question
@@ -72,7 +94,6 @@ func (s *Server) renderPlanning(w http.ResponseWriter, r *http.Request, p store.
 			answered = append(answered, qs[i])
 		}
 	}
-	running := len(runs) > 0 && runs[0].Status == "running"
 	s.render(w, "planning", map[string]any{
 		"Project":  p,
 		"Agent":    agent,
@@ -81,7 +102,8 @@ func (s *Server) renderPlanning(w http.ResponseWriter, r *http.Request, p store.
 		"Open":     open,
 		"Answered": answered,
 		"Runs":     runs,
-		"Running":  running,
+		"Running":  planning,
+		"Active":   len(active) > 0,
 		"Error":    errMsg,
 		"Statuses": store.ModuleStatuses,
 	})
@@ -145,7 +167,7 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 	}
 	prompt := planner.Prompt(planner.Input{Vision: vision.BodyMD, Decisions: decisions,
 		Milestones: milestones, Modules: mods, Relations: rels, Questions: qs})
-	runID, err := s.store.StartRun(ctx, p.ID, agent, s.actor.ID, prompt)
+	runID, err := s.store.StartRun(ctx, p.ID, agent, 0, s.actor.ID, prompt)
 	if errors.Is(err, store.ErrRunActive) {
 		http.Redirect(w, r, planningURL(p.ID), http.StatusSeeOther)
 		return
@@ -164,27 +186,23 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, planningURL(p.ID), http.StatusSeeOther)
 }
 
-// planningStatus lets the page poll for the end of a run.
+// planningStatus lets the page poll until no agent run of the project is
+// in progress.
 func (s *Server) planningStatus(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.loadProject(w, r)
 	if !ok {
 		return
 	}
-	runs, err := s.store.Runs(r.Context(), p.ID, 1)
+	active, err := s.store.ActiveRuns(r.Context(), p.ID)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	st := struct {
-		Running bool   `json:"running"`
-		RunID   int64  `json:"run_id"`
-		Status  string `json:"status"`
-	}{}
-	if len(runs) > 0 {
-		st.Running, st.RunID, st.Status = runs[0].Status == "running", runs[0].ID, runs[0].Status
-	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(st)
+	json.NewEncoder(w).Encode(struct {
+		Running bool `json:"running"`
+		Active  int  `json:"active"`
+	}{len(active) > 0, len(active)})
 }
 
 // answerQuestion autosaves an answer (raw text body).

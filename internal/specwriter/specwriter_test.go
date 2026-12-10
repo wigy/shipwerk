@@ -1,0 +1,173 @@
+package specwriter
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/wigy/shipwerk/internal/llm"
+	"github.com/wigy/shipwerk/internal/planner"
+	"github.com/wigy/shipwerk/internal/store"
+)
+
+func fakeModel(t *testing.T, reply string) *llm.Client {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req llm.Request
+		json.NewDecoder(r.Body).Decode(&req)
+		if !strings.Contains(req.System, `"specs"`) {
+			t.Errorf("system prompt lacks the output contract")
+		}
+		json.NewEncoder(w).Encode(llm.Response{Type: "message", Role: "assistant",
+			Content: []llm.ContentBlock{{Type: "text", Text: reply}},
+			Usage:   llm.Usage{InputTokens: 7, OutputTokens: 3}})
+	}))
+	t.Cleanup(srv.Close)
+	return &llm.Client{BaseURL: srv.URL}
+}
+
+func TestParse(t *testing.T) {
+	sp, err := Parse("Here:\n" + `{"specs":[{"title":" Schema ","summary":"s","plan":"# Plan"},{"title":"UI","plan":"p"}]}`)
+	if err != nil || len(sp) != 2 || sp[0].Title != "Schema" || sp[0].BodyMD != "# Plan" {
+		t.Fatalf("%+v %v", sp, err)
+	}
+	for name, in := range map[string]string{
+		"none":     `{"specs":[]}`,
+		"no plan":  `{"specs":[{"title":"x"}]}`,
+		"not json": "sorry",
+		"too many": `{"specs":[` + strings.Repeat(`{"title":"t","plan":"p"},`, MaxSpecs) + `{"title":"t","plan":"p"}]}`,
+	} {
+		if _, err := Parse(in); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}
+
+func TestPrompt(t *testing.T) {
+	p := Prompt(Input{
+		Vision:       "Build X",
+		Decisions:    []store.Item{{Title: "Use Go", Status: "accepted"}},
+		Repositories: []store.Repository{{Name: "x", URL: "https://h/x", DefaultBranch: "main"}},
+		Module:       store.Module{Key: "store", Title: "Store", Summary: "Persists.", BodyMD: "Details", Status: "planned"},
+		Modules:      []store.Module{{Key: "store", Title: "Store"}, {Key: "ui", Title: "UI", Summary: "Pages.", Status: "complete"}},
+		Relations:    []store.Relation{{From: "ui", To: "store", Kind: "depends_on", Label: "reads"}, {From: "ui", To: "zzz", Kind: "uses"}},
+		ExistingSpecs: []store.Spec{{Title: "Old", Status: store.SpecRejected, Summary: "s",
+			DecisionNote: "too big", DecidedBy: "wigy"}},
+	})
+	for _, want := range []string{"# Vision\n\nBuild X", "## Use Go (accepted)", "- x: https://h/x (default branch main)",
+		`# Module to implement: Store (key "store", status planned)`, "Details",
+		"- UI depends on this module (reads). UI [complete]: Pages.", "## Old (rejected)", "Rejected by wigy: too big"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt missing %q:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "zzz") {
+		t.Errorf("unrelated relation included:\n%s", p)
+	}
+}
+
+func TestRunStoresSpecsForApproval(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	wigy, _ := st.ActorByName(ctx, "wigy")
+	plannerAgent, _ := st.Agent(ctx, planner.AgentKey)
+	agent, err := st.Agent(ctx, AgentKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A module to work on.
+	pr, _ := st.StartRun(ctx, 1, plannerAgent, 0, wigy.ID, "p")
+	if err := st.ApplyPlan(ctx, 1, pr, plannerAgent.ActorID,
+		store.Plan{Modules: []store.Module{{Key: "store", Title: "Store"}}}, "", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	mods, _ := st.Modules(ctx, 1)
+	m := mods[0]
+
+	// Planning and spec writing for a module may run at the same time; the
+	// same agent on the same module may not.
+	planRun, err := st.StartRun(ctx, 1, plannerAgent, 0, wigy.ID, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID, err := st.StartRun(ctx, 1, agent, m.ID, wigy.ID, "prompt")
+	if err != nil {
+		t.Fatalf("spec run blocked by planning run %d: %v", planRun, err)
+	}
+	if _, err := st.StartRun(ctx, 1, agent, m.ID, wigy.ID, "again"); err != store.ErrRunActive {
+		t.Fatalf("second spec run for the module: %v", err)
+	}
+
+	client := fakeModel(t, `{"specs":[{"title":"Schema","summary":"Tables","plan":"# Schema"},{"title":"API","plan":"# API"}]}`)
+	if err := Run(ctx, st, client, agent, 1, runID, m, "prompt"); err != nil {
+		t.Fatal(err)
+	}
+	specs, _ := st.ModuleSpecs(ctx, 1, "store")
+	if len(specs) != 2 || specs[0].Title != "Schema" || specs[1].Title != "API" ||
+		specs[0].Status != store.SpecWaiting || specs[0].CreatedBy != "spec-writer" || specs[0].ModuleID != m.ID {
+		t.Fatalf("specs: %+v", specs)
+	}
+	mods, _ = st.Modules(ctx, 1)
+	if mods[0].Status != "in_progress" || mods[0].UpdatedBy != "spec-writer" {
+		t.Fatalf("module after specs: %+v", mods[0])
+	}
+	// A complete module is not moved back by more specs.
+	if err := st.SetModuleStatus(ctx, 1, m.ID, "complete", wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	run2, err := st.StartRun(ctx, 1, agent, m.ID, wigy.ID, "more")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(ctx, st, fakeModel(t, `{"specs":[{"title":"Extra","plan":"p"}]}`), agent, 1, run2, m, "more"); err != nil {
+		t.Fatal(err)
+	}
+	if mods, _ = st.Modules(ctx, 1); mods[0].Status != "complete" {
+		t.Fatalf("complete module changed to %s", mods[0].Status)
+	}
+	if n, _ := st.CountSpecs(ctx, 1, store.SpecWaiting); n != 3 {
+		t.Fatalf("waiting = %d", n)
+	}
+	runs, _ := st.ActiveRuns(ctx, 1)
+	if len(runs) != 1 || runs[0].ID != planRun {
+		t.Fatalf("active runs: %+v", runs)
+	}
+
+	if err := st.DecideSpec(ctx, 1, specs[0].ID, store.SpecRejected, "too big", wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DecideSpec(ctx, 1, specs[1].ID, store.SpecWaiting, "", wigy.ID); err == nil {
+		t.Fatal("waiting is not a decision")
+	}
+	if err := st.DecideSpec(ctx, 2, specs[1].ID, store.SpecApproved, "", wigy.ID); err != store.ErrNotFound {
+		t.Fatalf("other project: %v", err)
+	}
+	sp, _ := st.Spec(ctx, 1, specs[0].ID)
+	if sp.Status != store.SpecRejected || sp.DecisionNote != "too big" || sp.DecidedBy != "wigy" {
+		t.Fatalf("decision: %+v", sp)
+	}
+
+	// Re-planning that drops the module keeps its specs, unlinked.
+	if err := st.FailRun(ctx, planRun, "", "x", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	pr2, err := st.StartRun(ctx, 1, plannerAgent, 0, wigy.ID, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ApplyPlan(ctx, 1, pr2, plannerAgent.ActorID,
+		store.Plan{Modules: []store.Module{{Key: "other", Title: "Other"}}}, "", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	specs, _ = st.ModuleSpecs(ctx, 1, "store")
+	if len(specs) != 3 || specs[0].ModuleID != 0 || specs[0].ModuleTitle != "Store" {
+		t.Fatalf("specs after module removal: %+v", specs)
+	}
+}

@@ -1,7 +1,7 @@
 {{define "title"}}Planning · {{.Project.Name}} · Shipwerk{{end}}
 {{define "content"}}
-<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / planning</nav>
-<div class="planning"{{if .Running}} data-poll-url="/projects/{{.Project.ID}}/planning/status"{{end}}>
+<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / planning · <a href="/projects/{{.Project.ID}}/specs">specs</a></nav>
+<div class="planning"{{if .Active}} data-poll-url="/projects/{{.Project.ID}}/planning/status"{{end}}>
   <section class="diagram-pane">
     <div class="bar">
       <h1>Planning</h1>
@@ -62,7 +62,7 @@
     <h2>Runs</h2>
     {{range .Runs}}
     <details class="rev">
-      <summary>#{{.ID}} · <span class="status-{{.Status}}">{{.Status}}</span> · {{.Model}} · started {{.StartedAt}} by {{.StartedBy}}{{if .FinishedAt}} · {{.InputTokens}} in / {{.OutputTokens}} out tokens{{end}}</summary>
+      <summary>#{{.ID}} · {{.AgentName}}{{if .ModuleKey}} ({{.ModuleKey}}){{end}} · <span class="status-{{.Status}}">{{.Status}}</span> · {{.Model}} · started {{.StartedAt}} by {{.StartedBy}}{{if .FinishedAt}} · {{.InputTokens}} in / {{.OutputTokens}} out tokens{{end}}</summary>
       {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
       <h4>Prompt</h4><pre>{{.Request}}</pre>
       {{if .Response}}<h4>Reply</h4><pre>{{.Response}}</pre>{{end}}
@@ -84,6 +84,19 @@
         </label>
         <span id="ms-{{.ID}}" class="muted small" aria-live="polite"></span>
       </form>
+      <div class="implement">
+        <form method="post" action="/projects/{{$.Project.ID}}/modules/{{.ID}}/implement">
+          <button type="submit" {{if .Specifying}}disabled{{end}}
+                  title="The spec writer agent writes one or more implementation specs for this module">
+            {{if .Specifying}}Spec writer working…{{else}}Implement{{end}}
+          </button>
+        </form>
+        {{if .Specs}}
+        <ul class="spec-list">
+          {{range .Specs}}<li><span class="pill pill-{{.Status}}">{{label .Status}}</span> <a href="/projects/{{$.Project.ID}}/specs/{{.ID}}">{{.Title}}</a></li>{{end}}
+        </ul>
+        {{else if not .Specifying}}<p class="muted small">No specs yet.</p>{{end}}
+      </div>
       <article class="md">{{.HTML}}</article>
       <p class="muted small">updated {{.UpdatedAt}} by {{.UpdatedBy}}</p>
     </section>

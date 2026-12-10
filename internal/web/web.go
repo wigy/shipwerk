@@ -64,7 +64,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"mul":  func(a, b any) float64 { return num(a) * num(b) },
 		"half": func(a any) float64 { return num(a) / 2 },
 	}
-	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings"} {
+	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
@@ -88,6 +88,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}/planning/status", s.planningStatus)
 	mux.HandleFunc("PUT /projects/{id}/questions/{qid}", s.answerQuestion)
 	mux.HandleFunc("PUT /projects/{id}/modules/{module}", s.saveModuleStatus)
+	mux.HandleFunc("POST /projects/{id}/modules/{module}/implement", s.implementModule)
+	mux.HandleFunc("GET /projects/{id}/specs", s.specsPage)
+	mux.HandleFunc("GET /projects/{id}/specs/{spec}", s.specPage)
+	mux.HandleFunc("POST /projects/{id}/specs/{spec}/decision", s.decideSpec)
 	s.itemRoutes(mux)
 	mux.HandleFunc("GET /projects/{id}/settings", s.projectSettings)
 	mux.HandleFunc("POST /projects/{id}/repositories", s.addRepository)
@@ -172,7 +176,18 @@ func (s *Server) project(w http.ResponseWriter, r *http.Request) {
 		}
 		lists = append(lists, itemList{k, items})
 	}
-	s.render(w, "project", map[string]any{"Project": p, "Rows": rows, "Agent": agent, "Lists": lists})
+	repos, err := s.store.Repositories(r.Context(), p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	waiting, err := s.store.CountSpecs(r.Context(), p.ID, store.SpecWaiting)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "project", map[string]any{"Project": p, "Rows": rows, "Agent": agent, "Lists": lists,
+		"Repos": repos, "Waiting": waiting})
 }
 
 func (s *Server) document(w http.ResponseWriter, r *http.Request) {
