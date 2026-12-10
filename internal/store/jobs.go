@@ -212,11 +212,16 @@ func (s *Store) FailStaleJobs(ctx context.Context) error {
 	return err
 }
 
-// CompleteRun marks an agent run done.
+// CompleteRun marks a running agent run done. It returns ErrRunEnded if the
+// run was stopped meanwhile.
 func (s *Store) CompleteRun(ctx context.Context, runID int64, response string, in, out int) error {
-	_, err := s.db.ExecContext(ctx, `
-		UPDATE agent_runs SET status = 'done', response = ?, input_tokens = ?, output_tokens = ?,
-		       finished_at = `+isoNow+`
-		WHERE id = ?`, response, in, out, runID)
-	return err
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := finishRun(ctx, tx, runID, response, in, out); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

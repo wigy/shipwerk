@@ -9,9 +9,12 @@
   <section class="card write-specs">
     {{if .AgentProblem}}
       <p class="err">The {{.Agent.Name}} agent can't run: {{.AgentProblem}}. Check its provider in <a href="/settings#agent-{{.Agent.Key}}">Settings</a>.</p>
+    {{else if .Agent.Stopped}}
+      <p class="warn">The {{.Agent.Name}} agent is stopped. Start it on the <a href="/overview">overview</a>.</p>
     {{end}}
     {{with .LastRun}}
       {{if eq .Status "running"}}<p class="working" data-poll-url="/projects/{{$.Project.ID}}/planning/status">The {{.AgentName}} is writing specs (started {{.StartedAt}} by {{.StartedBy}})…</p>
+      {{else if eq .Outcome "stopped"}}<p class="warn">The last run was {{.Error}}.</p>
       {{else if eq .Status "failed"}}<p class="err">The last run failed{{if .FinishedAt}} at {{.FinishedAt}}{{end}}: {{.Error}}</p>{{end}}
     {{end}}
     <form method="post" action="/projects/{{.Project.ID}}/modules/{{.ModuleID}}/implement?back=specs">

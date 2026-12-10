@@ -2,12 +2,20 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
 )
 
 var ErrRunActive = errors.New("this agent is already working on it")
+
+// ErrRunEnded means a run's results arrived after it was stopped or
+// otherwise ended; they are discarded.
+var ErrRunEnded = errors.New("the run has already ended (stopped?); its results were discarded")
+
+// InterruptedError is the error of runs a server restart interrupted.
+const InterruptedError = "interrupted: the server stopped during the run"
 
 // AgentBusyError means all of an agent's parallel run slots are taken.
 type AgentBusyError struct {
@@ -46,6 +54,19 @@ type Run struct {
 	OutputTokens int
 	StartedAt    string
 	FinishedAt   string
+	StoppedBy    string // who stopped the run, empty if nobody did
+}
+
+// Outcome is how the run ended, or "running": done, failed, stopped or
+// interrupted (by a server restart).
+func (r Run) Outcome() string {
+	switch {
+	case r.Status == "failed" && r.StoppedBy != "":
+		return "stopped"
+	case r.Status == "failed" && (r.Error == InterruptedError || r.Error == "server stopped during the run"):
+		return "interrupted"
+	}
+	return r.Status
 }
 
 type Module struct {
@@ -101,9 +122,8 @@ const isoNow = `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
 // failed. Call once at startup.
 func (s *Store) FailStaleRuns(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE agent_runs SET status = 'failed', error = 'server stopped during the run',
-		       finished_at = `+isoNow+`
-		WHERE status = 'running'`)
+		UPDATE agent_runs SET status = 'failed', error = ?, finished_at = `+isoNow+`
+		WHERE status = 'running'`, InterruptedError)
 	return err
 }
 
@@ -127,10 +147,14 @@ func (s *Store) StartRun(ctx context.Context, projectID int64, agent Agent, modu
 		return 0, ErrRunActive
 	}
 	var running, maxParallel int
+	var stopped bool
 	if err := tx.QueryRowContext(ctx, `
-		SELECT (SELECT COUNT(*) FROM agent_runs WHERE agent_id = ? AND status = 'running'), max_parallel
-		FROM agents WHERE id = ?`, agent.ID, agent.ID).Scan(&running, &maxParallel); err != nil {
+		SELECT (SELECT COUNT(*) FROM agent_runs WHERE agent_id = ? AND status = 'running'), max_parallel, stopped
+		FROM agents WHERE id = ?`, agent.ID, agent.ID).Scan(&running, &maxParallel, &stopped); err != nil {
 		return 0, err
+	}
+	if stopped {
+		return 0, AgentStoppedError{Agent: agent.Name}
 	}
 	if running >= maxParallel {
 		return 0, AgentBusyError{Agent: agent.Name, Running: running, Max: maxParallel}
@@ -149,13 +173,85 @@ func (s *Store) StartRun(ctx context.Context, projectID int64, agent Agent, modu
 	return id, tx.Commit()
 }
 
-// FailRun marks a run failed, keeping whatever response was received.
+// FailRun marks a running run failed, keeping whatever response was
+// received. A run that already ended (e.g. stopped) keeps its outcome but
+// gets the response and token counts.
 func (s *Store) FailRun(ctx context.Context, runID int64, response, msg string, in, out int) error {
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE agent_runs SET status = 'failed', response = ?, error = ?, input_tokens = ?,
-		       output_tokens = ?, finished_at = `+isoNow+`
-		WHERE id = ?`, response, msg, in, out, runID)
+		UPDATE agent_runs SET response = ?, input_tokens = ?, output_tokens = ?,
+		       error = CASE WHEN status = 'running' THEN ? ELSE error END,
+		       finished_at = COALESCE(finished_at, `+isoNow+`),
+		       status = CASE WHEN status = 'running' THEN 'failed' ELSE status END
+		WHERE id = ?`, response, in, out, msg, runID)
 	return err
+}
+
+// finishRun marks a running run done inside a transaction that stores its
+// results. If the run is no longer running (stopped meanwhile) it returns
+// ErrRunEnded, so the caller rolls back and no results are kept.
+func finishRun(ctx context.Context, tx *sql.Tx, runID int64, response string, in, out int) error {
+	res, err := tx.ExecContext(ctx, `
+		UPDATE agent_runs SET status = 'done', response = ?, input_tokens = ?, output_tokens = ?,
+		       finished_at = `+isoNow+`
+		WHERE id = ? AND status = 'running'`, response, in, out, runID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		if err == nil {
+			err = ErrRunEnded
+		}
+		return err
+	}
+	return nil
+}
+
+// StopRun ends a running run as stopped by actorID. It reports whether the
+// run was running; stopping a finished run changes nothing.
+func (s *Store) StopRun(ctx context.Context, runID, actorID int64) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE agent_runs SET status = 'failed', stopped_by = ?, finished_at = `+isoNow+`,
+		       error = 'stopped by ' || (SELECT name FROM actors WHERE id = ?)
+		WHERE id = ? AND status = 'running'`, actorID, actorID, runID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		var one int
+		err = notFound(s.db.QueryRowContext(ctx, `SELECT 1 FROM agent_runs WHERE id = ?`, runID).Scan(&one))
+	}
+	return n > 0, err
+}
+
+// RunningRunIDs returns the ids of an agent's running runs, all projects.
+func (s *Store) RunningRunIDs(ctx context.Context, agentID int64) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM agent_runs WHERE agent_id = ? AND status = 'running' ORDER BY id`, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// Run returns one run of any project.
+func (s *Store) Run(ctx context.Context, id int64) (Run, error) {
+	runs, err := s.queryRuns(ctx, `WHERE r.id = ?`, id)
+	if err != nil {
+		return Run{}, err
+	}
+	if len(runs) == 0 {
+		return Run{}, ErrNotFound
+	}
+	return runs[0], nil
 }
 
 // ApplyPlan replaces the project's modules and relations with plan, adds the
@@ -167,6 +263,9 @@ func (s *Store) ApplyPlan(ctx context.Context, projectID, runID, actorID int64, 
 		return err
 	}
 	defer tx.Rollback()
+	if err := finishRun(ctx, tx, runID, response, in, out); err != nil {
+		return err
+	}
 
 	ids := map[string]int64{}
 	for i, m := range plan.Modules {
@@ -231,12 +330,6 @@ func (s *Store) ApplyPlan(ctx context.Context, projectID, runID, actorID int64, 
 			VALUES (?, ?, ?, ?, ?, ?)`, projectID, TopicPlanning, runID, actorID, q.Question, q.Reason); err != nil {
 			return err
 		}
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE agent_runs SET status = 'done', response = ?, input_tokens = ?, output_tokens = ?,
-		       finished_at = `+isoNow+`
-		WHERE id = ?`, response, in, out, runID); err != nil {
-		return err
 	}
 	return tx.Commit()
 }
@@ -304,8 +397,9 @@ func (s *Store) queryRuns(ctx context.Context, where string, args ...any) ([]Run
 		SELECT r.id, r.project_id, g.key, g.name, COALESCE(r.module_id, 0), COALESCE(m.key, ''),
 		       a.name, r.status, r.provider, r.model, r.request,
 		       r.response, r.error, r.input_tokens, r.output_tokens, r.started_at,
-		       COALESCE(r.finished_at, '')
+		       COALESCE(r.finished_at, ''), COALESCE(sb.name, '')
 		FROM agent_runs r
+		LEFT JOIN actors sb ON sb.id = r.stopped_by
 		JOIN agents g ON g.id = r.agent_id
 		JOIN actors a ON a.id = r.started_by
 		LEFT JOIN modules m ON m.id = r.module_id
@@ -320,7 +414,7 @@ func (s *Store) queryRuns(ctx context.Context, where string, args ...any) ([]Run
 		if err := rows.Scan(&r.ID, &r.ProjectID, &r.AgentKey, &r.AgentName, &r.ModuleID, &r.ModuleKey,
 			&r.StartedBy, &r.Status, &r.Provider,
 			&r.Model, &r.Request, &r.Response, &r.Error, &r.InputTokens, &r.OutputTokens,
-			&r.StartedAt, &r.FinishedAt); err != nil {
+			&r.StartedAt, &r.FinishedAt, &r.StoppedBy); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

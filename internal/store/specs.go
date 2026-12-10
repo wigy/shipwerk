@@ -85,6 +85,9 @@ func (s *Store) ApplySpecs(ctx context.Context, projectID, runID, actorID int64,
 		return err
 	}
 	defer tx.Rollback()
+	if err := finishRun(ctx, tx, runID, response, in, out); err != nil {
+		return err
+	}
 	for i, sp := range specs {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO specs (project_id, module_id, module_key, module_title, run_id, position,
@@ -104,12 +107,6 @@ func (s *Store) ApplySpecs(ctx context.Context, projectID, runID, actorID int64,
 			WHERE id = ? AND project_id = ? AND status = 'planned'`, actorID, m.ID, projectID); err != nil {
 			return err
 		}
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE agent_runs SET status = 'done', response = ?, input_tokens = ?, output_tokens = ?,
-		       finished_at = `+isoNow+`
-		WHERE id = ?`, response, in, out, runID); err != nil {
-		return err
 	}
 	return tx.Commit()
 }

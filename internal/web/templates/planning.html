@@ -13,7 +13,8 @@
       </form>
     </div>
     {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
-    {{with .Runs}}{{with index . 0}}{{if eq .Status "failed"}}<p class="err">Last run failed: {{.Error}}</p>{{end}}{{end}}{{end}}
+    {{with .Runs}}{{with index . 0}}{{if eq .Outcome "stopped"}}<p class="warn">The last run was {{.Error}}.</p>{{else if eq .Outcome "interrupted"}}<p class="warn">The last run was interrupted: the server stopped during it.</p>{{else if eq .Status "failed"}}<p class="err">Last run failed: {{.Error}}</p>{{end}}{{end}}{{end}}
+    {{if .Agent.Stopped}}<p class="warn">The {{.Agent.Name}} agent is stopped{{if .Agent.StoppedBy}} (by {{.Agent.StoppedBy}} {{.Agent.StoppedAt}}){{end}}. Start it on the <a href="/overview">overview</a> to plan again.</p>{{end}}
 
     {{if .Modules}}
     <div class="diagram">
@@ -62,7 +63,7 @@
     <h2>Runs</h2>
     {{range .Runs}}
     <details class="rev">
-      <summary>#{{.ID}} · {{.AgentName}}{{if .ModuleKey}} ({{.ModuleKey}}){{end}} · <span class="status-{{.Status}}">{{.Status}}</span> · {{.Model}} · started {{.StartedAt}} by {{.StartedBy}}{{if .FinishedAt}} · {{.InputTokens}} in / {{.OutputTokens}} out tokens{{end}}</summary>
+      <summary>#{{.ID}} · {{.AgentName}}{{if .ModuleKey}} ({{.ModuleKey}}){{end}} · <span class="status-{{.Outcome}}">{{.Outcome}}</span> · {{.Model}} · started {{.StartedAt}} by {{.StartedBy}}{{if .FinishedAt}} · {{.InputTokens}} in / {{.OutputTokens}} out tokens{{end}}</summary>
       {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
       <h4>Prompt</h4><pre>{{.Request}}</pre>
       {{if .Response}}<h4>Reply</h4><pre>{{.Response}}</pre>{{end}}

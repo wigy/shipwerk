@@ -161,6 +161,9 @@ func (h *Handler) run(ctx context.Context, model, system, prompt string) (cliRes
 	cmd := exec.CommandContext(ctx, h.Binary, args...)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(prompt)
+	// A cancelled request (e.g. a stopped run) kills the CLI and its children.
+	killGroup(cmd)
+	cmd.WaitDelay = 5 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()

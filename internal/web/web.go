@@ -20,6 +20,7 @@ import (
 
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/planner"
+	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -40,6 +41,8 @@ type Options struct {
 	LocalLLMBaseURL string
 	// Orchestrator runs coding jobs; nil disables starting them.
 	Orchestrator *orchestrator.Orchestrator
+	// Runs starts and stops agent runs; New makes one if nil.
+	Runs *runctl.Controller
 }
 
 type Server struct {
@@ -51,6 +54,9 @@ type Server struct {
 }
 
 func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
+	if opts.Runs == nil {
+		opts.Runs = runctl.New(s)
+	}
 	srv := &Server{
 		store: s,
 		actor: actor,

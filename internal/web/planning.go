@@ -172,14 +172,13 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 	}
 	prompt := planner.Prompt(planner.Input{Vision: vision.BodyMD, Decisions: decisions,
 		Milestones: milestones, Modules: mods, Relations: rels, Questions: qs})
-	runID, err := s.store.StartRun(ctx, p.ID, agent, 0, s.actor.ID, prompt)
+	run, err := s.opts.Runs.Begin(context.Background(), p.ID, agent, 0, s.actor.ID, prompt)
 	if errors.Is(err, store.ErrRunActive) {
 		http.Redirect(w, r, planningURL(p.ID), http.StatusSeeOther)
 		return
 	}
-	var busy store.AgentBusyError
-	if errors.As(err, &busy) {
-		s.renderPlanning(w, r, p, busy.Error())
+	if msg, ok := runRefusal(err); ok {
+		s.renderPlanning(w, r, p, msg)
 		return
 	}
 	if err != nil {
@@ -187,10 +186,11 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+		defer run.End()
+		ctx, cancel := context.WithTimeout(run.Context, runTimeout)
 		defer cancel()
-		if err := planner.Run(ctx, s.store, client, agent, p.ID, runID, prompt); err != nil {
-			log.Printf("planning run %d (project %d): %v", runID, p.ID, err)
+		if err := planner.Run(ctx, s.store, client, agent, p.ID, run.ID, prompt); err != nil {
+			logRunError("planning", run.ID, p.ID, err)
 		}
 	}()
 	http.Redirect(w, r, planningURL(p.ID), http.StatusSeeOther)
@@ -242,6 +242,29 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// runRefusal turns the reasons a run may not start into a message for the
+// user.
+func runRefusal(err error) (string, bool) {
+	var busy store.AgentBusyError
+	var stopped store.AgentStoppedError
+	switch {
+	case errors.As(err, &busy):
+		return busy.Error(), true
+	case errors.As(err, &stopped):
+		return stopped.Error(), true
+	}
+	return "", false
+}
+
+// logRunError logs a failed background run, unless it was stopped on purpose.
+func logRunError(what string, runID, projectID int64, err error) {
+	if errors.Is(err, store.ErrRunEnded) || errors.Is(err, context.Canceled) {
+		log.Printf("%s run %d (project %d) was stopped", what, runID, projectID)
+		return
+	}
+	log.Printf("%s run %d (project %d): %v", what, runID, projectID, err)
 }
 
 func planningURL(projectID int64) string {

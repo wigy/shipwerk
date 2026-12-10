@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -35,6 +36,7 @@ const AllowedTools = "Read,Edit,Write,Glob,Grep,Bash,TodoWrite"
 // Orchestrator starts and tracks jobs.
 type Orchestrator struct {
 	store *store.Store
+	runs  *runctl.Controller
 	// WorktreeRoot holds the job worktrees: <root>/p<project>-<repo>/job-<id>.
 	WorktreeRoot string
 	// Claude is the Claude Code CLI binary.
@@ -48,9 +50,11 @@ type Orchestrator struct {
 	wg       sync.WaitGroup
 }
 
-func New(st *store.Store, worktreeRoot string) *Orchestrator {
-	return &Orchestrator{store: st, WorktreeRoot: worktreeRoot, Claude: "claude",
+func New(st *store.Store, runs *runctl.Controller, worktreeRoot string) *Orchestrator {
+	o := &Orchestrator{store: st, runs: runs, WorktreeRoot: worktreeRoot, Claude: "claude",
 		Timeout: time.Hour, cancels: map[int64]context.CancelFunc{}}
+	runs.OnAgentStarted(func() { o.Dispatch(context.Background()) })
+	return o
 }
 
 // Wait blocks until all started jobs have finished (used by tests).
@@ -85,28 +89,33 @@ func (o *Orchestrator) Dispatch(ctx context.Context) {
 			o.failQueued(ctx, j, err)
 			continue
 		}
-		runID, err := o.store.StartRun(ctx, j.ProjectID, agent, spec.ModuleID, j.CreatedByID, prompt)
-		var busy store.AgentBusyError
-		if errors.As(err, &busy) {
-			return // no free slot; the next job end dispatches again
-		}
-		if errors.Is(err, store.ErrRunActive) {
-			continue
-		}
-		if err != nil {
-			o.failQueued(ctx, j, err)
-			continue
-		}
-		if err := o.store.StartJob(ctx, j.ID, runID); err != nil {
-			o.store.FailRun(ctx, runID, "", err.Error(), 0, 0)
-			continue
-		}
 		jobCtx, cancel := context.WithTimeout(context.Background(), o.Timeout)
+		run, err := o.runs.Begin(jobCtx, j.ProjectID, agent, spec.ModuleID, j.CreatedByID, prompt)
+		if err != nil {
+			cancel()
+			var busy store.AgentBusyError
+			var stopped store.AgentStoppedError
+			switch {
+			case errors.As(err, &busy) || errors.As(err, &stopped):
+				return // no free slot or stopped; a job end or the agent's start dispatches again
+			case errors.Is(err, store.ErrRunActive):
+			default:
+				o.failQueued(ctx, j, err)
+			}
+			continue
+		}
+		if err := o.store.StartJob(ctx, j.ID, run.ID); err != nil {
+			o.store.FailRun(ctx, run.ID, "", err.Error(), 0, 0)
+			run.End()
+			cancel()
+			continue
+		}
 		o.cancels[j.ID] = cancel
 		o.wg.Add(1)
 		go func() {
 			defer o.wg.Done()
-			o.run(jobCtx, j, agent, runID, prompt)
+			o.run(run.Context, j, agent, run.ID, prompt)
+			run.End()
 			cancel()
 			o.mu.Lock()
 			delete(o.cancels, j.ID)

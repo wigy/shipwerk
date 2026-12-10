@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -72,7 +73,7 @@ func setup(t *testing.T) env {
 	if err := st.UpdateRepository(ctx, r, wigy.ID); err != nil {
 		t.Fatal(err)
 	}
-	o := New(st, filepath.Join(dir, "worktrees"))
+	o := New(st, runctl.New(st), filepath.Join(dir, "worktrees"))
 	o.Claude = fake
 	return env{st: st, o: o, checkout: checkout, fake: fake, wigy: wigy}
 }

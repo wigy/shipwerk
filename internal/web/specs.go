@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"log"
 	"net/http"
 	"net/url"
 	"slices"
@@ -87,14 +86,13 @@ func (s *Server) implementModule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prompt := specwriter.Prompt(in)
-	runID, err := s.store.StartRun(ctx, p.ID, agent, m.ID, s.actor.ID, prompt)
+	run, err := s.opts.Runs.Begin(context.Background(), p.ID, agent, m.ID, s.actor.ID, prompt)
 	if errors.Is(err, store.ErrRunActive) {
 		http.Redirect(w, r, back, http.StatusSeeOther)
 		return
 	}
-	var busy store.AgentBusyError
-	if errors.As(err, &busy) {
-		s.renderPlanning(w, r, p, busy.Error())
+	if msg, ok := runRefusal(err); ok {
+		s.renderPlanning(w, r, p, msg)
 		return
 	}
 	if err != nil {
@@ -102,10 +100,11 @@ func (s *Server) implementModule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+		defer run.End()
+		ctx, cancel := context.WithTimeout(run.Context, runTimeout)
 		defer cancel()
-		if err := specwriter.Run(ctx, s.store, client, agent, p.ID, runID, m, prompt); err != nil {
-			log.Printf("spec run %d (project %d, module %s): %v", runID, p.ID, m.Key, err)
+		if err := specwriter.Run(ctx, s.store, client, agent, p.ID, run.ID, m, prompt); err != nil {
+			logRunError("spec", run.ID, p.ID, err)
 			return
 		}
 		s.autoStart(ctx, p.ID, m.Key) // specs may have been approved automatically

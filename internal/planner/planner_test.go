@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/wigy/shipwerk/internal/llm"
+	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -215,5 +216,57 @@ func TestAnswerQuestion(t *testing.T) {
 	}
 	if other, _ := st.Questions(ctx, 1, "maintenance"); len(other) != 0 {
 		t.Fatalf("questions leaked across topics: %+v", other)
+	}
+}
+
+// A stopped run makes no further requests and saves nothing.
+func TestStoppedRunSavesNothing(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	wigy, _ := st.ActorByName(ctx, "wigy")
+	agent, _ := st.Agent(ctx, AgentKey)
+
+	release := make(chan struct{})
+	requested := make(chan struct{}, 4)
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested <- struct{}{}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-release:
+		}
+		json.NewEncoder(w).Encode(llm.Response{Content: []llm.ContentBlock{{Type: "text",
+			Text: `{"modules":[{"key":"a","title":"A","summary":"s","description":"d"}],"relations":[],"questions":[]}`}}})
+	}))
+	defer model.Close()
+	defer close(release)
+
+	c := runctl.New(st)
+	run, err := c.Begin(ctx, 1, agent, 0, wigy.ID, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- Run(run.Context, st, &llm.Client{BaseURL: model.URL}, agent, 1, run.ID, "p") }()
+	<-requested
+	if _, err := c.StopRun(ctx, run.ID, wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil {
+		t.Fatal("stopped run reported success")
+	}
+	run.End()
+	if mods, _ := st.Modules(ctx, 1); len(mods) != 0 {
+		t.Fatal("a stopped run saved modules")
+	}
+	if r, _ := st.Run(ctx, run.ID); r.Outcome() != "stopped" {
+		t.Fatalf("outcome %s", r.Outcome())
+	}
+	if len(requested) != 0 {
+		t.Fatal("stopped run sent another request")
 	}
 }

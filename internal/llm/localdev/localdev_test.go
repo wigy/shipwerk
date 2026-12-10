@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wigy/shipwerk/internal/llm"
 )
@@ -132,4 +133,55 @@ func TestRejectsBrowserStyleRequests(t *testing.T) {
 	if w.Code != http.StatusForbidden {
 		t.Errorf("remote caller: status %d", w.Code)
 	}
+}
+
+// Cancelling a request kills the CLI and everything it started.
+func TestCancelKillsProcessGroup(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "claude")
+	script := "#!/bin/sh\nsleep 300 &\necho $! > " + dir + "/child\necho $$ > " + dir + "/parent\nwait\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := server(t, bin)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.Messages(ctx, llm.Request{Model: "m", MaxTokens: 10, Messages: []llm.Message{{Role: "user", Content: "x"}}})
+		done <- err
+	}()
+	var pids []string
+	for range 200 {
+		parent, err1 := os.ReadFile(filepath.Join(dir, "parent"))
+		child, err2 := os.ReadFile(filepath.Join(dir, "child"))
+		if err1 == nil && err2 == nil && len(parent) > 0 && len(child) > 0 {
+			pids = []string{strings.TrimSpace(string(parent)), strings.TrimSpace(string(child))}
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if pids == nil {
+		t.Fatal("fake CLI did not start")
+	}
+	cancel()
+	<-done
+	deadline := time.Now().Add(10 * time.Second)
+	for _, pid := range pids {
+		for alive(pid) {
+			if time.Now().After(deadline) {
+				t.Fatalf("process %s still running after cancel", pid)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+}
+
+// alive reports whether a process exists and isn't a zombie.
+func alive(pid string) bool {
+	b, err := os.ReadFile("/proc/" + pid + "/stat")
+	if err != nil {
+		return false
+	}
+	fields := strings.Fields(string(b))
+	return len(fields) > 2 && fields[2] != "Z"
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/wigy/shipwerk/internal/llm/localdev"
 	"github.com/wigy/shipwerk/internal/orchestrator"
+	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
 	"github.com/wigy/shipwerk/internal/web"
 )
@@ -50,7 +51,8 @@ func main() {
 		}
 		root = filepath.Join(home, rest)
 	}
-	orch := orchestrator.New(st, root)
+	runs := runctl.New(st)
+	orch := orchestrator.New(st, runs, root)
 	actor, err := st.ActorByName(ctx, *actorName)
 	if err != nil {
 		log.Fatalf("actor %q: %v", *actorName, err)
@@ -64,6 +66,7 @@ func main() {
 		LocalLLM:        localdev.New(2),
 		LocalLLMBaseURL: localBase + "/local-llm",
 		Orchestrator:    orch,
+		Runs:            runs,
 	})
 	if err != nil {
 		log.Fatal(err)
