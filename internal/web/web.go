@@ -59,9 +59,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.projects)
 	mux.HandleFunc("GET /projects/{id}", s.project)
 	mux.HandleFunc("GET /projects/{id}/docs/{context}", s.document)
-	mux.HandleFunc("POST /projects/{id}/docs/{context}", s.saveDocument)
+	mux.HandleFunc("PUT /projects/{id}/docs/{context}", s.saveDocument)
 	mux.HandleFunc("GET /projects/{id}/docs/{context}/history", s.history)
-	mux.HandleFunc("POST /preview", s.preview)
 	return mux
 }
 
@@ -111,25 +110,27 @@ func (s *Server) document(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, "document", map[string]any{
 		"Project": p, "Context": c, "Doc": d,
-		"Saved": r.URL.Query().Has("saved"),
 	})
 }
 
+// saveDocument stores the raw Markdown request body (autosave from the
+// editor) and responds with the rendered preview HTML.
 func (s *Server) saveDocument(w http.ResponseWriter, r *http.Request) {
 	p, c, _, ok := s.loadDocument(w, r)
 	if !ok {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err != nil {
+		http.Error(w, "too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	if err := s.store.SaveDocument(r.Context(), p.ID, c.ID, s.actor.ID, r.PostFormValue("body_md")); err != nil {
+	if err := s.store.SaveDocument(r.Context(), p.ID, c.ID, s.actor.ID, string(body)); err != nil {
 		s.fail(w, err)
 		return
 	}
-	http.Redirect(w, r, r.URL.Path+"?saved=1", http.StatusSeeOther)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	io.WriteString(w, string(s.renderHTML(string(body))))
 }
 
 func (s *Server) history(w http.ResponseWriter, r *http.Request) {
@@ -146,16 +147,6 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.render(w, "history", map[string]any{"Project": p, "Context": c, "Revisions": revs})
-}
-
-func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	if err != nil {
-		http.Error(w, "too large", http.StatusRequestEntityTooLarge)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	io.WriteString(w, string(s.renderHTML(string(body))))
 }
 
 func (s *Server) loadProject(w http.ResponseWriter, r *http.Request) (store.Project, bool) {

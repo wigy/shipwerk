@@ -28,13 +28,13 @@ func TestSeed(t *testing.T) {
 	if err != nil || len(ps) != 1 || ps[0].Name != "Shipwerk" {
 		t.Fatalf("seed projects: %+v %v", ps, err)
 	}
-	c, err := s.ContextByName(ctx, "sketch")
+	c, err := s.ContextByName(ctx, "vision")
 	if err != nil {
 		t.Fatal(err)
 	}
 	d, err := s.Document(ctx, ps[0].ID, c)
 	if err != nil || d.BodyMD == "" || d.UpdatedBy != "wigy" {
-		t.Fatalf("seed sketch: %+v %v", d, err)
+		t.Fatalf("seed vision: %+v %v", d, err)
 	}
 	revs, err := s.Revisions(ctx, d.ID)
 	if err != nil || len(revs) != 1 {
@@ -46,7 +46,7 @@ func TestSaveDocumentRecordsActorAndRevisions(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
 	a, _ := s.ActorByName(ctx, "wigy")
-	c, _ := s.ContextByName(ctx, "sketch")
+	c, _ := s.ContextByName(ctx, "vision")
 
 	for _, body := range []string{"one\r\n", "one\n", "two"} { // middle save is a no-op
 		if err := s.SaveDocument(ctx, 1, c.ID, a.ID, body); err != nil {
@@ -57,12 +57,51 @@ func TestSaveDocumentRecordsActorAndRevisions(t *testing.T) {
 	if err != nil || d.BodyMD != "two" || d.UpdatedBy != "wigy" {
 		t.Fatalf("document: %+v %v", d, err)
 	}
+	// All saves fall within the window of the seed revision by the same actor.
 	revs, _ := s.Revisions(ctx, d.ID)
-	if len(revs) != 3 { // seed + "one" + "two"
-		t.Fatalf("want 3 revisions, got %d", len(revs))
+	if len(revs) != 1 || revs[0].BodyMD != "two" || revs[0].Actor != "wigy" {
+		t.Fatalf("revisions: %+v", revs)
 	}
-	if revs[0].BodyMD != "two" || revs[0].Actor != "wigy" {
-		t.Fatalf("latest revision: %+v", revs[0])
+}
+
+func TestRevisionWindow(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	wigy, _ := s.ActorByName(ctx, "wigy")
+	c, _ := s.ContextByName(ctx, "vision")
+	if _, err := s.db.Exec(`INSERT INTO actors (id, name, kind) VALUES (2, 'bot', 'agent')`); err != nil {
+		t.Fatal(err)
+	}
+	count := func() int {
+		d, _ := s.Document(ctx, 1, c)
+		revs, _ := s.Revisions(ctx, d.ID)
+		return len(revs)
+	}
+	save := func(actor int64, body string) {
+		t.Helper()
+		if err := s.SaveDocument(ctx, 1, c.ID, actor, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	save(wigy.ID, "a") // merges into the seed revision
+	if n := count(); n != 1 {
+		t.Fatalf("same actor in window: want 1 revision, got %d", n)
+	}
+	save(2, "b") // another actor starts a new revision
+	if n := count(); n != 2 {
+		t.Fatalf("other actor: want 2 revisions, got %d", n)
+	}
+	save(wigy.ID, "c")
+	if n := count(); n != 3 {
+		t.Fatalf("actor switches back: want 3 revisions, got %d", n)
+	}
+	if _, err := s.db.Exec(`UPDATE document_revisions SET created_at = '2000-01-01T00:00:00.000Z'`); err != nil {
+		t.Fatal(err)
+	}
+	save(wigy.ID, "d") // window expired
+	if n := count(); n != 4 {
+		t.Fatalf("expired window: want 4 revisions, got %d", n)
 	}
 }
 

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Shipwerk: a software project management engine with agents. Development starts from planning, and the goal is for Shipwerk to be used to plan itself. The project's own planning lives in its database (project "Shipwerk", context "sketch"), not in repo files.
+Shipwerk: a software project management engine with agents. Development starts from planning, and the goal is for Shipwerk to be used to plan itself. The project's own planning lives in its database (project "Shipwerk", context "vision"), not in repo files.
 
 ## Commands
 
@@ -22,16 +22,16 @@ Pure Go (SQLite via `modernc.org/sqlite`, no cgo). Templates, static files and m
 ## Architecture
 
 - `cmd/shipwerk`: flags and wiring only.
-- `internal/store`: owns the database. `migrations/NNNN_*.sql` are embedded and applied in filename order on startup. The count of applied migrations is tracked in `PRAGMA user_version`. Never edit an applied migration; add a new file. Seed data (the single actor, the "sketch" context and the Shipwerk project with its sketch document) lives in `0001_init.sql`.
-- `internal/web`: `net/http` (Go 1.22+ method/path patterns) + `html/template`. Each page is parsed together with `layout.html`, which defines the `title`/`content` blocks. Markdown is rendered server-side with goldmark (GFM; raw HTML is escaped). `/preview` serves live preview to `static/app.js`.
+- `internal/store`: owns the database. `migrations/NNNN_*.sql` are embedded and applied in filename order on startup. The count of applied migrations is tracked in `PRAGMA user_version`. Never edit an applied migration; add a new file. Seed data (the single actor, the context and the Shipwerk project with its document) lives in `0001_init.sql`; `0002` renamed the context from "sketch" to "vision".
+- `internal/web`: `net/http` (Go 1.22+ method/path patterns) + `html/template`. Each page is parsed together with `layout.html`, which defines the `title`/`content` blocks. Markdown is rendered server-side with goldmark (GFM; raw HTML is escaped). There is no save button: `static/app.js` autosaves after a pause in typing by sending the raw Markdown with `PUT /projects/{id}/docs/{context}`, and the response is the rendered preview. Saves are serialized client-side so an older save can't overwrite a newer one.
 
 ### Data model
 
 - `actors`: who produced input, with `kind` `human` or `agent`. There is no login: the server runs as one actor (`-actor`, default the seeded `wigy`), and every write is attributed to it. Agents will get their own actor rows.
 - `projects`
-- `document_contexts`: what a document is for. Documents have no title; they are identified by (project, context). Currently only `sketch`.
+- `document_contexts`: what a document is for. Documents have no title; they are identified by (project, context). Currently only `vision`: the single document giving the overall view of a project, so each project has exactly one.
 - `documents`: current Markdown body, one per (project, context), with `created_by`/`updated_by`.
-- `document_revisions`: full snapshot of every save and its actor. `SaveDocument` skips saves that don't change the content and normalizes CRLF line endings to LF.
+- `document_revisions`: full snapshots with the actor. Because of autosave, consecutive saves by the same actor update the latest revision while it is younger than `RevisionWindow` (10 minutes); a different actor or an expired window starts a new one. `SaveDocument` skips saves that don't change the content and normalizes CRLF line endings to LF.
 
 ## Notes
 

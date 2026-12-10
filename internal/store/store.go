@@ -223,12 +223,33 @@ func (s *Store) SaveDocument(ctx context.Context, projectID, contextID, actorID 
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO document_revisions (document_id, body_md, actor_id) VALUES (?, ?, ?)`,
-		docID, body, actorID); err != nil {
+	if err := recordRevision(ctx, tx, docID, actorID, body); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// RevisionWindow is how long successive saves by the same actor keep updating
+// one revision, so autosave doesn't create a revision per pause in typing.
+const RevisionWindow = "10 minutes"
+
+func recordRevision(ctx context.Context, tx *sql.Tx, docID, actorID int64, body string) error {
+	res, err := tx.ExecContext(ctx, `
+		UPDATE document_revisions SET body_md = ?
+		WHERE id = (SELECT id FROM document_revisions WHERE document_id = ? ORDER BY id DESC LIMIT 1)
+		  AND actor_id = ?
+		  AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || ?)`,
+		body, docID, actorID, RevisionWindow)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO document_revisions (document_id, body_md, actor_id) VALUES (?, ?, ?)`,
+		docID, body, actorID)
+	return err
 }
 
 func (s *Store) Revisions(ctx context.Context, documentID int64) ([]Revision, error) {
