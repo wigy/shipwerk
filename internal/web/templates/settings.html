@@ -21,6 +21,7 @@
 <section class="card" id="agent-{{.Key}}">
   <div class="bar">
     <h3>{{.Name}}</h3>
+    {{if .Stopped}}<a href="/overview#agent-{{.Key}}" class="pill pill-stopped" title="Stopped{{if .StoppedBy}} by {{.StoppedBy}} {{.StoppedAt}}{{end}}; start it on the overview">stopped</a>{{end}}
     <span class="kind kind-{{.Kind}}">{{if eq .Kind "workspace"}}works in a git worktree{{else}}answers a prompt{{end}}</span>
     <span class="muted">{{if .UpdatedBy}}updated {{.UpdatedAt}} by {{.UpdatedBy}}{{else}}default settings{{end}}</span>
     {{if eq $.Saved .Key}}<span class="ok">Saved</span>{{end}}

@@ -39,6 +39,7 @@ func nullID(id int64) any {
 type Run struct {
 	ID           int64
 	ProjectID    int64
+	ProjectName  string
 	AgentKey     string
 	AgentName    string
 	ModuleID     int64  // 0 when the run isn't about one module
@@ -394,11 +395,12 @@ func (s *Store) ActiveRuns(ctx context.Context, projectID int64) ([]Run, error) 
 
 func (s *Store) queryRuns(ctx context.Context, where string, args ...any) ([]Run, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT r.id, r.project_id, g.key, g.name, COALESCE(r.module_id, 0), COALESCE(m.key, ''),
+		SELECT r.id, r.project_id, p.name, g.key, g.name, COALESCE(r.module_id, 0), COALESCE(m.key, ''),
 		       a.name, r.status, r.provider, r.model, r.request,
 		       r.response, r.error, r.input_tokens, r.output_tokens, r.started_at,
 		       COALESCE(r.finished_at, ''), COALESCE(sb.name, '')
 		FROM agent_runs r
+		JOIN projects p ON p.id = r.project_id
 		LEFT JOIN actors sb ON sb.id = r.stopped_by
 		JOIN agents g ON g.id = r.agent_id
 		JOIN actors a ON a.id = r.started_by
@@ -411,7 +413,7 @@ func (s *Store) queryRuns(ctx context.Context, where string, args ...any) ([]Run
 	var out []Run
 	for rows.Next() {
 		var r Run
-		if err := rows.Scan(&r.ID, &r.ProjectID, &r.AgentKey, &r.AgentName, &r.ModuleID, &r.ModuleKey,
+		if err := rows.Scan(&r.ID, &r.ProjectID, &r.ProjectName, &r.AgentKey, &r.AgentName, &r.ModuleID, &r.ModuleKey,
 			&r.StartedBy, &r.Status, &r.Provider,
 			&r.Model, &r.Request, &r.Response, &r.Error, &r.InputTokens, &r.OutputTokens,
 			&r.StartedAt, &r.FinishedAt, &r.StoppedBy); err != nil {

@@ -1,0 +1,15 @@
+{{define "title"}}Stop {{.Agent.Name}}? · Shipwerk{{end}}
+{{define "content"}}
+<nav class="crumbs"><a href="/overview">Overview</a> / stop agent</nav>
+<section class="card">
+  <h1>Stop {{.Agent.Name}}?</h1>
+  <p>It is stopped for all projects, and {{if eq .Runs 1}}its running run is{{else}}its {{.Runs}} running runs are{{end}} cancelled. Their results are discarded.</p>
+  <form method="post" action="/agents/{{.Agent.Key}}/stop">
+    <input type="hidden" name="confirm" value="1">
+    <div class="actions">
+      <button type="submit" class="reject">Stop {{.Agent.Name}}</button>
+      <a href="/overview" class="button secondary">Keep it running</a>
+    </div>
+  </form>
+</section>
+{{end}}

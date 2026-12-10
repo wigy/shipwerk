@@ -1,0 +1,115 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+)
+
+// ProjectOverview is what the overview page shows about one project.
+type ProjectOverview struct {
+	Project
+	HasVision     bool
+	Milestones    map[string]int // count by status
+	Modules       map[string]int // count by status
+	OpenQuestions int
+	RunningRuns   int
+	WaitingSpecs  int
+	ActiveJobs    int
+}
+
+// AgentOverview is an agent with its running runs (all projects).
+type AgentOverview struct {
+	Agent
+	Running []Run
+}
+
+// Overview is a read-only picture of everything in Shipwerk.
+type Overview struct {
+	Projects []ProjectOverview
+	Agents   []AgentOverview
+	Recent   []Run // latest runs of all projects, newest first
+}
+
+// OverviewRecentRuns is how many recent runs the overview lists.
+const OverviewRecentRuns = 20
+
+// Overview gathers the overview with a fixed number of queries, however
+// many projects there are.
+func (s *Store) Overview(ctx context.Context) (Overview, error) {
+	var o Overview
+	ps, err := s.Projects(ctx)
+	if err != nil {
+		return o, err
+	}
+	byID := map[int64]*ProjectOverview{}
+	o.Projects = make([]ProjectOverview, len(ps))
+	for i, p := range ps {
+		o.Projects[i] = ProjectOverview{Project: p, Milestones: map[string]int{}, Modules: map[string]int{}}
+		byID[p.ID] = &o.Projects[i]
+	}
+	// count runs a "project_id, key, n" query into the projects.
+	count := func(q string, add func(p *ProjectOverview, key string, n int)) error {
+		rows, err := s.db.QueryContext(ctx, q)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id int64
+			var key sql.NullString
+			var n int
+			if err := rows.Scan(&id, &key, &n); err != nil {
+				return err
+			}
+			if p := byID[id]; p != nil {
+				add(p, key.String, n)
+			}
+		}
+		return rows.Err()
+	}
+	queries := []struct {
+		q   string
+		add func(p *ProjectOverview, key string, n int)
+	}{
+		{`SELECT d.project_id, NULL, COUNT(*) FROM documents d JOIN document_contexts c ON c.id = d.context_id
+		  WHERE c.name = 'vision' AND TRIM(d.body_md) != '' GROUP BY d.project_id`,
+			func(p *ProjectOverview, _ string, n int) { p.HasVision = n > 0 }},
+		{`SELECT project_id, status, COUNT(*) FROM milestones GROUP BY project_id, status`,
+			func(p *ProjectOverview, k string, n int) { p.Milestones[k] = n }},
+		{`SELECT project_id, status, COUNT(*) FROM modules GROUP BY project_id, status`,
+			func(p *ProjectOverview, k string, n int) { p.Modules[k] = n }},
+		{`SELECT project_id, NULL, COUNT(*) FROM questions WHERE TRIM(answer) = '' GROUP BY project_id`,
+			func(p *ProjectOverview, _ string, n int) { p.OpenQuestions = n }},
+		{`SELECT project_id, NULL, COUNT(*) FROM agent_runs WHERE status = 'running' GROUP BY project_id`,
+			func(p *ProjectOverview, _ string, n int) { p.RunningRuns = n }},
+		{`SELECT project_id, NULL, COUNT(*) FROM specs WHERE status = 'waiting_approval' GROUP BY project_id`,
+			func(p *ProjectOverview, _ string, n int) { p.WaitingSpecs = n }},
+		{`SELECT project_id, NULL, COUNT(*) FROM jobs WHERE status IN ('queued', 'running', 'waiting') GROUP BY project_id`,
+			func(p *ProjectOverview, _ string, n int) { p.ActiveJobs = n }},
+	}
+	for _, q := range queries {
+		if err := count(q.q, q.add); err != nil {
+			return o, err
+		}
+	}
+
+	agents, err := s.Agents(ctx)
+	if err != nil {
+		return o, err
+	}
+	running, err := s.queryRuns(ctx, `WHERE r.status = 'running' ORDER BY r.id`)
+	if err != nil {
+		return o, err
+	}
+	for _, g := range agents {
+		a := AgentOverview{Agent: g}
+		for _, r := range running {
+			if r.AgentKey == g.Key {
+				a.Running = append(a.Running, r)
+			}
+		}
+		o.Agents = append(o.Agents, a)
+	}
+	o.Recent, err = s.queryRuns(ctx, `ORDER BY r.id DESC LIMIT ?`, OverviewRecentRuns)
+	return o, err
+}

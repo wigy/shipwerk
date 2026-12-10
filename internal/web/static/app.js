@@ -80,6 +80,50 @@
     setTimeout(tick, 2000);
   }
 
+  // Forms with data-confirm ask first; confirming adds confirm=1, so the
+  // server skips its own confirmation page (shown when JavaScript is off).
+  document.addEventListener("submit", (e) => {
+    const f = e.target;
+    if (!(f instanceof HTMLFormElement) || !f.dataset.confirm) return;
+    if (!window.confirm(f.dataset.confirm)) { e.preventDefault(); return; }
+    if (!f.elements.confirm) {
+      const c = document.createElement("input");
+      Object.assign(c, { type: "hidden", name: "confirm", value: "1" });
+      f.append(c);
+    }
+  });
+
+  // Live regions: replace the element's HTML with data-live-url every 5 s
+  // while the tab is visible. Skipped while focus is inside it (keyboard
+  // users keep their place) or a form in it is being submitted. A failed
+  // refresh keeps the old content, marked as out of date.
+  document.querySelectorAll("[data-live-url]").forEach((el) => {
+    let submitting = false;
+    el.addEventListener("submit", () => { submitting = true; });
+    const note = document.createElement("p");
+    note.className = "stale-note";
+    note.hidden = true;
+    note.textContent = "Could not refresh; this may be out of date.";
+    el.before(note);
+    const refresh = async () => {
+      if (document.hidden || submitting || el.contains(document.activeElement)) return;
+      try {
+        const res = await fetch(el.dataset.liveUrl, { headers: { Accept: "text/html" } });
+        if (!res.ok) throw new Error(res.status);
+        const html = await res.text();
+        if (submitting || el.contains(document.activeElement)) return;
+        el.innerHTML = html;
+        el.classList.remove("stale");
+        note.hidden = true;
+      } catch {
+        el.classList.add("stale");
+        note.hidden = false;
+      }
+    };
+    setInterval(refresh, 5000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+  });
+
   // Recolor a diagram box when its module status is saved.
   document.querySelectorAll("form.module-status").forEach((f) =>
     f.addEventListener("autosaved", () => {

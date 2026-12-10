@@ -179,3 +179,25 @@ pre.log { background:#0f172a; color:#e2e8f0; padding:.75rem 1rem; border-radius:
 a.button { display:inline-block; padding:.45rem 1rem; border-radius:6px; text-decoration:none; }
 a.button.secondary { background:#fff; color:var(--accent); border:1px solid var(--accent); }
 .spec-edit textarea { min-height:30rem; }
+
+/* Overview */
+.overview { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:0 1.5rem; align-items:start; }
+.overview .ov-runs { grid-column:1 / -1; }
+@media (max-width: 1000px) { .overview { grid-template-columns:1fr; } }
+.facts-grid { display:grid; grid-template-columns:7rem 1fr; gap:.2rem .75rem; margin:.5rem 0 0; }
+.facts-grid dt { color:var(--muted); font-size:.9rem; }
+.facts-grid dd { margin:0; }
+.count { display:inline-block; margin-right:.6rem; }
+.ov-agent.is-stopped { border-color:#fca5a5; background:#fffafa; }
+.card .bar form button.reject, button.reject { background:#b91c1c; }
+.card .bar form button { padding:.3rem .8rem; }
+.pill-started { background:#dcfce7; color:#166534; }
+.pill-stopped, .pill-run-stopped { background:#fee2e2; color:#991b1b; }
+.pill-running, .pill-run-running { background:#dbeafe; color:#1e40af; }
+.pill-run-done { background:#dcfce7; color:#166534; }
+.pill-run-failed { background:#fee2e2; color:#991b1b; }
+.pill-run-interrupted { background:#fef3c7; color:#92400e; }
+form.inline { display:inline; margin-left:.5rem; }
+button.small { padding:.15rem .55rem; font-size:.8rem; border:0; border-radius:5px; color:#fff; cursor:pointer; }
+.stale { opacity:.6; }
+.stale-note { color:#92400e; font-size:.85rem; }

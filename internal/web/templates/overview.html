@@ -1,0 +1,76 @@
+{{define "title"}}Overview · Shipwerk{{end}}
+{{define "content"}}
+<h1>Overview</h1>
+<p class="muted">Every project and agent, and what is running now. The live part refreshes every few seconds.</p>
+{{if .Message}}<p class="ok" role="status">{{.Message}}</p>{{end}}
+<div data-live-url="/overview/live" aria-live="polite">{{template "live" .}}</div>
+{{end}}
+
+{{define "live"}}
+<div class="overview">
+<section class="ov-projects">
+  <h2>Projects</h2>
+  {{range .Overview.Projects}}
+  <article class="card ov-project">
+    <div class="bar"><h3><a href="/projects/{{.ID}}">{{.Name}}</a></h3>
+      {{if .RunningRuns}}<span class="pill pill-running">{{.RunningRuns}} running</span>{{end}}</div>
+    <dl class="facts-grid">
+      <dt>Vision</dt><dd>{{if .HasVision}}<a href="/projects/{{.ID}}/docs/vision">written</a>{{else}}<a href="/projects/{{.ID}}/docs/vision">not written yet</a>{{end}}</dd>
+      <dt>Milestones</dt><dd>{{template "counts" (dict "Counts" .Milestones "Statuses" $.MilestoneStatuses)}}</dd>
+      <dt>Modules</dt><dd><a href="/projects/{{.ID}}/planning">{{template "counts" (dict "Counts" .Modules "Statuses" $.ModuleStatuses)}}</a></dd>
+      <dt>Questions</dt><dd>{{if .OpenQuestions}}<span class="badge">{{.OpenQuestions}} open</span>{{else}}<span class="muted">none open</span>{{end}}</dd>
+      <dt>Specs</dt><dd><a href="/projects/{{.ID}}/specs">{{if .WaitingSpecs}}<span class="badge">{{.WaitingSpecs}} waiting for approval</span>{{else}}none waiting{{end}}</a></dd>
+      <dt>Jobs</dt><dd><a href="/projects/{{.ID}}/jobs">{{if .ActiveJobs}}{{.ActiveJobs}} active{{else}}none active{{end}}</a></dd>
+    </dl>
+  </article>
+  {{else}}<p class="muted">No projects yet.</p>{{end}}
+</section>
+
+<section class="ov-agents">
+  <h2>Agents</h2>
+  {{range .Overview.Agents}}{{$agent := .}}
+  <article class="card ov-agent {{if .Stopped}}is-stopped{{end}}" id="agent-{{.Key}}">
+    <div class="bar">
+      <h3>{{.Name}}</h3>
+      {{if .Stopped}}<span class="pill pill-stopped">stopped</span>{{else}}<span class="pill pill-started">started</span>{{end}}
+      {{if .Stopped}}
+      <form method="post" action="/agents/{{.Key}}/start"><button type="submit">Start</button></form>
+      {{else}}
+      <form method="post" action="/agents/{{.Key}}/stop" {{with .Running}}data-confirm="Stop {{$agent.Name}}? {{len .}} running run(s) will be cancelled and their results discarded."{{end}}>
+        <button type="submit" class="reject">Stop</button></form>
+      {{end}}
+    </div>
+    <p class="muted small">{{.Description}}. {{.Model}} via {{.Provider}}, up to {{.MaxParallel}} at once.
+      {{if .StoppedBy}}{{if .Stopped}}Stopped{{else}}Started{{end}} by {{.StoppedBy}} {{.StoppedAt}}.{{end}}</p>
+    {{if .Running}}
+    <ul class="list">
+      {{range .Running}}{{template "run" .}}{{end}}
+    </ul>
+    {{else}}<p class="muted small">Nothing running.</p>{{end}}
+  </article>
+  {{else}}<p class="muted">No agents configured.</p>{{end}}
+</section>
+
+<section class="ov-runs">
+  <h2>Recent runs</h2>
+  {{if .Overview.Recent}}
+  <ul class="list">{{range .Overview.Recent}}{{template "run" .}}{{end}}</ul>
+  {{else}}<p class="muted">No runs yet.</p>{{end}}
+</section>
+</div>
+{{end}}
+
+{{define "run"}}
+<li class="run">
+  <span class="pill pill-run-{{.Outcome}}">{{.Outcome}}</span>
+  <strong>#{{.ID}} {{.AgentName}}</strong>
+  <span class="muted small">· <a href="/projects/{{.ProjectID}}/planning">{{.ProjectName}}</a>{{if .ModuleKey}} · module {{.ModuleKey}}{{end}}
+    · started {{.StartedAt}} by {{.StartedBy}}{{if .FinishedAt}} · ended {{.FinishedAt}}{{end}}</span>
+  {{if eq .Status "running"}}
+  <form method="post" action="/runs/{{.ID}}/stop" class="inline"><button type="submit" class="reject small" title="Stop this run only; its results are discarded">Stop run</button></form>
+  {{end}}
+  {{if and .Error (ne .Outcome "stopped")}}<div class="err small">{{.Error}}</div>{{else if .StoppedBy}}<div class="muted small">Stopped by {{.StoppedBy}}.</div>{{end}}
+</li>
+{{end}}
+
+{{define "counts"}}{{$c := .Counts}}{{$any := false}}{{range .Statuses}}{{with index $c .}}{{$any = true}}{{end}}{{end}}{{if $any}}{{range $st := .Statuses}}{{with index $c $st}}<span class="count">{{.}} {{label $st}}</span>{{end}}{{end}}{{else}}<span class="muted">none</span>{{end}}{{end}}
