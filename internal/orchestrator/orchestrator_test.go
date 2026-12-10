@@ -2,42 +2,175 @@ package orchestrator
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/checkpoint"
+	"github.com/wigy/shipwerk/internal/github"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
 // fakeClaude stands in for the Claude Code CLI. It records its arguments and
-// prompt, then behaves according to mode: "commit" writes and commits a file,
-// "dirty" leaves an uncommitted file, "nothing" changes nothing, "sleep"
-// waits to be cancelled.
+// prompt, then takes its next behaviour from the first line of
+// $FAKE_DIR/coder or $FAKE_DIR/reviewer (the review agent is recognized by
+// its read-only tools):
+//   - coder: commit (a new file), dirty (leave a file uncommitted), nothing, sleep
+//   - reviewer: approve, changes, garbage, modify (change a file)
 const fakeClaude = `#!/bin/sh
-printf '%s\n' "$@" > "$FAKE_DIR/args"
-cat > "$FAKE_DIR/prompt"
+case "$*" in *"Bash(git diff"*) role=reviewer ;; *) role=coder ;; esac
+printf '%s\n' "$@" > "$FAKE_DIR/args-$role"
+cat > "$FAKE_DIR/prompt-$role"
 pwd > "$FAKE_DIR/cwd"
+mode=$(head -n 1 "$FAKE_DIR/$role" 2>/dev/null)
+[ -n "$mode" ] && sed -i 1d "$FAKE_DIR/$role"
 echo '{"type":"system","subtype":"init"}'
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Working on it"},{"type":"tool_use","name":"Bash","input":{"command":"go test ./..."}}]}}'
 echo '{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"boom"}]}}'
-case "$FAKE_MODE" in
-commit) echo hi > feature.txt && git add feature.txt && git commit -q -m "Add feature" ;;
+result="Added the feature."
+case "$mode" in
+commit) n=$(date +%s%N); echo "$n" > "f-$n.txt" && git add . && git commit -q -m "Change $n" ;;
 dirty) echo hi > left.txt ;;
 sleep) sleep 30 ;;
+approve) result='Looks right.\n{\"verdict\":\"approve\",\"summary\":\"Implements the spec.\",\"findings\":[]}' ;;
+changes) result='Two problems.\n{\"verdict\":\"changes_requested\",\"summary\":\"Missing test.\",\"findings\":[{\"file\":\"a.go\",\"line\":3,\"text\":\"no test\"}]}' ;;
+garbage) result='I think it is fine.' ;;
+modify) echo x > reviewer.txt; result='{\"verdict\":\"approve\",\"summary\":\"ok\",\"findings\":[]}' ;;
 esac
-echo '{"type":"result","subtype":"success","is_error":false,"result":"Added the feature.","num_turns":3,"total_cost_usd":0.25,"usage":{"input_tokens":10,"output_tokens":20}}'
+printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","num_turns":3,"total_cost_usd":0.25,"usage":{"input_tokens":10,"output_tokens":20}}\n' "$result"
 `
+
+// fakeGitHub records calls and answers from its fields.
+type fakeGitHub struct {
+	mu        sync.Mutex
+	calls     []string
+	prs       map[int]*github.PR
+	next      int
+	runs      map[string][]github.WorkflowRun // by head sha
+	createErr error
+}
+
+func (f *fakeGitHub) call(format string, args ...any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, fmt.Sprintf(format, args...))
+}
+
+func (f *fakeGitHub) called(prefix string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fakeGitHub) FindPR(ctx context.Context, r github.Repo, head, base string) (github.PR, bool, error) {
+	f.call("find %s %s", head, base)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, pr := range f.prs {
+		if pr.HeadRef == head && pr.State == "open" {
+			return *pr, true, nil
+		}
+	}
+	return github.PR{}, false, nil
+}
+
+func (f *fakeGitHub) CreatePR(ctx context.Context, r github.Repo, head, base, title, body string) (github.PR, error) {
+	f.call("create %s %s %s", head, base, title)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.createErr != nil {
+		return github.PR{}, f.createErr
+	}
+	f.next++
+	yes := true
+	pr := &github.PR{Number: f.next, URL: fmt.Sprintf("https://github.com/%s/pull/%d", r, f.next), State: "open",
+		HeadRef: head, BaseRef: base, Mergeable: &yes, MergeableState: "clean"}
+	f.prs[f.next] = pr
+	return *pr, nil
+}
+
+// GetPR reports the head the branch has in the bare origin repository,
+// unless the test set one.
+func (f *fakeGitHub) GetPR(ctx context.Context, r github.Repo, number int) (github.PR, error) {
+	f.call("get %d", number)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pr, ok := f.prs[number]
+	if !ok {
+		return github.PR{}, &github.Error{Status: 404, Message: "Not Found"}
+	}
+	cp := *pr
+	if cp.HeadSHA == "" {
+		out, _ := exec.Command("git", "-C", os.Getenv("FAKE_ORIGIN"), "rev-parse", "refs/heads/"+pr.HeadRef).Output()
+		cp.HeadSHA = strings.TrimSpace(string(out))
+	}
+	return cp, nil
+}
+
+func (f *fakeGitHub) WorkflowRuns(ctx context.Context, r github.Repo, sha string) ([]github.WorkflowRun, error) {
+	f.call("runs %s", sha)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.runs[sha], nil
+}
+
+func (f *fakeGitHub) FailedJobLogs(ctx context.Context, r github.Repo, runID int64, max int) ([]github.JobLog, error) {
+	f.call("logs %d", runID)
+	return []github.JobLog{{Name: "test", Tail: "--- FAIL: TestThing\nexpected 1, got 2"}}, nil
+}
+
+func (f *fakeGitHub) Merge(ctx context.Context, r github.Repo, number int, sha, title string) (string, error) {
+	f.call("merge %d %s", number, sha)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.prs[number].Merged = true
+	return "m" + sha[:7], nil
+}
+
+func (f *fakeGitHub) UpdateBranch(ctx context.Context, r github.Repo, number int, expectedHead string) error {
+	f.call("update %d %s", number, expectedHead)
+	return nil
+}
+
+func (f *fakeGitHub) DeleteBranch(ctx context.Context, r github.Repo, branch string) error {
+	f.call("delete %s", branch)
+	return nil
+}
+
+func (f *fakeGitHub) setPR(number int, change func(pr *github.PR)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(f.prs[number])
+}
+
+func (f *fakeGitHub) setRuns(sha string, runs ...github.WorkflowRun) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runs[sha] = runs
+}
 
 type env struct {
 	st       *store.Store
 	o        *Orchestrator
+	gh       *fakeGitHub
+	runs     *runctl.Controller
+	dir      string
+	origin   string
 	checkout string
-	fake     string
 	wigy     store.Actor
+	clock    *time.Time
 }
 
 func setup(t *testing.T) env {
@@ -48,9 +181,14 @@ func setup(t *testing.T) env {
 		t.Setenv(k, v)
 	}
 	dir := t.TempDir()
+	origin := filepath.Join(dir, "origin.git")
 	checkout := filepath.Join(dir, "checkout")
-	for _, args := range [][]string{{"init", "-q", "-b", "main", checkout},
-		{"-C", checkout, "commit", "-q", "--allow-empty", "-m", "init"}} {
+	seed := filepath.Join(dir, "seed")
+	for _, args := range [][]string{{"init", "-q", "--bare", "-b", "main", origin},
+		{"init", "-q", "-b", "main", seed},
+		{"-C", seed, "commit", "-q", "--allow-empty", "-m", "init"},
+		{"-C", seed, "push", "-q", origin, "main"},
+		{"clone", "-q", origin, checkout}} {
 		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
@@ -60,6 +198,7 @@ func setup(t *testing.T) env {
 		t.Fatal(err)
 	}
 	t.Setenv("FAKE_DIR", dir)
+	t.Setenv("FAKE_ORIGIN", origin)
 
 	st, err := store.Open(ctx, filepath.Join(dir, "t.db"))
 	if err != nil {
@@ -70,15 +209,47 @@ func setup(t *testing.T) env {
 	repos, _ := st.Repositories(ctx, 1)
 	r := repos[0]
 	r.LocalPath = checkout
+	r.URL = "https://github.com/example/shipwerk.git" // the checkout's origin is the bare repository
 	if err := st.UpdateRepository(ctx, r, wigy.ID); err != nil {
 		t.Fatal(err)
 	}
-	o := New(st, runctl.New(st), filepath.Join(dir, "worktrees"))
+	runs := runctl.New(st)
+	o := New(st, runs, filepath.Join(dir, "worktrees"))
 	o.Claude = fake
-	return env{st: st, o: o, checkout: checkout, fake: fake, wigy: wigy}
+	gh := &fakeGitHub{prs: map[int]*github.PR{}, runs: map[string][]github.WorkflowRun{}}
+	o.GitHub = gh
+	clock := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	o.Now = func() time.Time { return clock }
+	e := env{st: st, o: o, gh: gh, runs: runs, dir: dir, origin: origin, checkout: checkout, wigy: wigy, clock: &clock}
+	o.Now = func() time.Time { return *e.clock }
+	return e
 }
 
-// approvedSpec writes and approves a spec for a module named key.
+// agentModes queues the fake agents' next behaviours.
+func (e env) agentModes(t *testing.T, role string, modes ...string) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(e.dir, role), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for _, m := range modes {
+		fmt.Fprintln(f, m)
+	}
+}
+
+func (e env) prompt(role string) string {
+	b, _ := os.ReadFile(filepath.Join(e.dir, "prompt-"+role))
+	return string(b)
+}
+
+func (e env) setCheckpoint(t *testing.T, key, mode string) {
+	t.Helper()
+	if err := e.st.SetCheckpoint(context.Background(), key, mode, e.wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (e env) approvedSpec(t *testing.T, key, title string) store.Spec {
 	t.Helper()
 	ctx := context.Background()
@@ -122,122 +293,477 @@ func (e env) approvedSpec(t *testing.T, key, title string) store.Spec {
 	return sp
 }
 
-func (e env) runJob(t *testing.T, mode string, sp store.Spec) store.Job {
+func (e env) createJob(t *testing.T, sp store.Spec) int64 {
 	t.Helper()
-	ctx := context.Background()
-	t.Setenv("FAKE_MODE", mode)
-	id, err := e.st.CreateJob(ctx, 1, sp.ID, 1, e.wigy.ID)
+	id, err := e.st.CreateJob(context.Background(), 1, sp.ID, 1, e.wigy.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.o.Dispatch(ctx)
-	e.o.Wait()
-	j, err := e.st.Job(ctx, 1, id)
+	return id
+}
+
+// settle runs steps until the job stops moving on its own: it waits for a
+// person, ends, or waits for a check later than maxAdvance from now (the
+// clock is advanced to make earlier checks due).
+func (e env) settle(t *testing.T, id int64, maxAdvance time.Duration) store.Job {
+	t.Helper()
+	ctx := context.Background()
+	start := *e.clock
+	for range 300 {
+		e.o.Dispatch(ctx)
+		e.o.Wait()
+		j := e.job(t, id)
+		if j.Status != store.JobQueued {
+			return j
+		}
+		next, ok := parseTime(j.NextCheckAt)
+		if !ok {
+			continue
+		}
+		if next.Sub(start) > maxAdvance {
+			return j
+		}
+		if next.After(*e.clock) {
+			*e.clock = next
+		}
+	}
+	t.Fatal("job did not settle")
+	return store.Job{}
+}
+
+func (e env) job(t *testing.T, id int64) store.Job {
+	t.Helper()
+	j, err := e.st.Job(context.Background(), 1, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return j
 }
 
-func TestJobCommits(t *testing.T) {
-	e := setup(t)
-	sp := e.approvedSpec(t, "store", "Add the feature: now!")
-	j := e.runJob(t, "commit", sp)
-	if j.Status != store.JobDone || j.Commits != 1 || j.Summary != "Added the feature." || j.CostUSD != 0.25 {
-		t.Fatalf("job: %+v", j)
-	}
-	if j.Branch != "shipwerk/job-1-add-the-feature-now" || !strings.Contains(j.Diffstat, "feature.txt") {
-		t.Fatalf("branch %q diffstat %q", j.Branch, j.Diffstat)
-	}
-	for _, want := range []string{"Worktree ", "▶ Bash go test ./...", "✗ tool error: boom", "💬 Working on it", "Done: 1 commit(s)"} {
-		if !strings.Contains(j.Log, want) {
-			t.Errorf("log lacks %q:\n%s", want, j.Log)
-		}
-	}
-	cwd, _ := os.ReadFile(filepath.Join(filepath.Dir(e.fake), "cwd"))
-	if strings.TrimSpace(string(cwd)) != j.Worktree {
-		t.Errorf("agent ran in %s, worktree %s", cwd, j.Worktree)
-	}
-	prompt, _ := os.ReadFile(filepath.Join(filepath.Dir(e.fake), "prompt"))
-	if !strings.Contains(string(prompt), "# Spec to implement: Add the feature: now!") {
-		t.Errorf("prompt: %s", prompt)
-	}
-	args, _ := os.ReadFile(filepath.Join(filepath.Dir(e.fake), "args"))
-	for _, want := range []string{"dontAsk", AllowedTools, "--append-system-prompt", "--strict-mcp-config"} {
-		if !strings.Contains(string(args), want) {
-			t.Errorf("args lack %q", want)
-		}
-	}
-	// The branch exists in the agent checkout; its own branch is untouched.
-	if out, err := exec.Command("git", "-C", e.checkout, "log", "--oneline", "main").Output(); err != nil || strings.Count(string(out), "\n") != 1 {
-		t.Errorf("main changed: %s %v", out, err)
-	}
-	if err := exec.Command("git", "-C", e.checkout, "rev-parse", "--verify", j.Branch).Run(); err != nil {
-		t.Errorf("branch missing: %v", err)
-	}
-	runs, _ := e.st.Runs(context.Background(), 1, 10)
-	if runs[0].Status != "done" || runs[0].AgentKey != AgentKey {
-		t.Errorf("run: %+v", runs[0])
+// passCI makes CI succeed for the job's current head.
+func (e env) passCI(t *testing.T, id int64) {
+	j := e.job(t, id)
+	e.gh.setRuns(j.HeadCommit, github.WorkflowRun{ID: 1, Name: "test", Status: "completed", Conclusion: "success", HeadSHA: j.HeadCommit})
+}
+
+func (e env) act(t *testing.T, id int64, action, note string) {
+	t.Helper()
+	if err := e.o.Act(context.Background(), 1, id, e.wigy.ID, action, note); err != nil {
+		t.Fatalf("%s: %v", action, err)
 	}
 }
 
-func TestJobLeftoversAndNoCommits(t *testing.T) {
-	e := setup(t)
-	j := e.runJob(t, "dirty", e.approvedSpec(t, "a", "A"))
-	if j.Status != store.JobDone || j.Commits != 1 || !strings.Contains(j.Log, "uncommitted") {
-		t.Fatalf("dirty: %+v", j)
+func (e env) events(id int64) string {
+	evs, _ := e.st.JobEvents(context.Background(), id)
+	var b strings.Builder
+	for _, ev := range evs {
+		fmt.Fprintf(&b, "%s/%s/%s: %s\n", ev.Stage, ev.Kind, ev.Actor, ev.Message)
 	}
-	j = e.runJob(t, "nothing", e.approvedSpec(t, "b", "B"))
-	if j.Status != store.JobFailed || j.Error != "the agent made no commits" {
-		t.Fatalf("nothing: %+v", j)
+	return b.String()
+}
+
+func TestPipelineToMerge(t *testing.T) {
+	e := setup(t)
+	e.setCheckpoint(t, "merge_pr", checkpoint.Auto)
+	sp := e.approvedSpec(t, "store", "Add feature")
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	id := e.createJob(t, sp)
+
+	// Implement, review, publish; then CI hasn't started yet.
+	j := e.settle(t, id, time.Minute)
+	if j.Stage != store.StageCI || j.Status != store.JobQueued || j.PRNumber != 1 || j.ReviewedHead != j.HeadCommit {
+		t.Fatalf("before CI: %s %s pr %d %s\n%s", j.Stage, j.Status, j.PRNumber, j.Reason, e.events(id))
+	}
+	if !strings.Contains(e.prompt("coder"), "# Spec to implement: Add feature") {
+		t.Error("coder prompt lacks the spec")
+	}
+	if !strings.Contains(e.prompt("reviewer"), "git diff "+j.BaseCommit) {
+		t.Error("reviewer prompt lacks the base")
+	}
+	args, _ := os.ReadFile(filepath.Join(e.dir, "args-reviewer"))
+	if !strings.Contains(string(args), "Do not modify any file") || strings.Contains(string(args), "Edit") {
+		t.Errorf("reviewer must be read-only:\n%s", args)
+	}
+	out, _ := exec.Command("git", "-C", e.origin, "rev-parse", "refs/heads/"+j.Branch).Output()
+	if strings.TrimSpace(string(out)) != j.HeadCommit {
+		t.Fatal("branch not pushed")
+	}
+
+	e.passCI(t, id)
+	j = e.settle(t, id, time.Minute)
+	if j.Status != store.JobDone || j.Stage != store.StageDone || j.MergeCommit == "" || j.PRState != "merged" {
+		t.Fatalf("after CI: %s %s %s\n%s", j.Status, j.Stage, j.Reason, e.events(id))
+	}
+	if e.gh.called("delete "+j.Branch) != 1 {
+		t.Error("remote branch not deleted")
+	}
+	if _, err := os.Stat(j.Worktree); !os.IsNotExist(err) {
+		t.Error("worktree not removed")
+	}
+	ev := e.events(id)
+	for _, want := range []string{"implement/advance/coder", "review/advance/reviewer", "ci/advance/shipwerk", "merge/done/shipwerk: Merged pull request #1"} {
+		if !strings.Contains(ev, want) {
+			t.Errorf("events lack %q:\n%s", want, ev)
+		}
+	}
+	if j.CostUSD != 0.5 {
+		t.Errorf("cost %v", j.CostUSD)
 	}
 }
 
-func TestOneJobPerModuleAndQueue(t *testing.T) {
+func TestNoChangesWaitsAndSendBack(t *testing.T) {
+	e := setup(t)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "nothing", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, time.Minute)
+	if j.Status != store.JobWaiting || j.Stage != store.StageImplement || !strings.Contains(j.Reason, "made no changes") || j.Summary != "Added the feature." {
+		t.Fatalf("no changes: %s %s %q", j.Status, j.Stage, j.Reason)
+	}
+	if err := e.o.Act(context.Background(), 1, id, e.wigy.ID, ActSendBack, ""); err == nil {
+		t.Fatal("send back without a note")
+	}
+	e.act(t, id, ActSendBack, "Use the existing table.")
+	j = e.settle(t, id, time.Minute)
+	if !strings.Contains(e.prompt("coder"), "Use the existing table.") {
+		t.Error("note not in the next prompt")
+	}
+	if j.Stage != store.StageCI {
+		t.Fatalf("after send back: %s %s %s", j.Stage, j.Status, j.Reason)
+	}
+	if fb, _ := e.st.JobFeedback(context.Background(), id, true); len(fb) != 0 {
+		t.Error("used feedback still pending")
+	}
+}
+
+func TestReviewRoundsAndLimit(t *testing.T) {
+	e := setup(t)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit", "commit", "commit")
+	e.agentModes(t, "reviewer", "changes", "changes", "changes")
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, time.Minute)
+	if j.Status != store.JobWaiting || j.Stage != store.StageReview || j.ReviewRounds != MaxReviewRounds {
+		t.Fatalf("after review rounds: %s %s rounds %d\n%s", j.Stage, j.Status, j.ReviewRounds, e.events(id))
+	}
+	if !strings.Contains(e.prompt("coder"), "a.go:3: no test") {
+		t.Error("findings not given to the coder")
+	}
+	reviews, _ := e.st.JobReviews(context.Background(), id)
+	if len(reviews) != 3 {
+		t.Fatalf("%d reviews", len(reviews))
+	}
+	// Retry doesn't review the same head again.
+	e.act(t, id, ActRetry, "")
+	if j = e.settle(t, id, time.Minute); j.Status != store.JobWaiting {
+		t.Fatalf("retry: %s", j.Status)
+	}
+	if reviews, _ = e.st.JobReviews(context.Background(), id); len(reviews) != 3 {
+		t.Fatal("same head reviewed twice")
+	}
+	e.act(t, id, ActAcceptReview, "")
+	j = e.settle(t, id, time.Minute)
+	if j.Stage != store.StageCI || j.ReviewedHead != j.HeadCommit {
+		t.Fatalf("accept: %s %s", j.Stage, j.Status)
+	}
+	if !strings.Contains(e.events(id), "publish/action/wigy: Accepted the change despite the review's findings.") {
+		t.Errorf("accept not recorded:\n%s", e.events(id))
+	}
+}
+
+func TestInvalidReviewNeverApproves(t *testing.T) {
+	for _, mode := range []string{"garbage", "modify"} {
+		t.Run(mode, func(t *testing.T) {
+			e := setup(t)
+			sp := e.approvedSpec(t, "store", "One")
+			e.agentModes(t, "coder", "commit")
+			e.agentModes(t, "reviewer", mode)
+			id := e.createJob(t, sp)
+			j := e.settle(t, id, time.Minute)
+			if j.Status != store.JobWaiting || j.Stage != store.StageReview || j.ReviewedHead != "" {
+				t.Fatalf("%s: %s %s %s", mode, j.Stage, j.Status, j.Reason)
+			}
+			if _, err := os.Stat(filepath.Join(j.Worktree, "reviewer.txt")); err == nil {
+				t.Error("reviewer's change kept")
+			}
+		})
+	}
+}
+
+func TestHumanCheckpoints(t *testing.T) {
+	e := setup(t)
+	e.setCheckpoint(t, "review_verdict", checkpoint.Human)
+	e.setCheckpoint(t, "open_pr", checkpoint.Human)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	id := e.createJob(t, sp)
+	if j := e.settle(t, id, time.Minute); j.Stage != store.StageReview || j.Status != store.JobWaiting {
+		t.Fatalf("review checkpoint: %s %s", j.Stage, j.Status)
+	}
+	e.act(t, id, ActAcceptReview, "")
+	if j := e.settle(t, id, time.Minute); j.Stage != store.StagePublish || j.Status != store.JobWaiting || e.gh.called("create") != 0 {
+		t.Fatalf("publish checkpoint: %s %s", j.Stage, j.Status)
+	}
+	e.act(t, id, ActConfirmPublish, "")
+	e.settle(t, id, time.Minute)
+	e.passCI(t, id)
+	j := e.settle(t, id, time.Minute)
+	if j.Stage != store.StageMerge || j.Status != store.JobWaiting || e.gh.called("merge") != 0 {
+		t.Fatalf("merge checkpoint (default human): %s %s %s", j.Stage, j.Status, j.Reason)
+	}
+	e.act(t, id, ActConfirmMerge, "")
+	if j = e.settle(t, id, time.Minute); j.Status != store.JobDone {
+		t.Fatalf("after confirming: %s %s", j.Status, j.Reason)
+	}
+	if !strings.Contains(e.events(id), "merge/action/wigy: Confirmed the merge.") {
+		t.Error("confirmation not recorded")
+	}
+}
+
+func TestCIFailureFixLoop(t *testing.T) {
+	e := setup(t)
+	e.setCheckpoint(t, "merge_pr", checkpoint.Auto)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit", "commit")
+	e.agentModes(t, "reviewer", "approve", "approve")
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, time.Minute)
+	first := j.HeadCommit
+	e.gh.setRuns(first, github.WorkflowRun{ID: 9, Name: "test", Status: "completed", Conclusion: "failure", HeadSHA: first})
+	j = e.settle(t, id, time.Minute)
+	if j.HeadCommit == first || j.FixAttempts != 1 || j.Stage != store.StageCI || j.PRNumber != 1 || e.gh.called("create") != 1 {
+		t.Fatalf("fix loop: attempts %d %s %s\n%s", j.FixAttempts, j.Stage, j.Status, e.events(id))
+	}
+	if !strings.Contains(e.prompt("coder"), "expected 1, got 2") {
+		t.Error("CI log not given to the coder")
+	}
+	e.passCI(t, id)
+	if j = e.settle(t, id, time.Minute); j.Status != store.JobDone {
+		t.Fatalf("after fix: %s %s", j.Status, j.Reason)
+	}
+}
+
+func TestCIFixLimit(t *testing.T) {
+	e := setup(t)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, time.Minute)
+	e.st.UpdateJob(context.Background(), id, store.JobFields{"fix_attempts": 3})
+	e.gh.setRuns(j.HeadCommit, github.WorkflowRun{ID: 9, Status: "completed", Conclusion: "failure", HeadSHA: j.HeadCommit})
+	j = e.settle(t, id, time.Minute)
+	if j.Status != store.JobWaiting || !strings.Contains(j.Reason, "Retry allows one more") {
+		t.Fatalf("limit: %s %s", j.Status, j.Reason)
+	}
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	e.act(t, id, ActRetry, "")
+	j = e.settle(t, id, time.Minute)
+	if j.FixAttempts != 4 || j.FixLimit != 4 || j.Stage != store.StageCI {
+		t.Fatalf("one more fix: attempts %d limit %d %s", j.FixAttempts, j.FixLimit, j.Stage)
+	}
+}
+
+func TestNoCIThenSkip(t *testing.T) {
+	e := setup(t)
+	e.setCheckpoint(t, "merge_pr", checkpoint.Auto)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, 10*time.Minute)
+	if j.Status != store.JobWaiting || j.Stage != store.StageCI || !strings.Contains(j.Reason, "No CI run appeared") {
+		t.Fatalf("no CI: %s %s %s", j.Stage, j.Status, j.Reason)
+	}
+	e.act(t, id, ActSkipCI, "")
+	if j = e.settle(t, id, time.Minute); j.Status != store.JobDone {
+		t.Fatalf("skip CI: %s %s", j.Status, j.Reason)
+	}
+	if !strings.Contains(e.events(id), "/action/wigy: Continue without CI.") {
+		t.Error("skip not recorded")
+	}
+}
+
+func TestCITimeout(t *testing.T) {
+	e := setup(t)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, time.Minute)
+	e.gh.setRuns(j.HeadCommit, github.WorkflowRun{ID: 1, Status: "in_progress", HeadSHA: j.HeadCommit})
+	if j = e.settle(t, id, 2*time.Hour); j.Status != store.JobWaiting || !strings.Contains(j.Reason, "still running") {
+		t.Fatalf("timeout: %s %s", j.Status, j.Reason)
+	}
+}
+
+func TestMergeAfterBranchChangedOnGitHub(t *testing.T) {
+	e := setup(t)
+	e.setCheckpoint(t, "merge_pr", checkpoint.Auto)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve", "approve")
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, time.Minute)
+	e.passCI(t, id)
+	// Someone pushes to the branch on GitHub before the merge.
+	other := filepath.Join(e.dir, "other")
+	for _, args := range [][]string{{"clone", "-q", "-b", j.Branch, e.origin, other},
+		{"-C", other, "commit", "-q", "--allow-empty", "-m", "by someone else"},
+		{"-C", other, "push", "-q", "origin", j.Branch}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	j = e.settle(t, id, time.Minute)
+	if j.Status != store.JobQueued || j.Stage != store.StageCI || e.gh.called("merge") != 0 {
+		t.Fatalf("changed head: %s %s\n%s", j.Stage, j.Status, e.events(id))
+	}
+	if reviews, _ := e.st.JobReviews(context.Background(), id); len(reviews) != 2 || reviews[1].Head != j.HeadCommit {
+		t.Fatal("new head not reviewed")
+	}
+	e.passCI(t, id)
+	if j = e.settle(t, id, time.Minute); j.Status != store.JobDone || e.gh.called("merge 1 "+j.HeadCommit) != 1 {
+		t.Fatalf("merge: %s %s", j.Status, j.Reason)
+	}
+}
+
+func TestMergeRefusals(t *testing.T) {
+	no := false
+	cases := []struct {
+		state string
+		want  string
+	}{
+		{"dirty", "conflicts with main"},
+		{"blocked", "Branch protection"},
+		{"behind", "Updating the branch"},
+	}
+	for _, c := range cases {
+		t.Run(c.state, func(t *testing.T) {
+			e := setup(t)
+			e.setCheckpoint(t, "merge_pr", checkpoint.Auto)
+			sp := e.approvedSpec(t, "store", "One")
+			e.agentModes(t, "coder", "commit")
+			e.agentModes(t, "reviewer", "approve")
+			id := e.createJob(t, sp)
+			e.settle(t, id, time.Minute)
+			e.passCI(t, id)
+			e.gh.setPR(1, func(pr *github.PR) { pr.MergeableState, pr.Mergeable = c.state, &no })
+			j := e.settle(t, id, time.Minute)
+			if !strings.Contains(j.Reason, c.want) || e.gh.called("merge") != 0 {
+				t.Fatalf("%s: %s %s", c.state, j.Status, j.Reason)
+			}
+			if c.state == "behind" && e.gh.called("update 1 "+j.HeadCommit) == 0 {
+				t.Error("branch not updated")
+			}
+		})
+	}
+}
+
+func TestAlreadyMergedOrClosed(t *testing.T) {
+	e := setup(t)
+	e.setCheckpoint(t, "merge_pr", checkpoint.Auto)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, time.Minute)
+	e.passCI(t, id)
+	e.gh.setPR(1, func(pr *github.PR) { pr.State = "closed" })
+	if j = e.settle(t, id, time.Minute); j.Status != store.JobWaiting || !strings.Contains(j.Reason, "closed without merging") {
+		t.Fatalf("closed: %s %s", j.Status, j.Reason)
+	}
+	e.gh.setPR(1, func(pr *github.PR) { pr.Merged, pr.MergeCommitSHA = true, "abc" })
+	e.act(t, id, ActRetry, "")
+	if j = e.settle(t, id, 0); j.Status != store.JobDone || j.MergeCommit != "abc" || e.gh.called("merge") != 0 {
+		t.Fatalf("merged on GitHub: %s %s", j.Status, j.Reason)
+	}
+}
+
+func TestPublishFailures(t *testing.T) {
+	e := setup(t)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	e.gh.createErr = &github.Error{Status: 422, Message: "Validation Failed"}
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, time.Minute)
+	if j.Status != store.JobWaiting || j.Stage != store.StagePublish || !strings.Contains(j.Reason, "Validation Failed") {
+		t.Fatalf("422: %s %s", j.Status, j.Reason)
+	}
+	e.gh.mu.Lock()
+	e.gh.createErr = &github.Error{Status: 502, Message: "Bad Gateway"}
+	e.gh.mu.Unlock()
+	e.act(t, id, ActRetry, "")
+	j = e.settle(t, id, 0)
+	if j.Status != store.JobQueued || j.Attempts != 1 || !strings.Contains(j.Reason, "retrying") {
+		t.Fatalf("502: %s %d %s", j.Status, j.Attempts, j.Reason)
+	}
+	e.gh.mu.Lock()
+	e.gh.createErr = nil
+	e.gh.mu.Unlock()
+	if j = e.settle(t, id, time.Minute); j.Stage != store.StageCI || e.gh.called("create") != 3 {
+		t.Fatalf("after recovery: %s %d creates", j.Stage, e.gh.called("create"))
+	}
+}
+
+func TestNotGitHub(t *testing.T) {
+	e := setup(t)
+	repos, _ := e.st.Repositories(context.Background(), 1)
+	r := repos[0]
+	r.URL = "https://gitlab.com/x/y.git"
+	e.st.UpdateRepository(context.Background(), r, e.wigy.ID)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	id := e.createJob(t, sp)
+	if j := e.settle(t, id, time.Minute); j.Status != store.JobWaiting || !strings.Contains(j.Reason, "only GitHub") {
+		t.Fatalf("not GitHub: %s %s", j.Status, j.Reason)
+	}
+}
+
+func TestLeftoversAreCommitted(t *testing.T) {
+	e := setup(t)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "dirty")
+	e.agentModes(t, "reviewer", "approve")
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, time.Minute)
+	if j.Commits != 1 || !strings.Contains(j.Diffstat, "left.txt") {
+		t.Fatalf("leftovers: %d %q", j.Commits, j.Diffstat)
+	}
+}
+
+func TestOneJobPerModule(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	sp1 := e.approvedSpec(t, "store", "One")
-	sp2 := e.approvedSpec(t, "store", "Two")
-	sp3 := e.approvedSpec(t, "web", "Three")
-	t.Setenv("FAKE_MODE", "sleep")
-	j1, err := e.st.CreateJob(ctx, 1, sp1.ID, 1, e.wigy.ID)
-	if err != nil {
-		t.Fatal(err)
+	a := e.approvedSpec(t, "store", "One")
+	b := e.approvedSpec(t, "store", "Two")
+	c := e.approvedSpec(t, "web", "Three")
+	e.agentModes(t, "coder", "nothing")
+	ja := e.createJob(t, a)
+	if _, err := e.st.CreateJob(ctx, 1, b.ID, 1, e.wigy.ID); err != store.ErrModuleBusy {
+		t.Fatalf("second job of a module: %v", err)
 	}
-	if _, err := e.st.CreateJob(ctx, 1, sp2.ID, 1, e.wigy.ID); err != store.ErrModuleBusy {
-		t.Fatalf("second job for module: %v", err)
+	if j := e.settle(t, ja, time.Minute); j.Status != store.JobWaiting {
+		t.Fatalf("job a: %s", j.Status)
 	}
-	j3, err := e.st.CreateJob(ctx, 1, sp3.ID, 1, e.wigy.ID)
-	if err != nil {
-		t.Fatal(err)
+	// A waiting job still holds its module.
+	if _, err := e.st.CreateJob(ctx, 1, b.ID, 1, e.wigy.ID); err != store.ErrModuleBusy {
+		t.Fatalf("waiting job doesn't hold the module: %v", err)
 	}
-	// The coding agent runs one job at a time by default: j3 waits.
-	e.o.Dispatch(ctx)
-	if j, _ := e.st.Job(ctx, 1, j3); j.Status != store.JobQueued {
-		t.Fatalf("j3 %s, want queued", j.Status)
-	}
-	if ok, err := e.o.Cancel(ctx, 1, j1); !ok || err != nil {
+	e.createJob(t, c)
+	if ok, err := e.o.Cancel(ctx, 1, ja, e.wigy.ID); !ok || err != nil {
 		t.Fatalf("cancel: %v %v", ok, err)
 	}
-	// Cancelling j1 frees the slot; j3 starts, and we cancel it too.
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if j, _ := e.st.Job(ctx, 1, j3); j.Status == store.JobRunning {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("queued job did not start")
-		}
-	}
-	e.o.Cancel(ctx, 1, j3)
-	e.o.Wait()
-	for _, id := range []int64{j1, j3} {
-		if j, _ := e.st.Job(ctx, 1, id); j.Status != store.JobCancelled {
-			t.Errorf("job %d: %s", id, j.Status)
-		}
-	}
-	// The module is free again.
-	if _, err := e.st.CreateJob(ctx, 1, sp2.ID, 1, e.wigy.ID); err != nil {
-		t.Fatalf("after cancel: %v", err)
+	e.createJob(t, b)
+	// Retrying the cancelled job is refused while b holds the module.
+	if err := e.o.Act(ctx, 1, ja, e.wigy.ID, ActRetry, ""); err != store.ErrModuleBusy {
+		t.Fatalf("retry while module busy: %v", err)
 	}
 }
 
@@ -246,25 +772,183 @@ func TestCreateJobRequiresApproval(t *testing.T) {
 	ctx := context.Background()
 	sp := e.approvedSpec(t, "store", "One")
 	e.st.DecideSpec(ctx, 1, sp.ID, store.SpecReopen, "", 0, e.wigy.ID)
-	e.st.DecideSpec(ctx, 1, sp.ID, store.SpecReject, "no", 0, e.wigy.ID)
 	if _, err := e.st.CreateJob(ctx, 1, sp.ID, 1, e.wigy.ID); err == nil {
-		t.Fatal("job for rejected spec")
+		t.Fatal("job for an unapproved spec")
 	}
 }
 
-func TestShutdownStopsRunningJobs(t *testing.T) {
+func TestSpecSnapshot(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	t.Setenv("FAKE_MODE", "sleep")
-	id, err := e.st.CreateJob(ctx, 1, e.approvedSpec(t, "store", "One").ID, 1, e.wigy.ID)
-	if err != nil {
+	sp := e.approvedSpec(t, "store", "One")
+	id := e.createJob(t, sp)
+	cur, _ := e.st.Spec(ctx, 1, sp.ID)
+	if _, err := e.st.EditSpec(ctx, 1, sp.ID, "Changed", "", "Other plan", cur.Version, e.wigy.ID); err != nil {
 		t.Fatal(err)
 	}
+	if j := e.job(t, id); j.SpecTitle != "One" || j.SpecBody != "Do it." {
+		t.Fatalf("snapshot changed: %q %q", j.SpecTitle, j.SpecBody)
+	}
+}
+
+func TestStoppedAgentWaits(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	coder, _ := e.st.Agent(ctx, AgentKey)
+	e.runs.StopAgent(ctx, coder, e.wigy.ID)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, 0)
+	if j.Status != store.JobQueued || !strings.Contains(j.Reason, "is stopped") {
+		t.Fatalf("stopped coder: %s %s", j.Status, j.Reason)
+	}
+	e.runs.StartAgent(ctx, coder, e.wigy.ID)
+	if j = e.settle(t, id, time.Minute); j.Commits != 1 {
+		t.Fatalf("after start: %s %s", j.Status, j.Reason)
+	}
+}
+
+// waitForAgent waits until the fake agent has started for the job.
+func (e env) waitForAgent(t *testing.T, id int64) store.Job {
+	t.Helper()
+	for range 500 {
+		j := e.job(t, id)
+		if _, err := os.Stat(filepath.Join(e.dir, "prompt-coder")); err == nil && j.RunID != 0 {
+			return j
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("agent did not start")
+	return store.Job{}
+}
+
+func TestCancelAndStopRun(t *testing.T) {
+	for _, how := range []string{"cancel", "stop-run"} {
+		t.Run(how, func(t *testing.T) {
+			e := setup(t)
+			ctx := context.Background()
+			sp := e.approvedSpec(t, "store", "One")
+			e.agentModes(t, "coder", "sleep")
+			id := e.createJob(t, sp)
+			e.o.Dispatch(ctx)
+			j := e.waitForAgent(t, id)
+			start := time.Now()
+			if how == "cancel" {
+				e.o.Cancel(ctx, 1, id, e.wigy.ID)
+			} else {
+				e.runs.StopRun(ctx, j.RunID, e.wigy.ID)
+			}
+			e.o.Wait()
+			if time.Since(start) > 15*time.Second {
+				t.Fatal("cancel did not kill the agent")
+			}
+			j = e.job(t, id)
+			if j.Status != store.JobCancelled || !j.CanRetry() {
+				t.Fatalf("%s: %s %s", how, j.Status, j.Reason)
+			}
+		})
+	}
+}
+
+func TestShutdownRequeues(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "sleep")
+	id := e.createJob(t, sp)
 	e.o.Dispatch(ctx)
-	start := time.Now()
-	e.o.Shutdown(ctx)
-	j, _ := e.st.Job(ctx, 1, id)
-	if j.Status != store.JobFailed || j.Error != "server stopped during the job" || time.Since(start) > 10*time.Second {
-		t.Fatalf("after shutdown: %s %q in %s", j.Status, j.Error, time.Since(start))
+	e.waitForAgent(t, id)
+	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	e.o.Shutdown(sctx)
+	j := e.job(t, id)
+	if j.Status != store.JobQueued || j.Stage != store.StageImplement {
+		t.Fatalf("after shutdown: %s %s", j.Status, j.Stage)
+	}
+	if !strings.Contains(e.events(id), "server stopped during this step") {
+		t.Error("restart not recorded")
+	}
+}
+
+func TestRestartDiscardsHalfDoneWork(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "nothing")
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, 0) // waits: no changes
+	// An interrupted attempt left a half-written file; the server restarts.
+	os.WriteFile(filepath.Join(j.Worktree, "half.txt"), []byte("x"), 0o644)
+	if err := e.st.ResumeJob(ctx, 1, id, e.wigy.ID, "", nil, "again"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.BeginStep(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.RequeueRunningJobs(ctx, e.o.systemActor(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	if j := e.job(t, id); j.Status != store.JobQueued {
+		t.Fatalf("status %s", j.Status)
+	}
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	j = e.settle(t, id, 0)
+	if _, err := os.Stat(filepath.Join(j.Worktree, "half.txt")); err == nil || j.Commits != 1 {
+		t.Errorf("leftovers kept or no commit: %d", j.Commits)
+	}
+}
+
+func TestAggregate(t *testing.T) {
+	run := func(status, conclusion string) github.WorkflowRun {
+		return github.WorkflowRun{Status: status, Conclusion: conclusion}
+	}
+	cases := []struct {
+		runs []github.WorkflowRun
+		want ciResult
+	}{
+		{nil, ciNone},
+		{[]github.WorkflowRun{run("completed", "success"), run("completed", "skipped")}, ciPassed},
+		{[]github.WorkflowRun{run("completed", "success"), run("in_progress", "")}, ciPending},
+		{[]github.WorkflowRun{run("completed", "failure"), run("queued", "")}, ciPending},
+		{[]github.WorkflowRun{run("completed", "failure"), run("completed", "success")}, ciFailed},
+		{[]github.WorkflowRun{run("completed", "timed_out")}, ciFailed},
+		{[]github.WorkflowRun{run("completed", "cancelled")}, ciFailed},
+		{[]github.WorkflowRun{run("action_required", "")}, ciApproval},
+		{[]github.WorkflowRun{run("completed", "action_required")}, ciApproval},
+	}
+	for i, c := range cases {
+		if got := aggregate(c.runs); got != c.want {
+			t.Errorf("case %d: %s, want %s", i, got, c.want)
+		}
+	}
+}
+
+func TestParseVerdict(t *testing.T) {
+	good := []string{
+		"Fine.\n" + `{"verdict":"approve","summary":"ok","findings":[]}`,
+		"Problems {like this}.\n" + `{"verdict":"changes_requested","summary":"x","findings":[{"file":"a","text":"b"}]}`,
+	}
+	for _, g := range good {
+		if _, err := parseVerdict(g); err != nil {
+			t.Errorf("%q: %v", g, err)
+		}
+	}
+	bad := []string{"", "Looks good to me", `{"verdict":"lgtm"}`, `{"verdict":"changes_requested","findings":[]}`, `{"verdict":`}
+	for _, b := range bad {
+		if _, err := parseVerdict(b); err == nil {
+			t.Errorf("%q accepted", b)
+		}
+	}
+}
+
+func TestBranchName(t *testing.T) {
+	if got := BranchName(7, "Add a: Thing!"); got != "shipwerk/job-7-add-a-thing" {
+		t.Error(got)
+	}
+	if got := BranchName(8, "???"); got != "shipwerk/job-8" {
+		t.Error(got)
 	}
 }

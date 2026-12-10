@@ -423,3 +423,17 @@ func (s *Store) queryRuns(ctx context.Context, where string, args ...any) ([]Run
 	}
 	return out, rows.Err()
 }
+
+// CompleteRun marks a running agent run done. It returns ErrRunEnded if the
+// run was stopped meanwhile.
+func (s *Store) CompleteRun(ctx context.Context, runID int64, response string, in, out int) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := finishRun(ctx, tx, runID, response, in, out); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

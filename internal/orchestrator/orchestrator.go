@@ -1,48 +1,75 @@
-// Package orchestrator runs jobs: a coding agent implementing one approved
-// spec in its own git worktree and branch, made from the repository's agent
-// checkout. It is deterministic Go code, not an agent. Jobs wait in the
-// queue until the coding agent has a free slot (its max_parallel setting);
-// at most one job per module is queued or running (enforced by the store).
+// Package orchestrator carries jobs through the coding pipeline, in
+// deterministic Go rather than as an agent. A job implements one approved
+// spec and moves through stages:
+//
+//	implement → review → publish → ci → merge → done
+//
+// Each stage is a handler that does one step and returns an outcome:
+// advance to the next stage, go back to an earlier one (with feedback for
+// the coding agent), check again later, wait for a person, fail, or finish.
+// Handlers must be safe to run again: after a restart, steps that were
+// running run again. Waiting for something outside (an agent slot, CI) never
+// holds a goroutine: the job is queued with a time for its next check.
 package orchestrator
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"regexp"
-	"strconv"
-	"strings"
+	"runtime/debug"
 	"sync"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/github"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
-// AgentKey is the coding agent's key in the agents table.
-const AgentKey = "coder"
+// Agent keys in the agents table.
+const (
+	AgentKey    = "coder"    // implements specs
+	ReviewerKey = "reviewer" // reviews the coder's changes
+)
 
 // AllowedTools are the Claude Code tools a coding agent may use; any other
 // tool is refused (permission mode dontAsk).
 const AllowedTools = "Read,Edit,Write,Glob,Grep,Bash,TodoWrite"
 
+// ReviewTools let the review agent read the worktree and its history, but
+// not change anything.
+const ReviewTools = "Read,Glob,Grep,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*)"
+
+// Pipeline limits.
+const (
+	MaxReviewRounds   = 2                // automatic review rounds that send work back
+	MaxTransient      = 10               // transient failures (e.g. GitHub 5xx) before waiting for a person
+	MaxReviewDiff     = 400 << 10        // bytes of diff the review agent may get
+	CIPollInterval    = 30 * time.Second // between CI checks
+	NoCIAfter         = 5 * time.Minute  // no workflow run for the head by then: ask a person
+	CITimeout         = time.Hour        // CI still pending by then: ask a person
+	AgentRetryDelay   = 20 * time.Second // when the agent is busy or stopped
+	MaxLogTail        = 6 << 10          // bytes of each failed CI job log given to the coder
+	MaxCIFeedback     = 24 << 10         // bytes of CI feedback in total
+	MaxPRBodySpecPart = 50000            // characters of the spec in a pull request body
+)
+
 // Orchestrator starts and tracks jobs.
 type Orchestrator struct {
 	store *store.Store
 	runs  *runctl.Controller
+	// GitHub opens pull requests, reads CI and merges.
+	GitHub github.Client
 	// WorktreeRoot holds the job worktrees: <root>/p<project>-<repo>/job-<id>.
 	WorktreeRoot string
 	// Claude is the Claude Code CLI binary.
 	Claude string
-	// Timeout bounds one coding agent run.
+	// Timeout bounds one step (e.g. one coding agent run).
 	Timeout time.Duration
+	// MaxSteps bounds the steps running at once, all jobs. Agents have their
+	// own limit (max_parallel).
+	MaxSteps int
+	// Now is the clock (tests replace it).
+	Now func() time.Time
 
 	mu       sync.Mutex // serializes Dispatch and guards cancels, stopping
 	cancels  map[int64]context.CancelFunc
@@ -51,71 +78,64 @@ type Orchestrator struct {
 }
 
 func New(st *store.Store, runs *runctl.Controller, worktreeRoot string) *Orchestrator {
-	o := &Orchestrator{store: st, runs: runs, WorktreeRoot: worktreeRoot, Claude: "claude",
-		Timeout: time.Hour, cancels: map[int64]context.CancelFunc{}}
+	o := &Orchestrator{store: st, runs: runs, GitHub: github.CLI{}, WorktreeRoot: worktreeRoot,
+		Claude: "claude", Timeout: time.Hour, MaxSteps: 4, Now: time.Now,
+		cancels: map[int64]context.CancelFunc{}}
 	runs.OnAgentStarted(func() { o.Dispatch(context.Background()) })
 	return o
 }
 
-// Wait blocks until all started jobs have finished (used by tests).
+// Start dispatches due jobs now and then every interval (for jobs that
+// check again later), until ctx ends.
+func (o *Orchestrator) Start(ctx context.Context, interval time.Duration) {
+	o.Dispatch(ctx)
+	go func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				o.Dispatch(ctx)
+			}
+		}
+	}()
+}
+
+// Wait blocks until all started steps have finished (used by tests).
 func (o *Orchestrator) Wait() { o.wg.Wait() }
 
-// Dispatch starts queued jobs, oldest first, while the coding agent has free
-// slots. Call it after queueing a job, after a job ends and at startup.
+// Dispatch starts a step for each due queued job, oldest first, while fewer
+// than MaxSteps run. Call it after queueing or resuming a job; steps call it
+// when they end.
 func (o *Orchestrator) Dispatch(ctx context.Context) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.stopping {
 		return
 	}
-	agent, err := o.store.Agent(ctx, AgentKey)
-	if err != nil {
-		log.Printf("orchestrator: %v", err)
-		return
-	}
-	jobs, err := o.store.QueuedJobs(ctx)
+	jobs, err := o.store.DueJobs(ctx, o.Now())
 	if err != nil {
 		log.Printf("orchestrator: %v", err)
 		return
 	}
 	for _, j := range jobs {
-		spec, err := o.store.Spec(ctx, j.ProjectID, j.SpecID)
-		if err != nil {
-			o.failQueued(ctx, j, err)
+		if len(o.cancels) >= o.MaxSteps {
+			return
+		}
+		if _, busy := o.cancels[j.ID]; busy {
 			continue
 		}
-		prompt, err := o.prompt(ctx, j, spec)
-		if err != nil {
-			o.failQueued(ctx, j, err)
+		if err := o.store.BeginStep(ctx, j.ID); err != nil {
 			continue
 		}
-		jobCtx, cancel := context.WithTimeout(context.Background(), o.Timeout)
-		run, err := o.runs.Begin(jobCtx, j.ProjectID, agent, spec.ModuleID, j.CreatedByID, prompt)
-		if err != nil {
-			cancel()
-			var busy store.AgentBusyError
-			var stopped store.AgentStoppedError
-			switch {
-			case errors.As(err, &busy) || errors.As(err, &stopped):
-				return // no free slot or stopped; a job end or the agent's start dispatches again
-			case errors.Is(err, store.ErrRunActive):
-			default:
-				o.failQueued(ctx, j, err)
-			}
-			continue
-		}
-		if err := o.store.StartJob(ctx, j.ID, run.ID); err != nil {
-			o.store.FailRun(ctx, run.ID, "", err.Error(), 0, 0)
-			run.End()
-			cancel()
-			continue
-		}
+		stepCtx, cancel := context.WithTimeout(context.Background(), o.Timeout)
 		o.cancels[j.ID] = cancel
 		o.wg.Add(1)
 		go func() {
 			defer o.wg.Done()
-			o.run(run.Context, j, agent, run.ID, prompt)
-			run.End()
+			o.step(stepCtx, j.ID)
 			cancel()
 			o.mu.Lock()
 			delete(o.cancels, j.ID)
@@ -125,12 +145,9 @@ func (o *Orchestrator) Dispatch(ctx context.Context) {
 	}
 }
 
-func (o *Orchestrator) failQueued(ctx context.Context, j store.Job, err error) {
-	o.store.FinishJob(ctx, j.ID, store.JobResult{Status: store.JobFailed, Error: err.Error()})
-}
-
-// Shutdown stops running jobs (they fail with "server stopped") and waits
-// for them to record that, at most until ctx ends. Queued jobs stay queued.
+// Shutdown interrupts running steps, which are queued again to run after
+// the next start, and waits for them to record that, at most until ctx
+// ends.
 func (o *Orchestrator) Shutdown(ctx context.Context) {
 	o.mu.Lock()
 	o.stopping = true
@@ -152,9 +169,9 @@ func (o *Orchestrator) isStopping() bool {
 	return o.stopping
 }
 
-// Cancel stops a queued or running job.
-func (o *Orchestrator) Cancel(ctx context.Context, projectID, jobID int64) (bool, error) {
-	ok, err := o.store.CancelJob(ctx, projectID, jobID)
+// Cancel stops an active job, including the step running for it.
+func (o *Orchestrator) Cancel(ctx context.Context, projectID, jobID, actorID int64) (bool, error) {
+	ok, err := o.store.CancelJob(ctx, projectID, jobID, actorID)
 	if err != nil || !ok {
 		return ok, err
 	}
@@ -166,312 +183,262 @@ func (o *Orchestrator) Cancel(ctx context.Context, projectID, jobID int64) (bool
 	return true, nil
 }
 
-// prompt is the user message for the coding agent: the spec, its module and
-// the project's accepted decisions.
-func (o *Orchestrator) prompt(ctx context.Context, j store.Job, spec store.Spec) (string, error) {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Spec to implement: %s\n\n", spec.Title)
-	if spec.Summary != "" {
-		fmt.Fprintf(&b, "%s\n\n", spec.Summary)
-	}
-	fmt.Fprintf(&b, "%s\n\n", strings.TrimSpace(spec.BodyMD))
-
-	mods, err := o.store.Modules(ctx, j.ProjectID)
-	if err != nil {
-		return "", err
-	}
-	for _, m := range mods {
-		if m.Key == spec.ModuleKey {
-			fmt.Fprintf(&b, "# Module this spec belongs to: %s\n\n%s\n\n%s\n\n", m.Title, m.Summary, strings.TrimSpace(m.BodyMD))
-		}
-	}
-	decisions, err := o.store.Items(ctx, store.Decisions, j.ProjectID)
-	if err != nil {
-		return "", err
-	}
-	var accepted []store.Item
-	for _, d := range decisions {
-		if d.Status == "accepted" {
-			accepted = append(accepted, d)
-		}
-	}
-	if len(accepted) > 0 {
-		b.WriteString("# Accepted project decisions\n\n")
-		for _, d := range accepted {
-			fmt.Fprintf(&b, "## %s\n\n%s\n\n", d.Title, strings.TrimSpace(d.BodyMD))
-		}
-	}
-	b.WriteString(`# How to deliver
-
-You are in a git worktree of the project's repository, on a branch made for this job. Implement the spec there, run the tests, and commit your work on this branch. Do not push.
-
-When you are done, reply with a short summary: what you changed, how you tested it, and anything left open.
-`)
-	return b.String(), nil
+// outcome is how a step ended.
+type outcome struct {
+	status   string // store.JobQueued, JobWaiting, JobFailed or JobDone
+	stage    string
+	delay    time.Duration
+	reason   string
+	kind     string
+	message  string
+	attempts int
+	actorID  int64 // who caused it; 0 means the engine
 }
 
-// run does one job: prepare the worktree, run the coding agent, record what
-// it committed.
-func (o *Orchestrator) run(ctx context.Context, j store.Job, agent store.Agent, runID int64, prompt string) {
-	res := store.JobResult{Status: store.JobFailed}
-	var reply string
-	var in, out int
-	logf := func(format string, args ...any) {
-		o.store.AppendJobLog(context.Background(), j.ID, time.Now().UTC().Format("15:04:05")+" "+fmt.Sprintf(format, args...)+"\n")
+func advance(j store.Job, msg string) outcome {
+	return outcome{status: store.JobQueued, stage: store.NextStage(j.Stage), kind: "advance", message: msg}
+}
+
+func back(stage, msg string) outcome {
+	return outcome{status: store.JobQueued, stage: stage, kind: "back", message: msg}
+}
+
+// later checks the same stage again after d; reason says what it waits for.
+func later(j store.Job, d time.Duration, reason string) outcome {
+	return outcome{status: store.JobQueued, stage: j.Stage, delay: d, reason: reason, kind: "later", attempts: j.Attempts}
+}
+
+func wait(j store.Job, reason string) outcome {
+	return outcome{status: store.JobWaiting, stage: j.Stage, reason: reason, kind: "wait", message: reason}
+}
+
+func fail(j store.Job, reason string) outcome {
+	return outcome{status: store.JobFailed, stage: j.Stage, reason: reason, kind: "fail", message: reason}
+}
+
+func done(msg string) outcome {
+	return outcome{status: store.JobDone, stage: store.StageDone, kind: "done", message: msg}
+}
+
+// transient retries a step that failed for a reason that may pass (GitHub
+// rate limits, network), with growing delays, and waits for a person after
+// MaxTransient failures in a row.
+func transient(j store.Job, what string, err error) outcome {
+	if j.Attempts+1 >= MaxTransient {
+		return wait(j, fmt.Sprintf("%s failed %d times in a row: %v", what, j.Attempts+1, err))
 	}
-	defer func() {
-		bg := context.Background()
-		if res.Status == store.JobFailed && ctx.Err() != nil {
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				res.Error = fmt.Sprintf("timed out after %s", o.Timeout)
-			} else if o.isStopping() {
-				res.Error = "server stopped during the job"
-			} else {
-				res.Status, res.Error = store.JobCancelled, "cancelled"
+	o := later(j, time.Duration(j.Attempts+1)*30*time.Second, fmt.Sprintf("%s failed, retrying: %v", what, err))
+	o.attempts = j.Attempts + 1
+	return o
+}
+
+// handler returns the step of a stage.
+func (o *Orchestrator) handler(stage string) func(context.Context, *step) outcome {
+	switch stage {
+	case store.StageImplement:
+		return o.implement
+	case store.StageReview:
+		return o.review
+	case store.StagePublish:
+		return o.publish
+	case store.StageCI:
+		return o.ci
+	case store.StageMerge:
+		return o.merge
+	}
+	return nil
+}
+
+// step runs one stage step of a job that BeginStep marked running.
+func (o *Orchestrator) step(ctx context.Context, jobID int64) {
+	bg := context.Background()
+	j, err := o.store.JobByID(bg, jobID)
+	if err != nil {
+		log.Printf("orchestrator: job %d: %v", jobID, err)
+		return
+	}
+	s := &step{o: o, j: j}
+	var out outcome
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("orchestrator: job %d panicked: %v\n%s", jobID, r, debug.Stack())
+				out = fail(j, fmt.Sprintf("internal error in stage %s: %v", j.Stage, r))
 			}
+		}()
+		h := o.handler(j.Stage)
+		if h == nil {
+			out = fail(j, "no handler for stage "+j.Stage)
+			return
 		}
-		if res.Status == store.JobDone {
-			o.store.CompleteRun(bg, runID, reply, in, out)
-			logf("Done: %d commit(s)", res.Commits)
-		} else {
-			o.store.FailRun(bg, runID, reply, res.Error, in, out)
-			logf("Ended: %s", res.Error)
+		if out = s.load(bg); out.status != "" {
+			return
 		}
-		o.store.FinishJob(bg, j.ID, res)
+		out = h(ctx, s)
 	}()
-
-	repo, err := o.store.Repository(ctx, j.ProjectID, j.RepositoryID)
-	if err != nil {
-		res.Error = "repository: " + err.Error()
-		return
-	}
-	if repo.LocalPath == "" {
-		res.Error = "repository " + repo.Name + " has no agent checkout; set one in the project settings"
-		return
-	}
-	checkout := repo.LocalPath
-	git := func(dir string, args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		outb, err := cmd.Output()
-		if err != nil {
-			return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
-		}
-		return strings.TrimSpace(string(outb)), nil
-	}
-
-	logf("Fetching %s in %s", repo.URL, checkout)
-	if _, err := git(checkout, "fetch", "--quiet", "origin"); err != nil {
-		logf("Fetch failed, using the local %s: %v", repo.DefaultBranch, err)
-	}
-	baseRef := "origin/" + repo.DefaultBranch
-	if _, err := git(checkout, "rev-parse", "--verify", "--quiet", baseRef+"^{commit}"); err != nil {
-		baseRef = repo.DefaultBranch
-	}
-	base, err := git(checkout, "rev-parse", "--verify", baseRef+"^{commit}")
-	if err != nil {
-		res.Error = "no base commit: " + err.Error()
-		return
-	}
-	branch := BranchName(j.ID, j.SpecTitle)
-	wt := filepath.Join(o.WorktreeRoot, fmt.Sprintf("p%d-%s", j.ProjectID, repo.Name), fmt.Sprintf("job-%d", j.ID))
-	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
-		res.Error = err.Error()
-		return
-	}
-	if _, err := git(checkout, "worktree", "add", "--quiet", "-b", branch, wt, base); err != nil {
-		res.Error = err.Error()
-		return
-	}
-	o.store.SetJobWorkspace(context.Background(), j.ID, branch, wt, base)
-	logf("Worktree %s on branch %s from %s (%s)", wt, branch, baseRef, base[:min(12, len(base))])
-
-	logf("Starting coding agent (%s)", agent.Model)
-	result, runErr := o.claude(ctx, agent, wt, prompt, logf)
-	reply, in, out, res.CostUSD, res.Summary = result.Result, result.Usage.InputTokens, result.Usage.OutputTokens, result.CostUSD, result.Result
-
-	// Keep whatever the agent left uncommitted, so nothing is lost.
-	if status, err := git(wt, "status", "--porcelain"); err == nil && status != "" {
-		logf("The agent left uncommitted changes; committing them")
-		if _, err := git(wt, "add", "-A"); err == nil {
-			if _, err := git(wt, "commit", "--quiet", "-m", "Uncommitted changes left by the coding agent"); err != nil {
-				logf("Commit failed: %v", err)
-			}
-		}
-	}
-	if head, err := git(wt, "rev-parse", "HEAD"); err == nil {
-		res.HeadCommit = head
-	}
-	if n, err := git(wt, "rev-list", "--count", base+"..HEAD"); err == nil {
-		res.Commits, _ = strconv.Atoi(n)
-	}
-	if res.Commits > 0 {
-		res.Diffstat, _ = git(wt, "diff", "--stat", base, "HEAD")
-	}
-
-	switch {
-	case runErr != nil:
-		res.Error = runErr.Error()
-	case result.IsError:
-		res.Error = "the agent reported an error: " + result.Result
-	case res.Commits == 0:
-		res.Error = "the agent made no commits"
-	default:
-		res.Status = store.JobDone
-	}
-}
-
-// BranchName is the job's branch: shipwerk/job-<id>-<spec title slug>.
-func BranchName(jobID int64, title string) string {
-	s := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(title), "-"), "-")
-	if len(s) > 40 {
-		s = strings.TrimRight(s[:40], "-")
-	}
-	if s == "" {
-		return fmt.Sprintf("shipwerk/job-%d", jobID)
-	}
-	return fmt.Sprintf("shipwerk/job-%d-%s", jobID, s)
-}
-
-var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
-
-// cliResult is the final "result" event of claude --output-format stream-json.
-type cliResult struct {
-	IsError  bool    `json:"is_error"`
-	Result   string  `json:"result"`
-	NumTurns int     `json:"num_turns"`
-	CostUSD  float64 `json:"total_cost_usd"`
-	Usage    struct {
-		InputTokens  int `json:"input_tokens"`
-		OutputTokens int `json:"output_tokens"`
-	} `json:"usage"`
-}
-
-// claude runs the Claude Code CLI headlessly in the worktree and turns its
-// event stream into log lines.
-func (o *Orchestrator) claude(ctx context.Context, agent store.Agent, dir, prompt string, logf func(string, ...any)) (cliResult, error) {
-	args := []string{"-p",
-		"--output-format", "stream-json", "--verbose",
-		"--model", agent.Model,
-		// Keep Claude Code's own system prompt (it teaches tool use) and add ours.
-		"--append-system-prompt", agent.SystemPrompt,
-		"--permission-mode", "dontAsk",
-		"--allowedTools", AllowedTools,
-		// Only the repository's own settings and CLAUDE.md; no user MCP servers.
-		"--setting-sources", "project",
-		"--strict-mcp-config",
-		"--no-session-persistence",
-	}
-	cmd := exec.CommandContext(ctx, o.Claude, args...)
-	cmd.Dir = dir
-	cmd.Stdin = strings.NewReader(prompt)
-	cmd.WaitDelay = 10 * time.Second
-	killGroup(cmd) // so cancelling also stops commands the agent started
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return cliResult{}, err
-	}
-	if err := cmd.Start(); err != nil {
-		return cliResult{}, fmt.Errorf("starting %s: %w", o.Claude, err)
-	}
-
-	var result cliResult
-	gotResult := false
-	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
-	for sc.Scan() {
-		var ev event
-		if json.Unmarshal(sc.Bytes(), &ev) != nil {
-			continue
-		}
-		switch ev.Type {
-		case "assistant":
-			for _, c := range ev.Message.Content {
-				switch c.Type {
-				case "text":
-					if t := strings.TrimSpace(c.Text); t != "" {
-						logf("💬 %s", clip(t, 600))
-					}
-				case "tool_use":
-					logf("▶ %s %s", c.Name, toolSummary(c.Input))
-				}
-			}
-		case "user":
-			for _, c := range ev.Message.Content {
-				if c.Type == "tool_result" && c.IsError {
-					logf("✗ tool error: %s", clip(contentText(c.Content), 300))
-				}
-			}
-		case "result":
-			gotResult = json.Unmarshal(sc.Bytes(), &result) == nil
-			logf("Agent finished: %d turns, $%.2f", result.NumTurns, result.CostUSD)
-		}
-	}
-	waitErr := cmd.Wait()
 	if ctx.Err() != nil {
-		return result, ctx.Err()
-	}
-	if !gotResult {
-		msg := strings.TrimSpace(stderr.String())
-		if waitErr != nil {
-			return result, fmt.Errorf("claude: %v: %s", waitErr, clip(msg, 500))
-		}
-		return result, fmt.Errorf("claude ended without a result: %s", clip(msg, 500))
-	}
-	return result, nil
-}
-
-type event struct {
-	Type    string `json:"type"`
-	Message struct {
-		Content []struct {
-			Type    string          `json:"type"`
-			Text    string          `json:"text"`
-			Name    string          `json:"name"`
-			Input   json.RawMessage `json:"input"`
-			IsError bool            `json:"is_error"`
-			Content json.RawMessage `json:"content"`
-		} `json:"content"`
-	} `json:"message"`
-}
-
-// toolSummary picks the telling argument of a tool call.
-func toolSummary(raw json.RawMessage) string {
-	var in map[string]any
-	if json.Unmarshal(raw, &in) != nil {
-		return ""
-	}
-	for _, k := range []string{"command", "file_path", "pattern", "path"} {
-		if v, ok := in[k].(string); ok {
-			return clip(v, 200)
+		switch {
+		case o.isStopping():
+			out = later(j, 0, "")
+			out.kind, out.message = "restart", "The server stopped during this step; it runs again after the next start."
+		case ctx.Err() == context.DeadlineExceeded:
+			out = fail(j, fmt.Sprintf("stage %s timed out after %s", j.Stage, o.Timeout))
+		default:
+			// Cancelled by a person: the job is cancelled already, or its
+			// agent run was stopped, which cancels the job here.
+			o.store.CancelJob(bg, j.ProjectID, j.ID, o.systemActor(bg))
+			return
 		}
 	}
-	return ""
+	if out.actorID == 0 {
+		out.actorID = o.systemActor(bg)
+	}
+	end := store.StepEnd{Status: out.status, Stage: out.stage, Reason: out.reason,
+		Kind: out.kind, Message: out.message, Attempts: out.attempts}
+	if out.delay > 0 {
+		end.Next = o.Now().Add(out.delay)
+	}
+	if out.stage != j.Stage {
+		end.Attempts = 0
+	}
+	if _, err := o.store.EndStep(bg, j.ID, out.actorID, end); err != nil {
+		log.Printf("orchestrator: job %d: %v", j.ID, err)
+	}
+	if out.message != "" {
+		s.logf("%s: %s", out.kind, out.message)
+	}
 }
 
-func contentText(raw json.RawMessage) string {
-	var s string
-	if json.Unmarshal(raw, &s) == nil {
-		return s
+// systemActor is the actor of automatic steps no agent did.
+func (o *Orchestrator) systemActor(ctx context.Context) int64 {
+	a, err := o.store.ActorByName(ctx, "shipwerk")
+	if err != nil {
+		log.Printf("orchestrator: system actor: %v", err)
+		return 1
 	}
-	var parts []struct {
-		Text string `json:"text"`
-	}
-	json.Unmarshal(raw, &parts)
-	var b strings.Builder
-	for _, p := range parts {
-		b.WriteString(p.Text)
-	}
-	return b.String()
+	return a.ID
 }
 
-func clip(s string, n int) string {
-	r := []rune(strings.Join(strings.Fields(s), " "))
-	if len(r) <= n {
-		return string(r)
+// Actions people take on a job.
+const (
+	ActRetry          = "retry"           // run the current stage again
+	ActAcceptReview   = "accept_review"   // continue after the review, whatever its verdict
+	ActSendBack       = "send_back"       // back to the coding agent with a note
+	ActConfirmPublish = "confirm_publish" // push and open the pull request
+	ActSkipCI         = "skip_ci"         // continue without CI
+	ActConfirmMerge   = "confirm_merge"   // merge the pull request
+)
+
+// Actions lists what a person may do with the job now, besides Cancel.
+func Actions(j store.Job, hasReview bool) []string {
+	var out []string
+	if j.Status == store.JobWaiting {
+		switch j.Stage {
+		case store.StageImplement:
+			out = append(out, ActSendBack)
+		case store.StageReview:
+			if hasReview {
+				out = append(out, ActAcceptReview)
+			}
+			out = append(out, ActSendBack)
+		case store.StagePublish:
+			if !j.PublishConfirmed && j.PRNumber == 0 {
+				out = append(out, ActConfirmPublish)
+			}
+		case store.StageCI:
+			out = append(out, ActSkipCI)
+		case store.StageMerge:
+			if j.MergeConfirmedHead != j.HeadCommit {
+				out = append(out, ActConfirmMerge)
+			}
+		}
 	}
-	return string(r[:n]) + "…"
+	if j.CanRetry() {
+		out = append(out, ActRetry)
+	}
+	return out
+}
+
+// Act applies a person's action to a job and queues it.
+func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64, action, note string) error {
+	j, err := o.store.Job(ctx, projectID, jobID)
+	if err != nil {
+		return err
+	}
+	reviews, err := o.store.JobReviews(ctx, j.ID)
+	if err != nil {
+		return err
+	}
+	review, hasReview := latestReview(reviews, j.HeadCommit)
+	allowed := false
+	for _, a := range Actions(j, hasReview) {
+		allowed = allowed || a == action
+	}
+	if !allowed {
+		return store.ValidationError("that action isn't possible for this job now")
+	}
+	var stage, msg string
+	f := store.JobFields{}
+	switch action {
+	case ActRetry:
+		msg = "Retry."
+		if j.Stage == store.StageCI {
+			f["ci_since"] = isoTime(o.Now()) // wait for CI afresh
+			if j.FixAttempts >= j.FixLimit {
+				f["fix_limit"] = j.FixAttempts + 1
+				msg = "Retry, allowing one more automatic CI fix."
+			}
+		}
+	case ActAcceptReview:
+		stage, f["reviewed_head"] = store.StagePublish, j.HeadCommit
+		msg = "Accepted the review."
+		if review.Verdict == store.VerdictChanges {
+			msg = "Accepted the change despite the review's findings."
+		}
+	case ActSendBack:
+		body := note
+		if hasReview && j.Stage == store.StageReview {
+			body = reviewFeedback(review) + "\n\n" + note
+		}
+		if body == "" {
+			return store.ValidationError("say what the coding agent should change")
+		}
+		if err := o.store.AddFeedback(ctx, j.ID, "human", body); err != nil {
+			return err
+		}
+		stage, msg = store.StageImplement, "Sent back to the coding agent."
+		if note != "" {
+			msg += " Note: " + note
+		}
+	case ActConfirmPublish:
+		f["publish_confirmed"] = 1
+		msg = "Confirmed: push the branch and open a pull request."
+	case ActSkipCI:
+		stage, f["ci_head"], f["ci_status"] = store.StageMerge, j.HeadCommit, "skipped"
+		msg = "Continue without CI."
+	case ActConfirmMerge:
+		f["merge_confirmed_head"] = j.HeadCommit
+		msg = "Confirmed the merge."
+	}
+	if err := o.store.ResumeJob(ctx, projectID, jobID, actorID, stage, f, msg); err != nil {
+		return err
+	}
+	o.Dispatch(context.Background())
+	return nil
+}
+
+func latestReview(reviews []store.JobReview, head string) (store.JobReview, bool) {
+	for i := len(reviews) - 1; i >= 0; i-- {
+		if reviews[i].Head == head {
+			return reviews[i], true
+		}
+	}
+	return store.JobReview{}, false
+}
+
+func isoTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+func parseTime(s string) (time.Time, bool) {
+	t, err := time.Parse("2006-01-02T15:04:05.000Z", s)
+	return t, err == nil
 }

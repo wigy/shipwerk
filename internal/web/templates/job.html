@@ -1,28 +1,91 @@
 {{define "title"}}Job {{.Job.ID}} · {{.Project.Name}} · Shipwerk{{end}}
-{{define "head"}}{{if .Job.Active}}<meta http-equiv="refresh" content="5">{{end}}{{end}}
+{{define "head"}}{{if or (eq .Job.Status "queued") (eq .Job.Status "running")}}<meta http-equiv="refresh" content="5">{{end}}{{end}}
 {{define "content"}}
 <nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}/jobs">jobs</a> / {{.Job.ID}}</nav>
 <div class="bar">
   <h1>Job {{.Job.ID}}: {{.Job.SpecTitle}}</h1>
   <span class="pill pill-job-{{.Job.Status}}">{{.Job.Status}}</span>
   {{if .Job.Active}}
-  <form method="post" action="/projects/{{.Project.ID}}/jobs/{{.Job.ID}}/cancel"><button type="submit" class="reject">Cancel</button></form>
+  <form method="post" action="/projects/{{.Project.ID}}/jobs/{{.Job.ID}}/cancel" data-confirm="Cancel job {{.Job.ID}}? Retry can resume it later."><button type="submit" class="reject">Cancel</button></form>
   {{end}}
 </div>
+{{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}
+
+<ol class="stages" aria-label="Pipeline">
+  {{range .Stages}}<li class="stage stage-{{.State}}">{{.Label}}{{if eq .State "current"}}<span class="visually-hidden"> (current)</span>{{end}}</li>{{end}}
+</ol>
+
+{{if .Job.Reason}}<p class="{{if eq .Job.Status "waiting"}}warn{{else if eq .Job.Status "failed"}}err{{else}}muted{{end}}">{{.Job.Reason}}</p>{{end}}
+
+{{if .Actions}}
+<section class="card job-actions">
+  <h2>What next</h2>
+  <form method="post" action="/projects/{{.Project.ID}}/jobs/{{.Job.ID}}/actions">
+    {{if .Actions.send_back}}
+    <label for="note">Note for the coding agent {{if not .Actions.accept_review}}<span class="muted">(required to send it back)</span>{{else}}<span class="muted">(added to the review's findings)</span>{{end}}</label>
+    <textarea id="note" name="note" rows="3"></textarea>
+    {{end}}
+    <div class="actions">
+      {{if .Actions.confirm_publish}}<button type="submit" name="action" value="confirm_publish" class="approve">Push and open pull request</button>{{end}}
+      {{if .Actions.confirm_merge}}<button type="submit" name="action" value="confirm_merge" class="approve">Merge pull request</button>{{end}}
+      {{if .Actions.accept_review}}<button type="submit" name="action" value="accept_review" class="approve">Accept review and continue</button>{{end}}
+      {{if .Actions.send_back}}<button type="submit" name="action" value="send_back">Send back to coding agent</button>{{end}}
+      {{if .Actions.skip_ci}}<button type="submit" name="action" value="skip_ci" class="secondary">Continue without CI</button>{{end}}
+      {{if .Actions.retry}}<button type="submit" name="action" value="retry" class="secondary">Retry {{.Job.Stage}}</button>{{end}}
+    </div>
+  </form>
+</section>
+{{end}}
+
 <table class="facts">
-  <tr><th>Spec</th><td><a href="/projects/{{.Project.ID}}/specs/{{.Job.SpecID}}">{{.Job.SpecTitle}}</a> (module {{.Job.ModuleKey}})</td></tr>
+  <tr><th>Spec</th><td><a href="/projects/{{.Project.ID}}/specs/{{.Job.SpecID}}">{{.Job.SpecTitle}}</a> (module {{.Job.ModuleKey}}; the job keeps the text it started with)</td></tr>
   <tr><th>Repository</th><td>{{.Job.RepoName}}</td></tr>
   {{if .Job.Branch}}<tr><th>Branch</th><td><code>{{.Job.Branch}}</code></td></tr>{{end}}
   {{if .Job.Worktree}}<tr><th>Worktree</th><td><code>{{.Job.Worktree}}</code></td></tr>{{end}}
   {{if .Job.BaseCommit}}<tr><th>Commits</th><td>{{.Job.Commits}} on top of <code>{{printf "%.12s" .Job.BaseCommit}}</code>{{if .Job.HeadCommit}} → <code>{{printf "%.12s" .Job.HeadCommit}}</code>{{end}}</td></tr>{{end}}
+  {{if .Job.PRURL}}<tr><th>Pull request</th><td><a href="{{.Job.PRURL}}">#{{.Job.PRNumber}}</a> {{.Job.PRState}}</td></tr>{{end}}
+  {{if .Job.CIStatus}}<tr><th>CI</th><td>{{.Job.CIStatus}} on <code>{{printf "%.12s" .Job.CIHead}}</code>{{if .Job.FixAttempts}} · {{.Job.FixAttempts}} of {{.Job.FixLimit}} automatic fixes used{{end}}
+    {{if .Job.CIDetails}}<pre class="log small">{{.Job.CIDetails}}</pre>{{end}}</td></tr>{{end}}
+  {{if .Job.MergeCommit}}<tr><th>Merged as</th><td><code>{{printf "%.12s" .Job.MergeCommit}}</code></td></tr>{{end}}
   <tr><th>Queued</th><td>{{.Job.CreatedAt}} by {{.Job.CreatedBy}}</td></tr>
   {{if .Job.StartedAt}}<tr><th>Started</th><td>{{.Job.StartedAt}}</td></tr>{{end}}
   {{if .Job.FinishedAt}}<tr><th>Finished</th><td>{{.Job.FinishedAt}}</td></tr>{{end}}
-  {{if .Job.CostUSD}}<tr><th>Cost</th><td>${{printf "%.2f" .Job.CostUSD}} (as reported by the CLI)</td></tr>{{end}}
+  {{if .Job.CostUSD}}<tr><th>Cost</th><td>${{printf "%.2f" .Job.CostUSD}} (agent runs, as reported by the CLI)</td></tr>{{end}}
 </table>
-{{if eq .Job.Status "queued"}}<p class="muted">Waiting for a free coding agent. Raise its <a href="/settings#agent-coder">max parallel runs</a> to run more jobs at once.</p>{{end}}
-{{if .Job.Error}}<p class="err">{{.Job.Error}}</p>{{end}}
-{{if .Job.Summary}}<section class="card"><h2>Agent's summary</h2><div class="md">{{.SummaryHTML}}</div></section>{{end}}
+{{if and (eq .Job.Status "queued") .Job.Reason}}{{else if eq .Job.Status "queued"}}<p class="muted">Waiting for its turn.</p>{{end}}
+
+{{if .Job.Summary}}<section class="card"><h2>Coding agent's summary</h2><div class="md">{{.SummaryHTML}}</div></section>{{end}}
+
+{{if .Reviews}}
+<section class="card">
+  <h2>Reviews</h2>
+  {{range .Reviews}}
+  <div class="review">
+    <p><span class="pill pill-verdict-{{.Verdict}}">{{label .Verdict}}</span> on <code>{{printf "%.12s" .Head}}</code> <span class="muted small">{{.CreatedAt}}</span></p>
+    <p>{{.Summary}}</p>
+    {{if .Findings}}<ul>{{range .Findings}}<li><code>{{.File}}{{if .Line}}:{{.Line}}{{end}}</code> {{.Text}}</li>{{end}}</ul>{{end}}
+  </div>
+  {{end}}
+</section>
+{{end}}
+
 {{if .Job.Diffstat}}<section><h2>Changes</h2><pre class="log">{{.Job.Diffstat}}</pre></section>{{end}}
+
+{{if .Feedback}}
+<section>
+  <h2>Feedback to the coding agent</h2>
+  {{range .Feedback}}<details class="feedback"><summary>From {{.Source}} · {{.CreatedAt}}{{if not .Consumed}} · <strong>not used yet</strong>{{end}}</summary><pre class="log small">{{.Body}}</pre></details>{{end}}
+</section>
+{{end}}
+
+<section>
+  <h2>History</h2>
+  {{if .Events}}
+  <ol class="events">
+    {{range .Events}}<li><span class="muted small">{{.CreatedAt}} · {{.Stage}} ·</span> <strong>{{.Actor}}</strong> {{.Message}}</li>{{end}}
+  </ol>
+  {{else}}<p class="muted">Nothing yet.</p>{{end}}
+</section>
+
 <section><h2>Log</h2>{{if .Job.Log}}<pre class="log">{{.Job.Log}}</pre>{{else}}<p class="muted">Nothing yet.</p>{{end}}</section>
 {{end}}

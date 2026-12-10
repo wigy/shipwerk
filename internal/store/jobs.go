@@ -2,57 +2,115 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
+	"strings"
+	"time"
 )
 
 // Job statuses.
 const (
-	JobQueued    = "queued"
-	JobRunning   = "running"
-	JobDone      = "done"
-	JobFailed    = "failed"
-	JobCancelled = "cancelled"
+	JobQueued    = "queued"    // waits for its turn or for next_check_at
+	JobRunning   = "running"   // a stage step is in progress
+	JobWaiting   = "waiting"   // needs a person: see Reason
+	JobDone      = "done"      // merged (or, for old jobs, committed)
+	JobFailed    = "failed"    // a stage failed; Retry resumes it
+	JobCancelled = "cancelled" // a person stopped it; Retry resumes it
 )
 
-// ErrModuleBusy means the spec's module already has a queued or running job.
-var ErrModuleBusy = ValidationError("this module already has a job queued or running; one job per module at a time")
+// Job stages, in pipeline order.
+const (
+	StageImplement = "implement" // the coding agent commits on the job's branch
+	StageReview    = "review"    // the review agent checks the change against the spec
+	StagePublish   = "publish"   // push the branch and open a pull request
+	StageCI        = "ci"        // wait for the pull request's checks
+	StageMerge     = "merge"     // merge the pull request
+	StageDone      = "done"
+)
 
-// Job is a coding agent implementing one spec in its own worktree.
-type Job struct {
-	ID           int64
-	ProjectID    int64
-	SpecID       int64
-	SpecTitle    string
-	ModuleKey    string
-	RepositoryID int64
-	RepoName     string
-	RunID        int64
-	Status       string
-	Branch       string
-	Worktree     string
-	BaseCommit   string
-	HeadCommit   string
-	Commits      int
-	Diffstat     string
-	Summary      string
-	Log          string
-	Error        string
-	CostUSD      float64
-	CreatedByID  int64
-	CreatedBy    string
-	CreatedAt    string
-	StartedAt    string
-	FinishedAt   string
+// JobStages lists the stages in order.
+var JobStages = []string{StageImplement, StageReview, StagePublish, StageCI, StageMerge, StageDone}
+
+// NextStage is the stage after s.
+func NextStage(s string) string {
+	for i, x := range JobStages {
+		if x == s && i+1 < len(JobStages) {
+			return JobStages[i+1]
+		}
+	}
+	return StageDone
 }
 
-// Active reports whether the job is queued or running.
-func (j Job) Active() bool { return j.Status == JobQueued || j.Status == JobRunning }
+// ErrModuleBusy means the spec's module already has an active job.
+var ErrModuleBusy = ValidationError("this module already has an active job (queued, running or waiting); one job per module at a time")
 
-const jobColumns = `j.id, j.project_id, j.spec_id, s.title, j.module_key, COALESCE(j.repository_id, 0),
-	COALESCE(r.name, ''), COALESCE(j.run_id, 0), j.status, j.branch, j.worktree, j.base_commit,
-	j.head_commit, j.commits, j.diffstat, j.summary, j.log, j.error, j.cost_usd, j.created_by, a.name, j.created_at,
-	COALESCE(j.started_at, ''), COALESCE(j.finished_at, '')
-	FROM jobs j JOIN specs s ON s.id = j.spec_id JOIN actors a ON a.id = j.created_by
+// Job is a coding agent implementing one spec, carried through review, a
+// pull request, CI and merge.
+type Job struct {
+	ID                 int64
+	ProjectID          int64
+	SpecID             int64
+	SpecTitle          string // snapshot taken when the job was created
+	SpecBody           string
+	ModuleKey          string
+	RepositoryID       int64
+	RepoName           string
+	RunID              int64
+	Status             string
+	Stage              string
+	Reason             string
+	NextCheckAt        string
+	Attempts           int
+	Branch             string
+	Worktree           string
+	BaseCommit         string
+	HeadCommit         string
+	Commits            int
+	Diffstat           string
+	Summary            string
+	Log                string
+	Error              string
+	CostUSD            float64
+	ReviewRounds       int
+	ReviewedHead       string
+	PublishConfirmed   bool
+	PRNumber           int
+	PRURL              string
+	PRState            string
+	CIHead             string
+	CIStatus           string
+	CIDetails          string
+	CISince            string
+	FixAttempts        int
+	FixLimit           int
+	MergeConfirmedHead string
+	MergeCommit        string
+	CreatedByID        int64
+	CreatedBy          string
+	CreatedAt          string
+	StartedAt          string
+	FinishedAt         string
+}
+
+// Active reports whether the job is queued, running or waiting.
+func (j Job) Active() bool {
+	return j.Status == JobQueued || j.Status == JobRunning || j.Status == JobWaiting
+}
+
+// CanRetry reports whether Retry may resume the job at its stage.
+func (j Job) CanRetry() bool {
+	return (j.Status == JobWaiting || j.Status == JobFailed || j.Status == JobCancelled) && j.Stage != StageDone
+}
+
+const jobColumns = `j.id, j.project_id, j.spec_id, j.spec_title, j.spec_body, j.module_key, COALESCE(j.repository_id, 0),
+	COALESCE(r.name, ''), COALESCE(j.run_id, 0), j.status, j.stage, j.reason, COALESCE(j.next_check_at, ''), j.attempts,
+	j.branch, j.worktree, j.base_commit, j.head_commit, j.commits, j.diffstat, j.summary, j.log, j.error, j.cost_usd,
+	j.review_rounds, j.reviewed_head, j.publish_confirmed, j.pr_number, j.pr_url, j.pr_state,
+	j.ci_head, j.ci_status, j.ci_details, COALESCE(j.ci_since, ''), j.fix_attempts, j.fix_limit,
+	j.merge_confirmed_head, j.merge_commit,
+	j.created_by, a.name, j.created_at, COALESCE(j.started_at, ''), COALESCE(j.finished_at, '')
+	FROM jobs j JOIN actors a ON a.id = j.created_by
 	LEFT JOIN repositories r ON r.id = j.repository_id`
 
 func (s *Store) queryJobs(ctx context.Context, where string, args ...any) ([]Job, error) {
@@ -64,10 +122,13 @@ func (s *Store) queryJobs(ctx context.Context, where string, args ...any) ([]Job
 	var out []Job
 	for rows.Next() {
 		var j Job
-		if err := rows.Scan(&j.ID, &j.ProjectID, &j.SpecID, &j.SpecTitle, &j.ModuleKey, &j.RepositoryID,
-			&j.RepoName, &j.RunID, &j.Status, &j.Branch, &j.Worktree, &j.BaseCommit, &j.HeadCommit,
-			&j.Commits, &j.Diffstat, &j.Summary, &j.Log, &j.Error, &j.CostUSD, &j.CreatedByID, &j.CreatedBy, &j.CreatedAt,
-			&j.StartedAt, &j.FinishedAt); err != nil {
+		if err := rows.Scan(&j.ID, &j.ProjectID, &j.SpecID, &j.SpecTitle, &j.SpecBody, &j.ModuleKey, &j.RepositoryID,
+			&j.RepoName, &j.RunID, &j.Status, &j.Stage, &j.Reason, &j.NextCheckAt, &j.Attempts,
+			&j.Branch, &j.Worktree, &j.BaseCommit, &j.HeadCommit, &j.Commits, &j.Diffstat, &j.Summary, &j.Log, &j.Error, &j.CostUSD,
+			&j.ReviewRounds, &j.ReviewedHead, &j.PublishConfirmed, &j.PRNumber, &j.PRURL, &j.PRState,
+			&j.CIHead, &j.CIStatus, &j.CIDetails, &j.CISince, &j.FixAttempts, &j.FixLimit,
+			&j.MergeConfirmedHead, &j.MergeCommit,
+			&j.CreatedByID, &j.CreatedBy, &j.CreatedAt, &j.StartedAt, &j.FinishedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, j)
@@ -76,16 +137,17 @@ func (s *Store) queryJobs(ctx context.Context, where string, args ...any) ([]Job
 }
 
 // CreateJob queues a job for an approved spec in one of the project's
-// repositories. It fails with ErrModuleBusy if the module has an active job.
+// repositories, with a snapshot of the spec's text. It fails with
+// ErrModuleBusy if the module has an active job.
 func (s *Store) CreateJob(ctx context.Context, projectID, specID, repoID, actorID int64) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	var status, moduleKey string
-	if err := tx.QueryRowContext(ctx, `SELECT status, module_key FROM specs WHERE id = ? AND project_id = ?`,
-		specID, projectID).Scan(&status, &moduleKey); err != nil {
+	var status, moduleKey, title, body string
+	if err := tx.QueryRowContext(ctx, `SELECT status, module_key, title, body_md FROM specs WHERE id = ? AND project_id = ?`,
+		specID, projectID).Scan(&status, &moduleKey, &title, &body); err != nil {
 		return 0, notFound(err)
 	}
 	if status != SpecApproved {
@@ -99,15 +161,11 @@ func (s *Store) CreateJob(ctx context.Context, projectID, specID, repoID, actorI
 	if n == 0 {
 		return 0, ValidationError("choose one of the project's repositories")
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE project_id = ? AND module_key = ?
-		AND status IN ('queued', 'running')`, projectID, moduleKey).Scan(&n); err != nil {
+	if err := moduleFree(ctx, tx, projectID, moduleKey, 0); err != nil {
 		return 0, err
 	}
-	if n > 0 {
-		return 0, ErrModuleBusy
-	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO jobs (project_id, spec_id, module_key, repository_id, created_by)
-		VALUES (?, ?, ?, ?, ?)`, projectID, specID, moduleKey, repoID, actorID)
+	res, err := tx.ExecContext(ctx, `INSERT INTO jobs (project_id, spec_id, module_key, repository_id, created_by, spec_title, spec_body)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, projectID, specID, moduleKey, repoID, actorID, title, body)
 	if err != nil {
 		return 0, err
 	}
@@ -115,12 +173,41 @@ func (s *Store) CreateJob(ctx context.Context, projectID, specID, repoID, actorI
 	if err != nil {
 		return 0, err
 	}
+	if err := addJobEvent(ctx, tx, id, actorID, StageImplement, "queued", "Queued for the coding agent."); err != nil {
+		return 0, err
+	}
 	return id, tx.Commit()
+}
+
+// moduleFree fails with ErrModuleBusy if another job (not except) of the
+// module is active.
+func moduleFree(ctx context.Context, tx *sql.Tx, projectID int64, moduleKey string, except int64) error {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE project_id = ? AND module_key = ? AND id != ?
+		AND status IN ('queued', 'running', 'waiting')`, projectID, moduleKey, except).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return ErrModuleBusy
+	}
+	return nil
 }
 
 // Job returns one job of a project.
 func (s *Store) Job(ctx context.Context, projectID, id int64) (Job, error) {
 	js, err := s.queryJobs(ctx, `WHERE j.project_id = ? AND j.id = ?`, projectID, id)
+	if err != nil {
+		return Job{}, err
+	}
+	if len(js) == 0 {
+		return Job{}, ErrNotFound
+	}
+	return js[0], nil
+}
+
+// JobByID returns a job of any project.
+func (s *Store) JobByID(ctx context.Context, id int64) (Job, error) {
+	js, err := s.queryJobs(ctx, `WHERE j.id = ?`, id)
 	if err != nil {
 		return Job{}, err
 	}
@@ -140,15 +227,19 @@ func (s *Store) SpecJobs(ctx context.Context, projectID, specID int64) ([]Job, e
 	return s.queryJobs(ctx, `WHERE j.project_id = ? AND j.spec_id = ? ORDER BY j.id DESC`, projectID, specID)
 }
 
-// QueuedJobs returns queued jobs of all projects, oldest first.
-func (s *Store) QueuedJobs(ctx context.Context) ([]Job, error) {
-	return s.queryJobs(ctx, `WHERE j.status = 'queued' ORDER BY j.id`)
+// DueJobs returns queued jobs of all projects whose next check is due,
+// oldest first.
+func (s *Store) DueJobs(ctx context.Context, now time.Time) ([]Job, error) {
+	return s.queryJobs(ctx, `WHERE j.status = 'queued' AND (j.next_check_at IS NULL OR j.next_check_at <= ?)
+		ORDER BY j.id`, isoTime(now))
 }
 
-// StartJob marks a queued job running under an agent run.
-func (s *Store) StartJob(ctx context.Context, id, runID int64) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE jobs SET status = 'running', run_id = ?, started_at = `+isoNow+`
-		WHERE id = ? AND status = 'queued'`, runID, id)
+func isoTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+// BeginStep marks a queued job running for one stage step.
+func (s *Store) BeginStep(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE jobs SET status = 'running',
+		started_at = COALESCE(started_at, `+isoNow+`) WHERE id = ? AND status = 'queued'`, id)
 	if err != nil {
 		return err
 	}
@@ -158,11 +249,96 @@ func (s *Store) StartJob(ctx context.Context, id, runID int64) error {
 	return nil
 }
 
-// SetJobWorkspace records where a running job works.
-func (s *Store) SetJobWorkspace(ctx context.Context, id int64, branch, worktree, base string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE jobs SET branch = ?, worktree = ?, base_commit = ? WHERE id = ?`,
-		branch, worktree, base, id)
+// StepEnd is how a stage step ended.
+type StepEnd struct {
+	Status  string    // JobQueued (continue or check later), JobWaiting, JobFailed or JobDone
+	Stage   string    // the stage to continue in
+	Next    time.Time // for JobQueued: when to check again (zero: now)
+	Reason  string    // shown on the job: why it waits or fails, or what it waits for
+	Kind    string    // event kind, e.g. advance, back, later, wait, fail, done
+	Message string    // event message; empty records no event
+	// Attempts is the stage's new count of transient failures.
+	Attempts int
+}
+
+// EndStep records the end of a running step, attributed to actorID; the
+// event is recorded in the stage the step ran in. If the
+// job is no longer running (a person cancelled it meanwhile) nothing changes
+// and it returns false.
+func (s *Store) EndStep(ctx context.Context, id, actorID int64, e StepEnd) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var next any
+	if e.Status == JobQueued && !e.Next.IsZero() {
+		next = isoTime(e.Next)
+	}
+	var from string
+	if err := tx.QueryRowContext(ctx, `SELECT stage FROM jobs WHERE id = ?`, id).Scan(&from); err != nil {
+		return false, notFound(err)
+	}
+	errText := ""
+	if e.Status == JobFailed {
+		errText = e.Reason
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE jobs SET status = ?, stage = ?, reason = ?, next_check_at = ?, attempts = ?,
+		error = ?, finished_at = CASE WHEN ? IN ('done', 'failed') THEN `+isoNow+` ELSE NULL END
+		WHERE id = ? AND status = 'running'`, e.Status, e.Stage, e.Reason, next, e.Attempts, errText, e.Status, id)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	if e.Message != "" {
+		if err := addJobEvent(ctx, tx, id, actorID, from, e.Kind, e.Message); err != nil {
+			return false, err
+		}
+	}
+	return true, tx.Commit()
+}
+
+// jobFields are the columns stage steps may set with UpdateJob.
+var jobFields = map[string]bool{"run_id": true, "branch": true, "worktree": true, "base_commit": true,
+	"head_commit": true, "commits": true, "diffstat": true, "summary": true, "review_rounds": true,
+	"reviewed_head": true, "publish_confirmed": true, "pr_number": true, "pr_url": true, "pr_state": true,
+	"ci_head": true, "ci_status": true, "ci_details": true, "ci_since": true, "fix_attempts": true,
+	"fix_limit": true, "merge_confirmed_head": true, "merge_commit": true, "reason": true}
+
+// JobFields are column values for UpdateJob.
+type JobFields map[string]any
+
+// UpdateJob sets fields of a job. Only the columns stage steps own may be
+// set.
+func (s *Store) UpdateJob(ctx context.Context, id int64, f JobFields) error {
+	if len(f) == 0 {
+		return nil
+	}
+	var sets []string
+	var args []any
+	for k, v := range f {
+		if !jobFields[k] {
+			return fmt.Errorf("job field %q can't be set", k)
+		}
+		sets = append(sets, k+" = ?")
+		args = append(args, v)
+	}
+	args = append(args, id)
+	_, err := s.db.ExecContext(ctx, `UPDATE jobs SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...)
 	return err
+}
+
+// AddJobCost adds an agent run's cost to the job.
+func (s *Store) AddJobCost(ctx context.Context, id int64, usd float64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE jobs SET cost_usd = cost_usd + ? WHERE id = ?`, usd, id)
+	return err
+}
+
+// SetJobWorkspace records where a job works.
+func (s *Store) SetJobWorkspace(ctx context.Context, id int64, branch, worktree, base string) error {
+	return s.UpdateJob(ctx, id, JobFields{"branch": branch, "worktree": worktree, "base_commit": base})
 }
 
 // AppendJobLog adds lines to a job's progress log.
@@ -171,57 +347,240 @@ func (s *Store) AppendJobLog(ctx context.Context, id int64, text string) error {
 	return err
 }
 
-// JobResult is what a finished job produced.
-type JobResult struct {
-	Status     string // JobDone, JobFailed or JobCancelled
-	HeadCommit string
-	Commits    int
-	Diffstat   string
-	Summary    string
-	Error      string
-	CostUSD    float64
-}
-
-// FinishJob records a job's outcome. A cancelled job stays cancelled.
-func (s *Store) FinishJob(ctx context.Context, id int64, r JobResult) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE jobs SET
-		status = CASE WHEN status = 'cancelled' THEN status ELSE ? END,
-		head_commit = ?, commits = ?, diffstat = ?, summary = ?, error = ?, cost_usd = ?,
-		finished_at = COALESCE(finished_at, `+isoNow+`)
-		WHERE id = ?`, r.Status, r.HeadCommit, r.Commits, r.Diffstat, r.Summary, r.Error, r.CostUSD, id)
-	return err
-}
-
-// CancelJob marks a queued or running job cancelled. It reports whether the
-// job was active.
-func (s *Store) CancelJob(ctx context.Context, projectID, id int64) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE jobs SET status = 'cancelled', finished_at = `+isoNow+`
-		WHERE project_id = ? AND id = ? AND status IN ('queued', 'running')`, projectID, id)
+// CancelJob marks a queued, running or waiting job cancelled. It reports
+// whether the job was active.
+func (s *Store) CancelJob(ctx context.Context, projectID, id, actorID int64) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
-	n, err := res.RowsAffected()
-	return n > 0, err
+	defer tx.Rollback()
+	var stage string
+	if err := tx.QueryRowContext(ctx, `SELECT stage FROM jobs WHERE project_id = ? AND id = ?`, projectID, id).Scan(&stage); err != nil {
+		return false, notFound(err)
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE jobs SET status = 'cancelled', reason = '', finished_at = `+isoNow+`
+		WHERE project_id = ? AND id = ? AND status IN ('queued', 'running', 'waiting')`, projectID, id)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	if err := addJobEvent(ctx, tx, id, actorID, stage, "cancel", "Cancelled."); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
-// FailStaleJobs fails jobs left running by a previous server process. Queued
-// jobs stay queued. Call once at startup.
-func (s *Store) FailStaleJobs(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE jobs SET status = 'failed', error = 'server stopped during the job',
-		finished_at = `+isoNow+` WHERE status = 'running'`)
-	return err
-}
-
-// CompleteRun marks a running agent run done. It returns ErrRunEnded if the
-// run was stopped meanwhile.
-func (s *Store) CompleteRun(ctx context.Context, runID int64, response string, in, out int) error {
+// ResumeJob queues a waiting, failed or cancelled job again, in stage (empty:
+// its current stage), after setting fields. It refuses if another job of the
+// module became active meanwhile. message is recorded as an action of
+// actorID.
+func (s *Store) ResumeJob(ctx context.Context, projectID, id, actorID int64, stage string, f JobFields, message string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := finishRun(ctx, tx, runID, response, in, out); err != nil {
+	var status, cur, moduleKey string
+	if err := tx.QueryRowContext(ctx, `SELECT status, stage, module_key FROM jobs WHERE project_id = ? AND id = ?`,
+		projectID, id).Scan(&status, &cur, &moduleKey); err != nil {
+		return notFound(err)
+	}
+	if status != JobWaiting && status != JobFailed && status != JobCancelled {
+		return ValidationError("only a waiting, failed or cancelled job can be resumed")
+	}
+	if stage == "" {
+		stage = cur
+	}
+	if err := moduleFree(ctx, tx, projectID, moduleKey, id); err != nil {
+		return err
+	}
+	sets := []string{"status = 'queued'", "stage = ?", "reason = ''", "error = ''", "next_check_at = NULL",
+		"attempts = 0", "finished_at = NULL"}
+	args := []any{stage}
+	for k, v := range f {
+		if !jobFields[k] {
+			return fmt.Errorf("job field %q can't be set", k)
+		}
+		sets = append(sets, k+" = ?")
+		args = append(args, v)
+	}
+	args = append(args, id)
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET `+strings.Join(sets, ", ")+` WHERE id = ?`, args...); err != nil {
+		return err
+	}
+	if err := addJobEvent(ctx, tx, id, actorID, stage, "action", message); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// RequeueRunningJobs queues jobs left running by a previous server process
+// again at their stage; stage steps are safe to repeat. Call once at
+// startup.
+func (s *Store) RequeueRunningJobs(ctx context.Context, actorID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO job_events (job_id, actor_id, stage, kind, message)
+		SELECT id, ?, stage, 'restart', 'The server restarted during this step; it runs again.'
+		FROM jobs WHERE status = 'running'`, actorID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET status = 'queued', next_check_at = NULL WHERE status = 'running'`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// JobEvent is one entry of a job's history.
+type JobEvent struct {
+	Actor     string
+	Stage     string
+	Kind      string
+	Message   string
+	CreatedAt string
+}
+
+func addJobEvent(ctx context.Context, tx *sql.Tx, jobID, actorID int64, stage, kind, msg string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO job_events (job_id, actor_id, stage, kind, message) VALUES (?, ?, ?, ?, ?)`,
+		jobID, actorID, stage, kind, msg)
+	return err
+}
+
+// AddJobEvent records something that happened to a job.
+func (s *Store) AddJobEvent(ctx context.Context, jobID, actorID int64, stage, kind, msg string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO job_events (job_id, actor_id, stage, kind, message) VALUES (?, ?, ?, ?, ?)`,
+		jobID, actorID, stage, kind, msg)
+	return err
+}
+
+// JobEvents returns a job's history, oldest first.
+func (s *Store) JobEvents(ctx context.Context, jobID int64) ([]JobEvent, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT a.name, e.stage, e.kind, e.message, e.created_at
+		FROM job_events e JOIN actors a ON a.id = e.actor_id WHERE e.job_id = ? ORDER BY e.id`, jobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []JobEvent
+	for rows.Next() {
+		var e JobEvent
+		if err := rows.Scan(&e.Actor, &e.Stage, &e.Kind, &e.Message, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// Feedback is input for the coding agent's next attempt.
+type Feedback struct {
+	ID        int64
+	Source    string // review, ci, human
+	Body      string
+	CreatedAt string
+	Consumed  bool
+}
+
+// AddFeedback stores feedback for a job's next coding attempt.
+func (s *Store) AddFeedback(ctx context.Context, jobID int64, source, body string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO job_feedback (job_id, source, body) VALUES (?, ?, ?)`, jobID, source, body)
+	return err
+}
+
+// JobFeedback returns a job's feedback, oldest first; pending only returns
+// what no attempt has used yet.
+func (s *Store) JobFeedback(ctx context.Context, jobID int64, pending bool) ([]Feedback, error) {
+	q := `SELECT id, source, body, created_at, consumed_at IS NOT NULL FROM job_feedback WHERE job_id = ?`
+	if pending {
+		q += ` AND consumed_at IS NULL`
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY id`, jobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Feedback
+	for rows.Next() {
+		var f Feedback
+		if err := rows.Scan(&f.ID, &f.Source, &f.Body, &f.CreatedAt, &f.Consumed); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// ConsumeFeedback marks feedback as used by an attempt.
+func (s *Store) ConsumeFeedback(ctx context.Context, ids []int64) error {
+	for _, id := range ids {
+		if _, err := s.db.ExecContext(ctx, `UPDATE job_feedback SET consumed_at = `+isoNow+` WHERE id = ?`, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Review verdicts.
+const (
+	VerdictApprove = "approve"
+	VerdictChanges = "changes_requested"
+)
+
+// Finding is one problem a review found.
+type Finding struct {
+	File string `json:"file"`
+	Line int    `json:"line,omitempty"`
+	Text string `json:"text"`
+}
+
+// JobReview is the review agent's verdict on one head commit of a job.
+type JobReview struct {
+	ID        int64
+	JobID     int64
+	RunID     int64
+	Head      string
+	Verdict   string
+	Summary   string
+	Findings  []Finding
+	CreatedAt string
+}
+
+// AddReview stores a review.
+func (s *Store) AddReview(ctx context.Context, r JobReview) error {
+	findings, err := jsonText(r.Findings)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO job_reviews (job_id, run_id, head, verdict, summary, findings_json)
+		VALUES (?, ?, ?, ?, ?, ?)`, r.JobID, nullID(r.RunID), r.Head, r.Verdict, r.Summary, findings)
+	return err
+}
+
+// JobReviews returns a job's reviews, oldest first.
+func (s *Store) JobReviews(ctx context.Context, jobID int64) ([]JobReview, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, job_id, COALESCE(run_id, 0), head, verdict, summary, findings_json, created_at
+		FROM job_reviews WHERE job_id = ? ORDER BY id`, jobID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []JobReview
+	for rows.Next() {
+		var r JobReview
+		var findings string
+		if err := rows.Scan(&r.ID, &r.JobID, &r.RunID, &r.Head, &r.Verdict, &r.Summary, &findings, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		if err := parseJSONText(findings, &r.Findings); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

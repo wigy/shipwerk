@@ -40,7 +40,11 @@ func main() {
 	if err := st.FailStaleRuns(ctx); err != nil {
 		log.Fatal(err)
 	}
-	if err := st.FailStaleJobs(ctx); err != nil {
+	engine, err := st.ActorByName(ctx, "shipwerk")
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := st.RequeueRunningJobs(ctx, engine.ID); err != nil {
 		log.Fatal(err)
 	}
 	root := *worktrees
@@ -79,7 +83,7 @@ func main() {
 		hs.Shutdown(shutdown)
 		orch.Shutdown(shutdown)
 	}()
-	orch.Dispatch(ctx) // jobs left queued by the previous process
+	orch.Start(ctx, 5*time.Second) // also resumes jobs of the previous process
 	log.Printf("shipwerk on http://%s (acting as %s, db %s)", *addr, actor.Name, *dbPath)
 	if err := hs.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatal(err)

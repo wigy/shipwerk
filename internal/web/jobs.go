@@ -7,7 +7,9 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
+	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -113,7 +115,64 @@ func (s *Server) jobPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.render(w, "job", map[string]any{"Project": p, "Job": j, "SummaryHTML": s.renderHTML(j.Summary)})
+	s.renderJob(w, r, p, j, "", http.StatusOK)
+}
+
+// stageView is one step of the job's progress bar.
+type stageView struct {
+	Key, Label string
+	State      string // done, current, todo
+}
+
+var stageLabels = map[string]string{store.StageImplement: "Implement", store.StageReview: "Review",
+	store.StagePublish: "Pull request", store.StageCI: "CI", store.StageMerge: "Merge", store.StageDone: "Done"}
+
+func (s *Server) renderJob(w http.ResponseWriter, r *http.Request, p store.Project, j store.Job, msg string, code int) {
+	ctx := r.Context()
+	events, err := s.store.JobEvents(ctx, j.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	reviews, err := s.store.JobReviews(ctx, j.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	feedback, err := s.store.JobFeedback(ctx, j.ID, false)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	hasReview := false
+	for _, rv := range reviews {
+		hasReview = hasReview || rv.Head == j.HeadCommit
+	}
+	actions := map[string]bool{}
+	for _, a := range orchestrator.Actions(j, hasReview) {
+		actions[a] = true
+	}
+	var stages []stageView
+	state := "done"
+	for _, st := range store.JobStages {
+		v := stageView{Key: st, Label: stageLabels[st]}
+		switch {
+		case st == j.Stage && st == store.StageDone:
+			v.State = "done"
+		case st == j.Stage:
+			v.State, state = "current", "todo"
+		default:
+			v.State = state
+		}
+		stages = append(stages, v)
+	}
+	// Newest reviews first.
+	for i, k := 0, len(reviews)-1; i < k; i, k = i+1, k-1 {
+		reviews[i], reviews[k] = reviews[k], reviews[i]
+	}
+	s.renderStatus(w, code, "job", map[string]any{"Project": p, "Job": j, "SummaryHTML": s.renderHTML(j.Summary),
+		"Events": events, "Reviews": reviews, "Feedback": feedback, "Actions": actions, "Stages": stages,
+		"Message": msg})
 }
 
 func (s *Server) jobsPage(w http.ResponseWriter, r *http.Request) {
@@ -126,7 +185,7 @@ func (s *Server) jobsPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "jobs", map[string]any{"Project": p, "Jobs": jobs})
+	s.render(w, "jobs", map[string]any{"Project": p, "Jobs": jobs, "StageLabels": stageLabels})
 }
 
 func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) {
@@ -135,10 +194,34 @@ func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.opts.Orchestrator != nil {
-		if _, err := s.opts.Orchestrator.Cancel(r.Context(), p.ID, j.ID); err != nil {
+		if _, err := s.opts.Orchestrator.Cancel(r.Context(), p.ID, j.ID, s.actor.ID); err != nil {
 			s.fail(w, err)
 			return
 		}
+	}
+	http.Redirect(w, r, jobURL(p.ID, j.ID), http.StatusSeeOther)
+}
+
+// jobAction applies a person's action to a job (form: action, note).
+func (s *Server) jobAction(w http.ResponseWriter, r *http.Request) {
+	p, j, ok := s.loadJob(w, r)
+	if !ok {
+		return
+	}
+	if s.opts.Orchestrator == nil {
+		http.Error(w, "jobs are not enabled on this server", http.StatusServiceUnavailable)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	note := strings.TrimSpace(strings.ReplaceAll(r.PostFormValue("note"), "\r\n", "\n"))
+	err := s.opts.Orchestrator.Act(r.Context(), p.ID, j.ID, s.actor.ID, r.PostFormValue("action"), note)
+	if isUserError(err) {
+		s.renderJob(w, r, p, j, err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
 	}
 	http.Redirect(w, r, jobURL(p.ID, j.ID), http.StatusSeeOther)
 }

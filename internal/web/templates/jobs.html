@@ -2,15 +2,15 @@
 {{define "content"}}
 <nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / jobs</nav>
 <h1>Jobs</h1>
-<p class="muted">Coding agents implementing approved <a href="/projects/{{.Project.ID}}/specs">specs</a>, each in its own worktree and branch. One job per module at a time.</p>
+<p class="muted">Each job carries one approved <a href="/projects/{{.Project.ID}}/specs">spec</a> through implementation, review, a pull request, CI and merge. One job per module at a time.</p>
 {{if .Jobs}}
 <ul class="list">
   {{range .Jobs}}
   <li>
     <a href="/projects/{{.ProjectID}}/jobs/{{.ID}}"><strong>Job {{.ID}}: {{.SpecTitle}}</strong></a>
     <span class="pill pill-job-{{.Status}}">{{.Status}}</span>
-    <span class="muted small">· module {{.ModuleKey}} · {{.CreatedAt}}{{if .Commits}} · {{.Commits}} commit(s) on <code>{{.Branch}}</code>{{end}}</span>
-    {{if .Error}}<div class="err small">{{.Error}}</div>{{end}}
+    <span class="muted small">· {{index $.StageLabels .Stage}} · module {{.ModuleKey}} · {{.CreatedAt}}{{if .PRURL}} · <a href="{{.PRURL}}">PR #{{.PRNumber}}</a>{{end}}</span>
+    {{if .Reason}}<div class="{{if eq .Status "waiting"}}warn{{else if eq .Status "failed"}}err{{else}}muted{{end}} small">{{.Reason}}</div>{{end}}
   </li>
   {{end}}
 </ul>

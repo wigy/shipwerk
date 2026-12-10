@@ -115,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}/jobs", s.jobsPage)
 	mux.HandleFunc("GET /projects/{id}/jobs/{job}", s.jobPage)
 	mux.HandleFunc("POST /projects/{id}/jobs/{job}/cancel", s.cancelJob)
+	mux.HandleFunc("POST /projects/{id}/jobs/{job}/actions", s.jobAction)
 	s.itemRoutes(mux)
 	mux.HandleFunc("GET /projects/{id}/settings", s.projectSettings)
 	mux.HandleFunc("POST /projects/{id}/repositories", s.addRepository)
