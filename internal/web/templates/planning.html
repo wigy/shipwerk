@@ -1,0 +1,104 @@
+{{define "title"}}Planning · {{.Project.Name}} · Shipwerk{{end}}
+{{define "content"}}
+<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / planning</nav>
+<div class="planning"{{if .Running}} data-poll-url="/projects/{{.Project.ID}}/planning/status"{{end}}>
+  <section class="diagram-pane">
+    <div class="bar">
+      <h1>Planning</h1>
+      <span class="muted">{{len .Modules}} modules · agent: {{.Agent.Name}} ({{.Agent.Model}})</span>
+      <form method="post" action="/projects/{{.Project.ID}}/planning/runs">
+        <button type="submit" {{if .Running}}disabled{{end}}>
+          {{if .Running}}Agent is working…{{else if .Modules}}Continue planning{{else}}Launch planning{{end}}
+        </button>
+      </form>
+    </div>
+    {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+    {{with .Runs}}{{with index . 0}}{{if eq .Status "failed"}}<p class="err">Last run failed: {{.Error}}</p>{{end}}{{end}}{{end}}
+
+    {{if .Modules}}
+    <div class="diagram">
+      <svg width="{{.Diagram.Width}}" height="{{.Diagram.Height}}" viewBox="0 0 {{.Diagram.Width}} {{.Diagram.Height}}" role="img" aria-label="Module diagram">
+        <defs>
+          <marker id="arrow-open" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M1 1 L11 6 L1 11" fill="none" stroke="#475569" stroke-width="1.5"/></marker>
+          <marker id="triangle" viewBox="0 0 14 14" refX="13" refY="7" markerWidth="14" markerHeight="14" orient="auto-start-reverse"><path d="M1 1 L13 7 L1 13 Z" fill="#fff" stroke="#475569" stroke-width="1.5"/></marker>
+          <marker id="diamond" viewBox="0 0 18 12" refX="1" refY="6" markerWidth="18" markerHeight="12" orient="auto-start-reverse"><path d="M1 6 L9 1 L17 6 L9 11 Z" fill="#475569"/></marker>
+        </defs>
+        {{range .Diagram.Edges}}
+        <path class="edge" d="{{.Path}}" fill="none" {{if .Dashed}}stroke-dasharray="6 4"{{end}}
+              {{if .MarkerStart}}marker-start="{{.MarkerStart}}"{{end}} {{if .MarkerEnd}}marker-end="{{.MarkerEnd}}"{{end}}><title>{{.From}} {{.Kind}} {{.To}}{{if .Label}}: {{.Label}}{{end}}</title></path>
+        {{end}}
+        {{range .Diagram.Edges}}{{if .LabelVisible}}
+        <text class="edge-label" x="{{.LabelX}}" y="{{.LabelY}}" text-anchor="middle">{{.Label}}</text>
+        {{end}}{{end}}
+        {{range .Diagram.Boxes}}
+        <a href="#m-{{.Key}}" class="box" data-key="{{.Key}}">
+          <rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" rx="4"/>
+          <line x1="{{.X}}" y1="{{add .Y 30}}" x2="{{add .X .W}}" y2="{{add .Y 30}}"/>
+          <text class="box-title" x="{{add .X (half .W)}}" y="{{add .Y 20}}" text-anchor="middle">{{.Title}}</text>
+          {{$b := .}}{{range $i, $l := .Lines}}
+          <text class="box-line" x="{{add $b.X 10}}" y="{{add $b.Y (add 52 (mul $i 16))}}">{{$l}}</text>
+          {{end}}
+        </a>
+        {{end}}
+      </svg>
+    </div>
+    <p class="legend muted">
+      <svg width="40" height="10"><line x1="0" y1="5" x2="32" y2="5" stroke="#475569"/><path d="M28 1 L36 5 L28 9" fill="none" stroke="#475569"/></svg> uses
+      <svg width="40" height="10"><line x1="0" y1="5" x2="32" y2="5" stroke="#475569" stroke-dasharray="4 3"/><path d="M28 1 L36 5 L28 9" fill="none" stroke="#475569"/></svg> depends on
+      <svg width="40" height="10"><path d="M0 5 L6 1 L12 5 L6 9 Z" fill="#475569"/><line x1="12" y1="5" x2="38" y2="5" stroke="#475569"/></svg> contains
+      <svg width="40" height="10"><line x1="0" y1="5" x2="28" y2="5" stroke="#475569"/><path d="M28 1 L37 5 L28 9 Z" fill="#fff" stroke="#475569"/></svg> extends
+      · click a module for its full description
+    </p>
+    {{else if not .Running}}
+    <p class="empty muted">No plan yet. <strong>Launch planning</strong> to have the agent turn the
+      <a href="/projects/{{.Project.ID}}/docs/vision">vision</a> into modules.</p>
+    {{end}}
+    {{if .Running}}<p class="working">The agent is working on the plan. This page refreshes when it is done.</p>{{end}}
+
+    <h2>Runs</h2>
+    {{range .Runs}}
+    <details class="rev">
+      <summary>#{{.ID}} · <span class="status-{{.Status}}">{{.Status}}</span> · {{.Model}} · started {{.StartedAt}} by {{.StartedBy}}{{if .FinishedAt}} · {{.InputTokens}} in / {{.OutputTokens}} out tokens{{end}}</summary>
+      {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+      <h4>Prompt</h4><pre>{{.Request}}</pre>
+      {{if .Response}}<h4>Reply</h4><pre>{{.Response}}</pre>{{end}}
+    </details>
+    {{else}}<p class="muted">No runs yet.</p>{{end}}
+  </section>
+
+  <aside class="side-pane">
+    {{range .Modules}}
+    <section class="module-detail card" id="m-{{.Key}}">
+      <div class="bar"><h2>{{.Title}}</h2><a href="#" class="close" aria-label="Close">×</a></div>
+      <p class="muted">{{.Summary}}</p>
+      <article class="md">{{.HTML}}</article>
+      <p class="muted small">updated {{.UpdatedAt}} by {{.UpdatedBy}}</p>
+    </section>
+    {{end}}
+
+    <h2>Questions {{with .Open}}<span class="badge">{{len .}} open</span>{{end}}</h2>
+    {{if or .Open .Answered}}
+      {{if .Open}}<p class="muted small">Answers save automatically. When you're done, press <strong>Continue planning</strong>.</p>{{end}}
+      {{range .Open}}{{template "question" .}}{{end}}
+      {{if .Answered}}
+      <details class="answered">
+        <summary>{{len .Answered}} answered</summary>
+        {{range .Answered}}{{template "question" .}}{{end}}
+      </details>
+      {{end}}
+    {{else}}
+      <p class="muted">The agent has no questions{{if not .Modules}} yet{{end}}.</p>
+    {{end}}
+  </aside>
+</div>
+{{end}}
+
+{{define "question"}}
+<div class="question card">
+  <p><strong>{{.Question}}</strong></p>
+  {{if .Reason}}<p class="muted small">{{.Reason}}</p>{{end}}
+  <textarea rows="3" placeholder="Your answer…" data-autosave-url="/projects/{{.ProjectID}}/planning/questions/{{.ID}}"
+            data-status="qs-{{.ID}}">{{.Answer}}</textarea>
+  <p class="small muted">asked by {{.AskedBy}}{{if .AnsweredBy}} · answered by {{.AnsweredBy}}{{end}} <span id="qs-{{.ID}}"></span></p>
+</div>
+{{end}}

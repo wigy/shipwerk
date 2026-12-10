@@ -1,0 +1,209 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"html/template"
+	"io"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/wigy/shipwerk/internal/planner"
+	"github.com/wigy/shipwerk/internal/store"
+)
+
+// runTimeout bounds one background planning run, retries included.
+const runTimeout = 20 * time.Minute
+
+type moduleView struct {
+	store.Module
+	HTML template.HTML
+}
+
+func (s *Server) planning(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	s.renderPlanning(w, r, p, "")
+}
+
+func (s *Server) renderPlanning(w http.ResponseWriter, r *http.Request, p store.Project, errMsg string) {
+	ctx := r.Context()
+	mods, err := s.store.Modules(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	rels, err := s.store.Relations(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	qs, err := s.store.Questions(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	runs, err := s.store.Runs(ctx, p.ID, 10)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	agent, err := s.store.Agent(ctx, planner.AgentKey)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	views := make([]moduleView, len(mods))
+	for i, m := range mods {
+		views[i] = moduleView{Module: m, HTML: s.renderHTML(m.BodyMD)}
+	}
+	// Unanswered questions first, newest first within each group.
+	var open, answered []store.Question
+	for i := len(qs) - 1; i >= 0; i-- {
+		if strings.TrimSpace(qs[i].Answer) == "" {
+			open = append(open, qs[i])
+		} else {
+			answered = append(answered, qs[i])
+		}
+	}
+	running := len(runs) > 0 && runs[0].Status == "running"
+	s.render(w, "planning", map[string]any{
+		"Project":  p,
+		"Agent":    agent,
+		"Diagram":  layoutDiagram(mods, rels),
+		"Modules":  views,
+		"Open":     open,
+		"Answered": answered,
+		"Runs":     runs,
+		"Running":  running,
+		"Error":    errMsg,
+	})
+}
+
+// startPlanning records a run and executes it in the background.
+func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	c, err := s.store.ContextByName(ctx, "vision")
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	vision, err := s.store.Document(ctx, p.ID, c)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && strings.TrimSpace(vision.BodyMD) == "") {
+		s.renderPlanning(w, r, p, "Write the project's vision first: planning starts from it.")
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	agent, err := s.store.Agent(ctx, planner.AgentKey)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	client, err := s.client(agent.Provider)
+	if err != nil {
+		s.renderPlanning(w, r, p, "Agent provider: "+err.Error())
+		return
+	}
+	mods, err := s.store.Modules(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	rels, err := s.store.Relations(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	qs, err := s.store.Questions(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	prompt := planner.Prompt(planner.Input{Vision: vision.BodyMD, Modules: mods, Relations: rels, Questions: qs})
+	runID, err := s.store.StartRun(ctx, p.ID, agent, s.actor.ID, prompt)
+	if errors.Is(err, store.ErrRunActive) {
+		http.Redirect(w, r, planningURL(p.ID), http.StatusSeeOther)
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+		defer cancel()
+		if err := planner.Run(ctx, s.store, client, agent, p.ID, runID, prompt); err != nil {
+			log.Printf("planning run %d (project %d): %v", runID, p.ID, err)
+		}
+	}()
+	http.Redirect(w, r, planningURL(p.ID), http.StatusSeeOther)
+}
+
+// planningStatus lets the page poll for the end of a run.
+func (s *Server) planningStatus(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	runs, err := s.store.Runs(r.Context(), p.ID, 1)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	st := struct {
+		Running bool   `json:"running"`
+		RunID   int64  `json:"run_id"`
+		Status  string `json:"status"`
+	}{}
+	if len(runs) > 0 {
+		st.Running, st.RunID, st.Status = runs[0].Status == "running", runs[0].ID, runs[0].Status
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(st)
+}
+
+// answerQuestion autosaves an answer (raw text body).
+func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	qid, err := strconv.ParseInt(r.PathValue("qid"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err != nil {
+		http.Error(w, "too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	answer := strings.TrimSpace(strings.ReplaceAll(string(body), "\r\n", "\n"))
+	err = s.store.AnswerQuestion(r.Context(), p.ID, qid, answer, s.actor.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func planningURL(projectID int64) string {
+	return "/projects/" + strconv.FormatInt(projectID, 10) + "/planning"
+}

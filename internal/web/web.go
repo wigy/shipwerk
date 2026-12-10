@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"embed"
 	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"log"
@@ -16,6 +17,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 
+	"github.com/wigy/shipwerk/internal/planner"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -53,8 +55,14 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		// Raw HTML in Markdown is escaped (goldmark's default, no WithUnsafe).
 		md: goldmark.New(goldmark.WithExtensions(extension.GFM)),
 	}
-	funcs := template.FuncMap{"markdown": srv.renderHTML}
-	for _, page := range []string{"projects", "project", "document", "history", "settings"} {
+	funcs := template.FuncMap{
+		"markdown": srv.renderHTML,
+		// Arithmetic for SVG coordinates.
+		"add":  func(a, b any) float64 { return num(a) + num(b) },
+		"mul":  func(a, b any) float64 { return num(a) * num(b) },
+		"half": func(a any) float64 { return num(a) / 2 },
+	}
+	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
@@ -73,6 +81,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}/docs/{context}", s.document)
 	mux.HandleFunc("PUT /projects/{id}/docs/{context}", s.saveDocument)
 	mux.HandleFunc("GET /projects/{id}/docs/{context}/history", s.history)
+	mux.HandleFunc("GET /projects/{id}/planning", s.planning)
+	mux.HandleFunc("POST /projects/{id}/planning/runs", s.startPlanning)
+	mux.HandleFunc("GET /projects/{id}/planning/status", s.planningStatus)
+	mux.HandleFunc("PUT /projects/{id}/planning/questions/{qid}", s.answerQuestion)
 	mux.HandleFunc("GET /settings", s.settings)
 	mux.HandleFunc("POST /settings/agents/{key}", s.saveAgent)
 	mux.HandleFunc("POST /settings/agents/{key}/test", s.testAgent)
@@ -134,7 +146,12 @@ func (s *Server) project(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, row{Context: c, Doc: &d})
 		}
 	}
-	s.render(w, "project", map[string]any{"Project": p, "Rows": rows})
+	agent, err := s.store.Agent(r.Context(), planner.AgentKey)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "project", map[string]any{"Project": p, "Rows": rows, "Agent": agent})
 }
 
 func (s *Server) document(w http.ResponseWriter, r *http.Request) {
@@ -247,4 +264,16 @@ func (s *Server) render(w http.ResponseWriter, page string, data map[string]any)
 func (s *Server) fail(w http.ResponseWriter, err error) {
 	log.Printf("error: %v", err)
 	http.Error(w, "internal error", http.StatusInternalServerError)
+}
+
+func num(v any) float64 {
+	switch n := v.(type) {
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	case float64:
+		return n
+	}
+	panic(fmt.Sprintf("num: unsupported %T", v))
 }

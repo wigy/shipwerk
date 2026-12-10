@@ -1,0 +1,201 @@
+package planner
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/wigy/shipwerk/internal/llm"
+	"github.com/wigy/shipwerk/internal/store"
+)
+
+const goodReply = "```json\n" + `{
+  "modules": [
+    {"key": "Web UI", "title": "Web UI", "summary": "Pages.", "description": "# UI"},
+    {"key": "store", "title": "Store", "summary": "Persistence.", "description": "SQLite"}
+  ],
+  "relations": [
+    {"from": "web-ui", "to": "store", "kind": "depends_on", "label": "reads"},
+    {"from": "web-ui", "to": "store", "kind": "depends_on"},
+    {"from": "web-ui", "to": "ghost", "kind": "uses"},
+    {"from": "store", "to": "store", "kind": "uses"},
+    {"from": "store", "to": "web-ui", "kind": "weird"}
+  ],
+  "questions": [{"question": "Which database?", "reason": "Affects store"}, {"question": "  "}]
+}` + "\n```"
+
+func TestParse(t *testing.T) {
+	p, err := Parse(goodReply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Modules) != 2 || p.Modules[0].Key != "web-ui" || p.Modules[1].BodyMD != "SQLite" {
+		t.Fatalf("modules: %+v", p.Modules)
+	}
+	want := []store.Relation{
+		{From: "web-ui", To: "store", Kind: "depends_on", Label: "reads"},
+		{From: "store", To: "web-ui", Kind: "uses"},
+	}
+	if len(p.Relations) != len(want) {
+		t.Fatalf("relations: %+v", p.Relations)
+	}
+	for i := range want {
+		if p.Relations[i] != want[i] {
+			t.Errorf("relation %d: %+v, want %+v", i, p.Relations[i], want[i])
+		}
+	}
+	if len(p.Questions) != 1 || p.Questions[0].Reason != "Affects store" {
+		t.Fatalf("questions: %+v", p.Questions)
+	}
+}
+
+func TestParseErrors(t *testing.T) {
+	for name, in := range map[string]string{
+		"no json":    "I need more info",
+		"bad json":   "{modules: }",
+		"no modules": `{"modules": []}`,
+		"duplicate":  `{"modules": [{"key":"a","title":"A"},{"key":"A","title":"B"}]}`,
+		"no title":   `{"modules": [{"key":"a"}]}`,
+	} {
+		if _, err := Parse(in); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}
+
+func TestPrompt(t *testing.T) {
+	p := Prompt(Input{
+		Vision:  "Build X",
+		Modules: []store.Module{{Key: "a", Title: "A"}},
+		Questions: []store.Question{
+			{Question: "Q1?", Answer: "yes", AnsweredBy: "wigy"},
+			{Question: "Q2?"},
+		},
+	})
+	for _, want := range []string{"# Vision\n\nBuild X", `"key": "a"`, "Q: Q1?\nA (wigy): yes", "- Q2?", "complete updated plan"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt missing %q:\n%s", want, p)
+		}
+	}
+}
+
+// fakeModel serves Messages API replies in order.
+func fakeModel(t *testing.T, replies ...string) (*llm.Client, *atomic.Int32) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req llm.Request
+		json.NewDecoder(r.Body).Decode(&req)
+		if !strings.Contains(req.System, "## Output format") {
+			t.Errorf("system prompt lacks the output contract")
+		}
+		i := int(calls.Add(1)) - 1
+		json.NewEncoder(w).Encode(llm.Response{Type: "message", Role: "assistant",
+			Content: []llm.ContentBlock{{Type: "text", Text: replies[min(i, len(replies)-1)]}},
+			Usage:   llm.Usage{InputTokens: 10, OutputTokens: 5}})
+	}))
+	t.Cleanup(srv.Close)
+	return &llm.Client{BaseURL: srv.URL}, &calls
+}
+
+func setup(t *testing.T) (*store.Store, store.Agent, int64) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	agent, err := st.Agent(ctx, AgentKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wigy, _ := st.ActorByName(ctx, "wigy")
+	return st, agent, wigy.ID
+}
+
+func TestRunAppliesPlanAndRetriesBadReply(t *testing.T) {
+	ctx := context.Background()
+	st, agent, wigy := setup(t)
+	client, calls := fakeModel(t, "Sorry, here you go:", goodReply)
+
+	runID, err := st.StartRun(ctx, 1, agent, wigy, "prompt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.StartRun(ctx, 1, agent, wigy, "prompt"); err != store.ErrRunActive {
+		t.Fatalf("second run: %v", err)
+	}
+	if err := Run(ctx, st, client, agent, 1, runID, "prompt"); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("calls = %d, want 2 (one retry)", calls.Load())
+	}
+	mods, _ := st.Modules(ctx, 1)
+	rels, _ := st.Relations(ctx, 1)
+	qs, _ := st.Questions(ctx, 1)
+	if len(mods) != 2 || mods[0].UpdatedBy != "vision-to-plan" || len(rels) != 2 || len(qs) != 1 || qs[0].AskedBy != "vision-to-plan" {
+		t.Fatalf("plan: %+v %+v %+v", mods, rels, qs)
+	}
+	runs, _ := st.Runs(ctx, 1, 1)
+	if runs[0].Status != "done" || runs[0].InputTokens != 20 || runs[0].StartedBy != "wigy" {
+		t.Fatalf("run: %+v", runs[0])
+	}
+
+	// Re-planning keeps module identity by key and removes dropped modules.
+	client2, _ := fakeModel(t, `{"modules":[{"key":"store","title":"Storage","summary":"s"}],"relations":[],"questions":[]}`)
+	runID, _ = st.StartRun(ctx, 1, agent, wigy, "p2")
+	if err := Run(ctx, st, client2, agent, 1, runID, "p2"); err != nil {
+		t.Fatal(err)
+	}
+	mods2, _ := st.Modules(ctx, 1)
+	if len(mods2) != 1 || mods2[0].ID != mods[1].ID || mods2[0].Title != "Storage" {
+		t.Fatalf("replanned: %+v (before %+v)", mods2, mods)
+	}
+	if rels, _ := st.Relations(ctx, 1); len(rels) != 0 {
+		t.Fatalf("relations not replaced: %+v", rels)
+	}
+}
+
+func TestRunFailureIsRecorded(t *testing.T) {
+	ctx := context.Background()
+	st, agent, wigy := setup(t)
+	client, _ := fakeModel(t, "no json at all")
+	runID, _ := st.StartRun(ctx, 1, agent, wigy, "prompt")
+	if err := Run(ctx, st, client, agent, 1, runID, "prompt"); err == nil {
+		t.Fatal("expected error")
+	}
+	runs, _ := st.Runs(ctx, 1, 1)
+	if runs[0].Status != "failed" || !strings.Contains(runs[0].Error, "no JSON") || runs[0].Response != "no json at all" {
+		t.Fatalf("run: %+v", runs[0])
+	}
+	// A failed run doesn't block the next one.
+	if _, err := st.StartRun(ctx, 1, agent, wigy, "again"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAnswerQuestion(t *testing.T) {
+	ctx := context.Background()
+	st, agent, wigy := setup(t)
+	client, _ := fakeModel(t, goodReply)
+	runID, _ := st.StartRun(ctx, 1, agent, wigy, "p")
+	if err := Run(ctx, st, client, agent, 1, runID, "p"); err != nil {
+		t.Fatal(err)
+	}
+	qs, _ := st.Questions(ctx, 1)
+	if err := st.AnswerQuestion(ctx, 1, qs[0].ID, "SQLite", wigy); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AnswerQuestion(ctx, 2, qs[0].ID, "x", wigy); err != store.ErrNotFound {
+		t.Fatalf("other project: %v", err)
+	}
+	qs, _ = st.Questions(ctx, 1)
+	if qs[0].Answer != "SQLite" || qs[0].AnsweredBy != "wigy" {
+		t.Fatalf("answer: %+v", qs[0])
+	}
+}

@@ -31,6 +31,9 @@ func main() {
 	}
 	defer st.Close()
 
+	if err := st.FailStaleRuns(ctx); err != nil {
+		log.Fatal(err)
+	}
 	actor, err := st.ActorByName(ctx, *actorName)
 	if err != nil {
 		log.Fatalf("actor %q: %v", *actorName, err)

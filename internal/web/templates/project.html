@@ -3,6 +3,16 @@
 <nav class="crumbs"><a href="/">Projects</a> / {{.Project.Name}}</nav>
 <h1>{{.Project.Name}}</h1>
 <p class="muted">{{.Project.Description}}</p>
+<section class="card launch">
+  <div class="bar">
+    <h2>Planning</h2>
+    <a href="/projects/{{.Project.ID}}/planning">Open planning</a>
+    <form method="post" action="/projects/{{.Project.ID}}/planning/runs">
+      <button type="submit">Launch planning</button>
+    </form>
+  </div>
+  <p class="muted">The {{.Agent.Name}} agent turns the vision into modules and their relations, and asks questions where it needs more information.</p>
+</section>
 <h2>Documents</h2>
 <ul class="list">
 {{range .Rows}}
