@@ -1,0 +1,51 @@
+{{define "title"}}Settings · Shipwerk{{end}}
+{{define "content"}}
+<h1>Settings</h1>
+<p class="muted">Applies to all projects.</p>
+{{if .FormError}}<p class="err">{{.FormError}}</p>{{end}}
+
+<h2>Agents</h2>
+{{range .Agents}}
+<section class="card" id="agent-{{.Key}}">
+  <div class="bar">
+    <h3>{{.Name}}</h3>
+    <span class="muted">{{if .UpdatedBy}}updated {{.UpdatedAt}} by {{.UpdatedBy}}{{else}}default settings{{end}}</span>
+    {{if eq $.Saved .Key}}<span class="ok">Saved</span>{{end}}
+  </div>
+  <p class="muted">{{.Description}}</p>
+
+  <form method="post" action="/settings/agents/{{.Key}}" class="form">
+    <label>Provider
+      <select name="provider">
+        {{$cur := .Provider}}
+        {{range $.Providers}}<option value="{{.Key}}" {{if eq .Key $cur}}selected{{end}}>{{.Label}}</option>{{end}}
+      </select>
+    </label>
+    {{range $.Providers}}{{if eq .Key $cur}}<p class="muted note">{{.Note}}</p>{{end}}{{end}}
+    <label>Model
+      <input name="model" value="{{.Model}}" required>
+    </label>
+    <label>System prompt
+      <textarea name="system_prompt" rows="14" required>
+{{.SystemPrompt}}</textarea>
+    </label>
+    <div class="actions">
+      <button type="submit">Save</button>
+      <button type="submit" formaction="/settings/agents/{{.Key}}/test" class="secondary"
+              title="Sends a short message using the saved provider and model">Test connection</button>
+    </div>
+  </form>
+
+  {{if and $.Test (eq $.Test.Agent .Key)}}
+  <div class="test {{if $.Test.OK}}ok{{else}}err{{end}}">
+    {{if $.Test.OK}}
+      Connection works: replied “{{$.Test.Reply}}” in {{$.Test.Duration}}
+      ({{$.Test.Usage.InputTokens}} input / {{$.Test.Usage.OutputTokens}} output tokens).
+    {{else}}
+      Test failed{{if $.Test.Duration}} after {{$.Test.Duration}}{{end}}: {{$.Test.Error}}
+    {{end}}
+  </div>
+  {{end}}
+</section>
+{{end}}
+{{end}}

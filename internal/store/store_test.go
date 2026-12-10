@@ -69,8 +69,9 @@ func TestRevisionWindow(t *testing.T) {
 	s := open(t)
 	wigy, _ := s.ActorByName(ctx, "wigy")
 	c, _ := s.ContextByName(ctx, "vision")
-	if _, err := s.db.Exec(`INSERT INTO actors (id, name, kind) VALUES (2, 'bot', 'agent')`); err != nil {
-		t.Fatal(err)
+	bot, err := s.ActorByName(ctx, "vision-to-plan")
+	if err != nil || bot.Kind != "agent" {
+		t.Fatalf("agent actor: %+v %v", bot, err)
 	}
 	count := func() int {
 		d, _ := s.Document(ctx, 1, c)
@@ -88,7 +89,7 @@ func TestRevisionWindow(t *testing.T) {
 	if n := count(); n != 1 {
 		t.Fatalf("same actor in window: want 1 revision, got %d", n)
 	}
-	save(2, "b") // another actor starts a new revision
+	save(bot.ID, "b") // another actor starts a new revision
 	if n := count(); n != 2 {
 		t.Fatalf("other actor: want 2 revisions, got %d", n)
 	}
@@ -114,5 +115,26 @@ func TestReopenDoesNotReseed(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.Close()
+	}
+}
+
+func TestAgents(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	wigy, _ := s.ActorByName(ctx, "wigy")
+
+	g, err := s.Agent(ctx, "vision_to_plan")
+	if err != nil || g.Provider != "local-dev" || g.SystemPrompt == "" || g.UpdatedBy != "" {
+		t.Fatalf("seed agent: %+v %v", g, err)
+	}
+	if err := s.UpdateAgent(ctx, g.Key, "local-dev", "m", "p", wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	g, _ = s.Agent(ctx, g.Key)
+	if g.Model != "m" || g.SystemPrompt != "p" || g.UpdatedBy != "wigy" {
+		t.Fatalf("updated agent: %+v", g)
+	}
+	if err := s.UpdateAgent(ctx, "nope", "x", "m", "p", wigy.ID); err != ErrNotFound {
+		t.Fatalf("missing agent: %v", err)
 	}
 }

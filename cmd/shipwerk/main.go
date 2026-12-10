@@ -5,11 +5,13 @@ import (
 	"context"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/llm/localdev"
 	"github.com/wigy/shipwerk/internal/store"
 	"github.com/wigy/shipwerk/internal/web"
 )
@@ -34,7 +36,14 @@ func main() {
 		log.Fatalf("actor %q: %v", *actorName, err)
 	}
 
-	srv, err := web.New(st, actor)
+	localBase, err := selfURL(*addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv, err := web.New(st, actor, web.Options{
+		LocalLLM:        localdev.New(2),
+		LocalLLMBaseURL: localBase + "/local-llm",
+	})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -49,4 +58,16 @@ func main() {
 	if err := hs.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+}
+
+// selfURL is how the server reaches itself, e.g. for the local LLM API.
+func selfURL(addr string) (string, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", err
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port), nil
 }

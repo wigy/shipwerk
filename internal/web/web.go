@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/yuin/goldmark"
@@ -26,23 +27,34 @@ var staticFS embed.FS
 
 const maxBodyBytes = 1 << 20
 
+// Options wires in the model backends.
+type Options struct {
+	// LocalLLM serves the local development Messages API under /local-llm.
+	LocalLLM http.Handler
+	// LocalLLMBaseURL is how this server reaches itself, e.g.
+	// http://127.0.0.1:8080/local-llm.
+	LocalLLMBaseURL string
+}
+
 type Server struct {
 	store *store.Store
 	actor store.Actor
+	opts  Options
 	tmpl  map[string]*template.Template
 	md    goldmark.Markdown
 }
 
-func New(s *store.Store, actor store.Actor) (*Server, error) {
+func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 	srv := &Server{
 		store: s,
 		actor: actor,
+		opts:  opts,
 		tmpl:  map[string]*template.Template{},
 		// Raw HTML in Markdown is escaped (goldmark's default, no WithUnsafe).
 		md: goldmark.New(goldmark.WithExtensions(extension.GFM)),
 	}
 	funcs := template.FuncMap{"markdown": srv.renderHTML}
-	for _, page := range []string{"projects", "project", "document", "history"} {
+	for _, page := range []string{"projects", "project", "document", "history", "settings"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
@@ -61,7 +73,29 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}/docs/{context}", s.document)
 	mux.HandleFunc("PUT /projects/{id}/docs/{context}", s.saveDocument)
 	mux.HandleFunc("GET /projects/{id}/docs/{context}/history", s.history)
-	return mux
+	mux.HandleFunc("GET /settings", s.settings)
+	mux.HandleFunc("POST /settings/agents/{key}", s.saveAgent)
+	mux.HandleFunc("POST /settings/agents/{key}/test", s.testAgent)
+	if s.opts.LocalLLM != nil {
+		mux.Handle("/local-llm/v1/messages", s.opts.LocalLLM)
+	}
+	return sameOrigin(mux)
+}
+
+// sameOrigin rejects state-changing requests sent by other sites' pages.
+func sameOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if o := r.Header.Get("Origin"); o != "" {
+				u, err := url.Parse(o)
+				if err != nil || u.Host != r.Host {
+					http.Error(w, "cross-origin request refused", http.StatusForbidden)
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
