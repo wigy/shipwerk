@@ -7,6 +7,7 @@
   </div>
   <div class="page-actions">
     <a class="button secondary" href="/projects/{{$id}}/work/new">New feature</a>
+    <a class="button secondary" href="/projects/{{$id}}/work/new?type=bug">Report a bug</a>
     <form method="post" action="/projects/{{$id}}/planning/runs"
           title="The {{.Agent.Name}} agent turns the vision into modules and asks questions where it needs more information">
       <button type="submit">Launch planning</button>
