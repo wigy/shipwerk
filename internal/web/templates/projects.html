@@ -1,6 +1,7 @@
 {{define "content"}}
 <div class="page-head"><div><h1>Projects</h1>
-  <p class="lead">Each project goes from a vision through a plan and specs to merged code.</p></div></div>
+  <p class="lead">Each project goes from a vision through a plan and specs to merged code.</p></div>
+  <a class="button" href="/projects/new">New project</a></div>
 <div class="project-grid">
 {{range .Projects}}
   <a class="card project-card" href="/projects/{{.ID}}">
@@ -8,16 +9,7 @@
     <span><strong>{{.Name}}</strong>{{if .Description}}<span class="muted small">{{.Description}}</span>{{end}}</span>
   </a>
 {{else}}
-  <p class="empty muted">No projects yet. Start one below with its name; then write its vision.</p>
+  <p class="empty muted">No projects yet. <a href="/projects/new">Start one</a>.</p>
 {{end}}
 </div>
-<h2>New project</h2>
-{{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
-<form method="post" action="/projects" class="stack">
-  <label for="name">Name</label>
-  <input id="name" name="name" value="{{.Name}}" required maxlength="80">
-  <label for="description">Description <span class="muted small">(one line, optional)</span></label>
-  <input id="description" name="description" value="{{.Description}}">
-  <div><button type="submit">Create</button></div>
-</form>
 {{end}}

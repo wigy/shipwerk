@@ -80,7 +80,7 @@ func (s *Server) saveDeployTarget(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
-		http.Redirect(w, r, projectSettingsURL(p.ID)+"#deploy-"+env, http.StatusSeeOther)
+		http.Redirect(w, r, deployBackURL(r, p.ID, env), http.StatusSeeOther)
 		return
 	}
 	t := store.DeployTarget{ProjectID: p.ID, Env: env, Kind: r.PostFormValue("kind"), Host: r.PostFormValue("host"),
@@ -102,10 +102,23 @@ func (s *Server) saveDeployTarget(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
+		if fromSetup(r) {
+			s.renderSetup(w, r, p, "deployment", http.StatusUnprocessableEntity, map[string]any{"DeployDraft": t, "DeployError": err.Error()})
+			return
+		}
 		s.renderProjectSettingsWith(w, r, p, store.Repository{DefaultBranch: "main"}, "", &t, err.Error())
 		return
 	}
-	http.Redirect(w, r, projectSettingsURL(p.ID)+"#deploy-"+env, http.StatusSeeOther)
+	http.Redirect(w, r, deployBackURL(r, p.ID, env), http.StatusSeeOther)
+}
+
+// deployBackURL is where a saved deployment form returns: the wizard or the
+// settings page.
+func deployBackURL(r *http.Request, projectID int64, env string) string {
+	if fromSetup(r) {
+		return setupURL(projectID, "deployment") + "#deploy-" + env
+	}
+	return projectSettingsURL(projectID) + "#deploy-" + env
 }
 
 // selfPort refuses a local target on the port this server listens on.

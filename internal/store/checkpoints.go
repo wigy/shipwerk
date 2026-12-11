@@ -186,3 +186,55 @@ func (s *Store) ClearProjectCheckpoint(ctx context.Context, projectID int64, key
 		`DELETE FROM project_checkpoint_overrides WHERE project_id = ? AND checkpoint_key = ?`, projectID, key)
 	return err
 }
+
+// ApplyCheckpointPreset sets each of the preset's checkpoints for the
+// project, in one transaction.
+func (s *Store) ApplyCheckpointPreset(ctx context.Context, projectID int64, presetKey string, actorID int64) error {
+	p, ok := checkpoint.PresetByKey(presetKey)
+	if !ok {
+		return ValidationError("choose one of the levels")
+	}
+	if _, err := s.Project(ctx, projectID); err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for key, mode := range p.Modes {
+		if err := validateCheckpointMode(key, mode); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO project_checkpoint_overrides (project_id, checkpoint_key, mode, actor_id) VALUES (?, ?, ?, ?)
+			ON CONFLICT (project_id, checkpoint_key) DO UPDATE SET mode = excluded.mode, actor_id = excluded.actor_id,
+			    updated_at = `+isoNow+`
+			WHERE project_checkpoint_overrides.mode IS NOT excluded.mode`, projectID, key, mode, actorID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ProjectPreset names the preset the project's checkpoints match, or "".
+func (s *Store) ProjectPreset(ctx context.Context, projectID int64) (string, error) {
+	cps, err := s.ProjectCheckpoints(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	mode := map[string]string{}
+	for _, c := range cps {
+		mode[c.Key] = c.Mode
+	}
+next:
+	for _, p := range checkpoint.Presets {
+		for key, m := range p.Modes {
+			if mode[key] != m {
+				continue next
+			}
+		}
+		return p.Key, nil
+	}
+	return "", nil
+}

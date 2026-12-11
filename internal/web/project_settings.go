@@ -116,7 +116,15 @@ func (s *Server) addRepository(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
+		if fromSetup(r) {
+			s.renderSetup(w, r, p, "repository", http.StatusUnprocessableEntity, map[string]any{"Draft": repo, "AddError": err.Error()})
+			return
+		}
 		s.renderProjectSettings(w, r, p, repo, err.Error())
+		return
+	}
+	if fromSetup(r) {
+		http.Redirect(w, r, setupURL(p.ID, "repository"), http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, projectSettingsURL(p.ID)+"#repositories", http.StatusSeeOther)

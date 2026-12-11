@@ -426,3 +426,15 @@ button.link-button { background:none; border:0; box-shadow:none; color:inherit; 
 button.link-button:hover { background:none; opacity:1; text-decoration:underline; }
 fieldset.plain { border:0; padding:0; margin:0; min-width:0; }
 fieldset.plain[disabled] { opacity:.75; }
+
+/* New project wizard */
+.steps { display:flex; gap:.4rem; list-style:none; padding:0; margin:0 0 1.25rem; flex-wrap:wrap; counter-reset:step; }
+.steps li { counter-increment:step; padding:.3rem .8rem .3rem .45rem; border:1px solid var(--line); border-radius:999px; background:var(--surface); color:var(--muted); font-size:.88rem; }
+.steps li::before { content:counter(step); display:inline-block; width:1.3rem; height:1.3rem; margin-right:.4rem; border-radius:50%; background:var(--gray-bg); text-align:center; line-height:1.3rem; font-size:.78rem; font-weight:600; }
+.steps li.current { border-color:var(--accent); color:var(--accent); font-weight:600; background:var(--accent-soft); }
+.steps li.current::before { background:var(--accent); color:#fff; }
+.steps li.done::before { content:"✓"; background:var(--green-bg); color:var(--green); }
+.presets { display:grid; grid-template-columns:repeat(auto-fit, minmax(15rem, 1fr)); gap:.8rem; margin-bottom:.75rem; }
+.card.preset { display:flex; flex-direction:column; gap:.4rem; padding:1rem 1.1rem; cursor:pointer; }
+.card.preset:has(input:checked) { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent), var(--shadow-2); background:var(--accent-soft); }
+.card.preset input { align-self:flex-start; }

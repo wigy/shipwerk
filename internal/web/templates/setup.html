@@ -1,0 +1,68 @@
+{{define "title"}}{{if .Project}}Set up {{.Project.Name}}{{else}}New project{{end}} · Shipwerk{{end}}
+{{define "content"}}
+<h1>{{if .Project}}Set up {{.Project.Name}}{{else}}New project{{end}}</h1>
+<ol class="steps">
+  {{$cur := .Step}}{{$done := true}}
+  {{range .Steps}}{{if eq .Key $cur}}{{$done = false}}<li class="current" aria-current="step">{{.Name}}</li>
+  {{else if and $done $.Project (ne .Key "name")}}<li class="done"><a href="/projects/{{$.Project.ID}}/setup/{{.Key}}">{{.Name}}</a></li>
+  {{else}}<li class="{{if $done}}done{{end}}">{{.Name}}</li>{{end}}{{end}}
+</ol>
+
+{{if eq .Step "name"}}
+<p class="lead">Name the project. Everything else can be set up next or later.</p>
+{{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
+<form method="post" action="/projects" class="stack">
+  <label for="name">Name</label>
+  <input id="name" name="name" value="{{.Name}}" required maxlength="80" autofocus>
+  <label for="description">Description <span class="muted small">(one line, optional)</span></label>
+  <input id="description" name="description" value="{{.Description}}">
+  <div class="actions"><button type="submit">Create and continue</button> <a href="/">Cancel</a></div>
+</form>
+
+{{else if eq .Step "repository"}}
+<p class="lead">The Git repository where the project's code lives. Agents push branches to it and open pull requests.</p>
+{{range .Repos}}
+<div class="card repo"><strong>{{.Name}}</strong> <span class="muted small">{{.URL}} · {{.DefaultBranch}}{{if .LocalPath}} · agent checkout <code>{{.LocalPath}}</code>{{else}} · no agent checkout yet{{end}}</span></div>
+{{end}}
+<section class="card repo">
+  <h3>{{if .Repos}}Add another repository{{else}}Add the repository{{end}}</h3>
+  {{if .AddError}}<p class="err" role="alert">{{.AddError}}</p>{{end}}
+  <form method="post" action="/projects/{{.Project.ID}}/repositories" class="repo-form">
+    <input type="hidden" name="back" value="setup">
+    <label>Name <input name="name" value="{{.Draft.Name}}" required placeholder="app"></label>
+    <label class="wide">Remote URL <input name="url" value="{{.Draft.URL}}" required placeholder="https://github.com/org/repo" spellcheck="false"></label>
+    <label>Default branch <input name="default_branch" value="{{.Draft.DefaultBranch}}" required spellcheck="false"></label>
+    <label class="wide">Agent checkout <span class="muted">(optional: Shipwerk's own clone, which agents make worktrees from; clone it there yourself)</span>
+      <input name="local_path" value="{{.Draft.LocalPath}}" placeholder="~/.local/share/shipwerk/repos/app" spellcheck="false"></label>
+    <div class="actions"><button type="submit"{{if .Repos}} class="secondary"{{end}}>Add repository</button></div>
+  </form>
+</section>
+<div class="actions"><a class="button" href="{{.Next}}">{{if .Repos}}Next{{else}}Skip for now{{end}}</a></div>
+
+{{else if eq .Step "deployment"}}
+<p class="lead">Where the project runs. A QA server is where changes are tested before they merge; production is where releases go. Both are optional.</p>
+<ul class="muted small">
+  <li><strong>This machine</strong>: checked out in a directory here, built with your build command and started with your start command.</li>
+  <li><strong>SSH server</strong>: checked out on the server, built with <code>docker build</code> and run with <code>docker run</code>.</li>
+</ul>
+{{template "deploy-envs" .}}
+<div class="actions"><a class="button" href="{{.Next}}">Next</a></div>
+
+{{else if eq .Step "involvement"}}
+<p class="lead">How much people take part. Each level sets this project's checkpoints; you can change any of them later in <a href="/projects/{{.Project.ID}}/settings#checkpoints">Settings</a>.</p>
+{{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
+<form method="post" action="/projects/{{.Project.ID}}/setup/involvement">
+  <div class="presets">
+  {{range .Presets}}
+    <label class="card preset">
+      <input type="radio" name="preset" value="{{.Key}}" required{{if eq .Key $.Preset}} checked{{else if and (not $.Preset) (eq .Key "balanced")}} checked{{end}}>
+      <strong>{{.Name}}</strong>
+      <span class="small">{{.Summary}}</span>
+      <span class="muted small">People: {{range $i, $p := .People}}{{if $i}}, {{end}}{{$p}}{{end}}.</span>
+    </label>
+  {{end}}
+  </div>
+  <div class="actions"><button type="submit">Finish</button> <a href="{{.Next}}">Skip: follow the global settings</a></div>
+</form>
+{{end}}
+{{end}}

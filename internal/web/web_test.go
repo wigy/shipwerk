@@ -5,8 +5,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/wigy/shipwerk/internal/store"
@@ -59,8 +61,9 @@ func get(t *testing.T, url string) string {
 	return string(b)
 }
 
-// A new database has no project; one is made from the projects page.
-func TestCreateProject(t *testing.T) {
+// A new database has no project; the wizard makes one and sets up its
+// repository, deployment and level of human involvement.
+func TestNewProjectWizard(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
@@ -74,29 +77,108 @@ func TestCreateProject(t *testing.T) {
 	}
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
-	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-
-	if body := get(t, ts.URL+"/"); !regexp.MustCompile(`No projects yet`).MatchString(body) {
-		t.Fatal("the empty list isn't shown")
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	post := func(path string, form url.Values) (int, string, string) {
+		t.Helper()
+		res, err := client.PostForm(ts.URL+path, form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, res.Header.Get("Location"), string(b)
 	}
-	res, err := noRedirect.PostForm(ts.URL+"/projects", map[string][]string{"name": {"Webshop"}, "description": {"Sells things"}})
-	if err != nil {
+	contains := func(body, want string) {
+		t.Helper()
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+
+	contains(get(t, ts.URL+"/"), `href="/projects/new"`)
+	contains(get(t, ts.URL+"/projects/new"), `action="/projects"`)
+
+	// 1. Name.
+	if code, _, body := post("/projects", url.Values{"name": {""}}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("no name: %d", code)
+	} else {
+		contains(body, "give the project a name")
+	}
+	code, loc, _ := post("/projects", url.Values{"name": {"Webshop"}, "description": {"Sells things"}})
+	if code != http.StatusSeeOther || loc != "/projects/1/setup/repository" {
+		t.Fatalf("create: %d %s", code, loc)
+	}
+	if code, _, body := post("/projects", url.Values{"name": {"webshop"}}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("duplicate: %d", code)
+	} else {
+		contains(body, "exists already")
+	}
+
+	// 2. Repository.
+	contains(get(t, ts.URL+loc), "Skip for now")
+	if code, _, body := post("/projects/1/repositories", url.Values{"back": {"setup"}, "name": {"shop"}, "url": {""}, "default_branch": {"main"}}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("bad repository: %d", code)
+	} else {
+		contains(body, "Set up Webshop")
+	}
+	code, loc, _ = post("/projects/1/repositories", url.Values{"back": {"setup"}, "name": {"shop"},
+		"url": {"https://github.com/example/shop"}, "default_branch": {"main"}})
+	if code != http.StatusSeeOther || loc != "/projects/1/setup/repository" {
+		t.Fatalf("repository: %d %s", code, loc)
+	}
+	contains(get(t, ts.URL+loc), "github.com/example/shop")
+
+	// 3. Deployment.
+	body := get(t, ts.URL+"/projects/1/setup/deployment")
+	contains(body, `name="back" value="setup"`)
+	if code, _, body := post("/projects/1/deploy/qa", url.Values{"back": {"setup"}, "action": {"save"}, "kind": {"local"},
+		"repository": {"1"}, "dir": {"/srv/shop-qa"}}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("bad target: %d", code)
+	} else {
+		contains(body, "start command")
+		contains(body, "Set up Webshop")
+	}
+	code, loc, _ = post("/projects/1/deploy/qa", url.Values{"back": {"setup"}, "action": {"save"}, "kind": {"local"},
+		"repository": {"1"}, "dir": {"/srv/shop-qa"}, "start_cmd": {"./shop"}, "url": {"http://127.0.0.1:8099"}})
+	if code != http.StatusSeeOther || loc != "/projects/1/setup/deployment#deploy-qa" {
+		t.Fatalf("target: %d %s", code, loc)
+	}
+	if _, err := st.DeployTarget(ctx, 1, store.EnvQA); err != nil {
 		t.Fatal(err)
 	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/projects/1/docs/vision" {
-		t.Fatalf("create: %s %s", res.Status, res.Header.Get("Location"))
-	}
-	get(t, ts.URL+"/projects/1/docs/vision")
-	get(t, ts.URL+"/projects/1")
 
-	res, err = noRedirect.PostForm(ts.URL+"/projects", map[string][]string{"name": {"webshop"}})
-	if err != nil {
-		t.Fatal(err)
+	// 4. Human involvement.
+	body = get(t, ts.URL+"/projects/1/setup/involvement")
+	contains(body, `value="balanced" required checked`)
+	if code, _, _ := post("/projects/1/setup/involvement", url.Values{"preset": {"reckless"}}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("unknown level: %d", code)
 	}
-	b, _ := io.ReadAll(res.Body)
-	res.Body.Close()
-	if res.StatusCode != http.StatusBadRequest || !regexp.MustCompile(`exists already`).Match(b) {
-		t.Fatalf("duplicate: %s", res.Status)
+	code, loc, _ = post("/projects/1/setup/involvement", url.Values{"preset": {"autonomous"}})
+	if code != http.StatusSeeOther || loc != "/projects/1/docs/vision" {
+		t.Fatalf("involvement: %d %s", code, loc)
+	}
+	if c, _ := st.ProjectCheckpoint(ctx, 1, "merge_pr"); !c.IsAuto() {
+		t.Error("autonomous didn't make merging automatic")
+	}
+	if c, _ := st.ProjectCheckpoint(ctx, 1, "release_live"); c.IsAuto() {
+		t.Error("autonomous releases on its own")
+	}
+	contains(get(t, ts.URL+"/projects/1/setup/involvement"), `value="autonomous" required checked`)
+	get(t, ts.URL+loc)
+
+	// The settings page still saves to itself.
+	code, loc, _ = post("/projects/1/deploy/qa", url.Values{"action": {"remove"}})
+	if code != http.StatusSeeOther || loc != "/projects/1/settings#deploy-qa" {
+		t.Fatalf("settings: %d %s", code, loc)
+	}
+	for _, page := range []string{"/projects/new", "/projects/1/setup/repository", "/projects/1/setup/deployment", "/projects/1/setup/involvement"} {
+		for _, m := range regexp.MustCompile(`href="(/[^"#]*)"`).FindAllStringSubmatch(get(t, ts.URL+page), -1) {
+			if res, err := http.Get(ts.URL + m[1]); err != nil || res.StatusCode != 200 {
+				t.Errorf("%s links to %s: %v", page, m[1], err)
+			}
+		}
+	}
+	if res, _ := http.Get(ts.URL + "/projects/1/setup/other"); res.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown step: %s", res.Status)
 	}
 }
