@@ -394,3 +394,11 @@ a.button .count-badge { margin-left:.15rem; }
 .release-form { display:flex; gap:.75rem; align-items:flex-end; margin-top:1rem; }
 .release-form label { max-width:16rem; }
 form.inline { display:inline; }
+.deploy[data-kind=local] .only-ssh, .deploy[data-kind=ssh] .only-local { display:none; }
+.deploy-form fieldset.kind { border:0; padding:0; margin:0; display:flex; gap:1.25rem; align-items:center; }
+.deploy-form fieldset.kind legend { float:left; font-weight:600; font-size:.88rem; margin-right:.5rem; }
+.deploy-form fieldset.kind label { display:flex; gap:.35rem; align-items:center; font-weight:500; }
+.deploy-form fieldset.kind, .deploy-form .only-local.wide { grid-column:1 / -1; }
+.deploy-form .wide { grid-column:1 / -1; }
+.deploy-form fieldset.kind label { white-space:nowrap; flex-direction:row; }
+.deploy-form fieldset.kind input { width:auto; margin:0; }

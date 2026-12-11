@@ -3,7 +3,9 @@ package web
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/wigy/shipwerk/internal/store"
 )
@@ -34,7 +36,11 @@ func (s *Server) deployViews(r *http.Request, projectID int64, draft *store.Depl
 		t, ok := targets[env]
 		v := envView{Env: env, Label: store.EnvLabel(env), Hint: hints[env], Target: t, Configured: ok}
 		if !ok {
-			v.Target = store.DeployTarget{Env: env, Port: 22}
+			kind := store.TargetSSH
+			if env == store.EnvQA {
+				kind = store.TargetLocal // a QA copy next to the development server
+			}
+			v.Target = store.DeployTarget{Env: env, Kind: kind, Port: 22}
 		}
 		if draft != nil && draft.Env == env {
 			v.Target, v.Error = *draft, msg
@@ -77,8 +83,9 @@ func (s *Server) saveDeployTarget(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, projectSettingsURL(p.ID)+"#deploy-"+env, http.StatusSeeOther)
 		return
 	}
-	t := store.DeployTarget{ProjectID: p.ID, Env: env, Host: r.PostFormValue("host"), Dir: r.PostFormValue("dir"),
-		Container: r.PostFormValue("container"), RunArgs: r.PostFormValue("run_args"), URL: r.PostFormValue("url")}
+	t := store.DeployTarget{ProjectID: p.ID, Env: env, Kind: r.PostFormValue("kind"), Host: r.PostFormValue("host"),
+		Dir: r.PostFormValue("dir"), Container: r.PostFormValue("container"), RunArgs: r.PostFormValue("run_args"),
+		URL: r.PostFormValue("url"), BuildCmd: r.PostFormValue("build_cmd"), StartCmd: r.PostFormValue("start_cmd")}
 	t.RepositoryID, _ = strconv.ParseInt(r.PostFormValue("repository"), 10, 64)
 	if port := r.PostFormValue("port"); port != "" {
 		var err error
@@ -86,7 +93,11 @@ func (s *Server) saveDeployTarget(w http.ResponseWriter, r *http.Request) {
 			t.Port = -1
 		}
 	}
-	if err := s.store.SetDeployTarget(r.Context(), t, s.actor.ID); err != nil {
+	err := s.selfPort(t)
+	if err == nil {
+		err = s.store.SetDeployTarget(r.Context(), t, s.actor.ID)
+	}
+	if err != nil {
 		if !isUserError(err) {
 			s.fail(w, err)
 			return
@@ -95,6 +106,19 @@ func (s *Server) saveDeployTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, projectSettingsURL(p.ID)+"#deploy-"+env, http.StatusSeeOther)
+}
+
+// selfPort refuses a local target on the port this server listens on.
+func (s *Server) selfPort(t store.DeployTarget) error {
+	if t.Kind != store.TargetLocal || s.opts.LocalLLMBaseURL == "" {
+		return nil
+	}
+	self, err1 := url.Parse(s.opts.LocalLLMBaseURL)
+	target, err2 := url.Parse(strings.TrimSpace(t.URL))
+	if err1 != nil || err2 != nil || target.Port() == "" || target.Port() != self.Port() {
+		return nil
+	}
+	return store.ValidationError("URL: port " + self.Port() + " is this Shipwerk's own; give the local server another port")
 }
 
 // deployNow starts a deployment of an environment outside any work item.

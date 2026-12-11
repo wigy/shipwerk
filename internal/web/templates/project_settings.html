@@ -45,22 +45,35 @@
 </section>
 
 <h2 id="deployment">Deployment</h2>
-<p class="muted small">How Shipwerk puts the default branch on a server: over SSH it checks the latest commit out in the server's clone of the repository (cloning it first if needed), runs <code>docker build</code> there and replaces the container with <code>docker run</code>. The server needs Git, Docker and access to the repository; this machine needs an SSH key the server accepts, without a passphrase prompt.</p>
+<p class="muted small">Where Shipwerk runs the default branch. Two kinds of server:</p>
+<ul class="muted small">
+  <li><strong>This machine</strong>: the commit is checked out under a directory here, built with your build command and started with your start command, as a separate server on its own port (e.g. a QA copy next to your development server). It keeps running when Shipwerk stops; deploying again replaces it.</li>
+  <li><strong>SSH server</strong>: over SSH the commit is checked out in the server's clone of the repository, built with <code>docker build</code> and run with <code>docker run</code>. The server needs Git, Docker and access to the repository; this machine needs an SSH key it accepts without a passphrase prompt.</li>
+</ul>
+<p class="muted small">Both get the version as <code>APP_VERSION</code> (and the build as <code>VERSION</code>); a local server also gets <code>PORT</code> from its URL.</p>
 {{range .Envs}}
-<section class="card deploy" id="deploy-{{.Env}}">
+<section class="card deploy" id="deploy-{{.Env}}" data-kind="{{.Target.Kind}}">
   <div class="bar"><h3>{{.Label}} server</h3>
-    {{if .Configured}}<span class="pill pill-approved">configured</span>{{else if eq .Env "qa"}}<span class="pill">none</span>{{else}}<span class="pill">not configured</span>{{end}}</div>
+    {{if .Configured}}<span class="pill pill-approved">{{if .Target.Local}}this machine{{else}}SSH server{{end}}</span>{{else if eq .Env "qa"}}<span class="pill">none</span>{{else}}<span class="pill">not configured</span>{{end}}</div>
   <p class="muted small">{{.Hint}}</p>
   {{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
   {{if $.Repos}}
-  <form method="post" action="/projects/{{$.Project.ID}}/deploy/{{.Env}}" class="repo-form">
+  <form method="post" action="/projects/{{$.Project.ID}}/deploy/{{.Env}}" class="repo-form deploy-form">
+    <fieldset class="kind wide"><legend>Runs on</legend>
+      <label><input type="radio" name="kind" value="local"{{if .Target.Local}} checked{{end}}> This machine</label>
+      <label><input type="radio" name="kind" value="ssh"{{if not .Target.Local}} checked{{end}}> SSH server (Docker)</label>
+    </fieldset>
     <label>Repository <select name="repository">{{$t := .Target}}{{range $.Repos}}<option value="{{.ID}}"{{if eq .ID $t.RepositoryID}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
-    <label class="wide">SSH host <input name="host" value="{{.Target.Host}}" placeholder="deploy@{{.Env}}.example.com" spellcheck="false" required></label>
-    <label>SSH port <input name="port" type="number" min="1" max="65535" value="{{.Target.Port}}"></label>
-    <label class="wide">Directory on the server <input name="dir" value="{{.Target.Dir}}" placeholder="~/apps/{{$.Project.Name}}" spellcheck="false" required></label>
-    <label>Container name <input name="container" value="{{.Target.Container}}" placeholder="app" spellcheck="false" required></label>
-    <label class="wide">docker run arguments <span class="muted">(optional)</span> <input name="run_args" value="{{.Target.RunArgs}}" placeholder="-p 8080:8080 --env-file /srv/app.env" spellcheck="false"></label>
-    <label class="wide">URL <span class="muted">(where testers reach it; checked after launch)</span> <input name="url" value="{{.Target.URL}}" placeholder="https://{{.Env}}.example.com" spellcheck="false"></label>
+    <label class="wide only-ssh">SSH host <input name="host" value="{{.Target.Host}}" placeholder="deploy@{{.Env}}.example.com" spellcheck="false"></label>
+    <label class="only-ssh">SSH port <input name="port" type="number" min="1" max="65535" value="{{.Target.Port}}"></label>
+    <label class="wide only-ssh">Directory on the server <input name="dir" value="{{.Target.Dir}}" placeholder="~/apps/{{$.Project.Name}}" spellcheck="false"{{if .Target.Local}} disabled{{end}}></label>
+    <label class="wide only-local">Directory here <span class="muted">(the checkout goes in <code>src/</code>; the server's log in <code>server.log</code>)</span>
+      <input name="dir" value="{{.Target.Dir}}" placeholder="~/.local/share/shipwerk/deploy/{{$.Project.Name}}-{{.Env}}" spellcheck="false"{{if not .Target.Local}} disabled{{end}}></label>
+    <label class="only-ssh">Container name <input name="container" value="{{.Target.Container}}" placeholder="app" spellcheck="false"></label>
+    <label class="wide only-ssh">docker run arguments <span class="muted">(optional)</span> <input name="run_args" value="{{.Target.RunArgs}}" placeholder="-p 8080:8080 --env-file /srv/app.env" spellcheck="false"></label>
+    <label class="wide only-local">Build command <span class="muted">(optional; runs in the checkout)</span> <input name="build_cmd" value="{{.Target.BuildCmd}}" placeholder="go build -o app ./cmd/app" spellcheck="false"></label>
+    <label class="wide only-local">Start command <span class="muted">(runs in the checkout and keeps running)</span> <input name="start_cmd" value="{{.Target.StartCmd}}" placeholder="./app -addr 127.0.0.1:8081 -db ../{{.Env}}.db" spellcheck="false"></label>
+    <label class="wide">URL <span class="muted">(where testers reach it; checked after launch)</span> <input name="url" value="{{.Target.URL}}" placeholder="http://127.0.0.1:8081" spellcheck="false"></label>
     <div class="actions">
       <button type="submit" name="action" value="save">Save</button>
       {{if and .Configured $.CanDeploy}}<button type="submit" formaction="/projects/{{$.Project.ID}}/deploy/{{.Env}}/run" class="secondary"
@@ -68,7 +81,7 @@
       {{if .Configured}}<button type="submit" name="action" value="remove" class="danger" formnovalidate
         data-confirm="{{if eq .Env "qa"}}Remove the QA server? Testing will then use production.{{else}}Remove the production deployment?{{end}}">{{if eq .Env "qa"}}No QA server{{else}}Remove{{end}}</button>{{end}}
     </div>
-    {{if .Configured}}<p class="muted small">updated {{.Target.UpdatedAt}} by {{.Target.UpdatedBy}}</p>{{end}}
+    {{if .Configured}}<p class="muted small">updated {{.Target.UpdatedAt}} by {{.Target.UpdatedBy}}{{if .Target.Local}} · a deployment that is already running keeps running if you remove this{{end}}</p>{{end}}
   </form>
   {{else}}<p class="muted">Add a repository first.</p>{{end}}
 </section>

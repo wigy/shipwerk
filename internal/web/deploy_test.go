@@ -127,3 +127,26 @@ func TestWorkItemDeploy(t *testing.T) {
 		t.Errorf("second deploy: %d", res.StatusCode)
 	}
 }
+
+func TestLocalTargetSettings(t *testing.T) {
+	ctx := context.Background()
+	e, _, repoID := deployEnv(t)
+	e.srv.opts.LocalLLMBaseURL = "http://127.0.0.1:8080/local-llm"
+	if body := get(t, e.ts.URL+"/projects/1/settings"); !strings.Contains(body, `id="deploy-qa" data-kind="local"`) {
+		t.Error("a new QA target doesn't default to this machine")
+	}
+	form := url.Values{"kind": {"local"}, "repository": {strconv.FormatInt(repoID, 10)}, "dir": {"~/qa"},
+		"build_cmd": {"go build -o app ."}, "start_cmd": {"./app -addr 127.0.0.1:8080"}, "url": {"http://127.0.0.1:8080"}, "action": {"save"}}
+	if res, body := e.post(t, "/projects/1/deploy/qa", form); res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "port 8080 is this Shipwerk") {
+		t.Fatalf("own port: %d", res.StatusCode)
+	}
+	form.Set("start_cmd", "./app -addr 127.0.0.1:8081")
+	form.Set("url", "http://127.0.0.1:8081")
+	if res, _ := e.post(t, "/projects/1/deploy/qa", form); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("save: %d", res.StatusCode)
+	}
+	tg, err := e.st.DeployTarget(ctx, 1, store.EnvQA)
+	if err != nil || !tg.Local() || tg.StartCmd != "./app -addr 127.0.0.1:8081" || !filepath.IsAbs(tg.Dir) || tg.Label() != "QA (this machine)" {
+		t.Fatalf("%+v %v", tg, err)
+	}
+}

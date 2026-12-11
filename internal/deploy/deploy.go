@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -97,7 +98,7 @@ func (d *Deployer) Deploy(ctx context.Context, req Request) (int64, error) {
 		return 0, store.ValidationError("not a version: " + ver)
 	}
 	id, err := d.Store.StartDeployment(ctx, store.Deployment{ProjectID: projectID, Env: env, WorkRunID: req.WorkRunID,
-		Repository: t.RepoName, Commit: commit, Version: ver, Host: t.Host, URL: t.URL}, req.ActorID)
+		Repository: t.RepoName, Commit: commit, Version: ver, Host: t.Where(), URL: t.URL}, req.ActorID)
 	if err != nil {
 		return 0, err
 	}
@@ -168,12 +169,23 @@ func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, comm
 		name = ver + " (" + name + ")"
 	}
 	logw.Printf("Deploying %s %s to %s\n", t.RepoName, name, t.Label())
-	err := d.remote(ctx, t, commit, ver, logw)
+	var err error
+	if t.Local() {
+		err = d.local(ctx, t, commit, ver, logw)
+	} else {
+		err = d.remote(ctx, t, commit, ver, logw)
+	}
 	if err == nil && t.URL != "" {
 		logw.Printf("Waiting for %s to answer\n", t.URL)
-		err = d.health(ctx, t.URL)
+		var exited func() string
+		if t.Local() {
+			exited = func() string { return localExited(t) }
+		}
+		err = d.health(ctx, t.URL, exited)
 		if err == nil {
 			logw.Printf("%s answers\n", t.URL)
+		} else if t.Local() {
+			logw.Printf("The end of server.log:\n%s\n", tail(filepath.Join(t.Dir, "server.log"), 20))
 		}
 	}
 	msg := ""
@@ -216,7 +228,9 @@ func (d *Deployer) remote(ctx context.Context, t store.DeployTarget, commit, ver
 	return nil
 }
 
-func (d *Deployer) health(ctx context.Context, url string) error {
+// health waits for url to answer below 500. exited, if set, tells that the
+// server ended (with why), which ends the wait.
+func (d *Deployer) health(ctx context.Context, url string, exited func() string) error {
 	timeout, every := d.HealthTimeout, d.HealthEvery
 	if timeout == 0 {
 		timeout = 2 * time.Minute
@@ -244,6 +258,11 @@ func (d *Deployer) health(ctx context.Context, url string) error {
 			last = res.Status
 		} else {
 			last = err.Error()
+		}
+		if exited != nil {
+			if why := exited(); why != "" {
+				return errors.New(why)
+			}
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("%s didn't answer within %s: %s", url, timeout, last)

@@ -151,3 +151,18 @@
   window.addEventListener("hashchange", mark);
   mark();
 })();
+
+// Deployment forms: show the fields of the chosen kind of server, and
+// submit only those (both kinds have a directory field).
+document.querySelectorAll("form.deploy-form").forEach((form) => {
+  const section = form.closest("[data-kind]");
+  const apply = () => {
+    const kind = form.querySelector("input[name=kind]:checked")?.value || "ssh";
+    if (section) section.dataset.kind = kind;
+    form.querySelectorAll(".only-ssh input, .only-local input").forEach((input) => {
+      input.disabled = !input.closest(kind === "local" ? ".only-local" : ".only-ssh");
+    });
+  };
+  form.querySelectorAll("input[name=kind]").forEach((r) => r.addEventListener("change", apply));
+  apply();
+});

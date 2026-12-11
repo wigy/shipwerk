@@ -2,9 +2,10 @@ package store
 
 import (
 	"context"
-
 	"errors"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -26,12 +27,20 @@ func EnvLabel(env string) string {
 	return "Production"
 }
 
-// DeployTarget is where one environment of a project runs: over SSH,
+// Deploy target kinds.
+const (
+	TargetSSH   = "ssh"   // a server reached over SSH, running a Docker container
+	TargetLocal = "local" // a server on this machine, built and started by commands
+)
+
+// DeployTarget is where one environment of a project runs. Over SSH,
 // Shipwerk checks a commit out in Dir, builds a container image there and
-// runs it as Container.
+// runs it as Container. Locally, it checks the commit out under Dir, runs
+// BuildCmd and starts StartCmd, which keeps running on its own port.
 type DeployTarget struct {
 	ProjectID    int64
 	Env          string
+	Kind         string // TargetSSH or TargetLocal
 	RepositoryID int64
 	Host         string // user@host or an ~/.ssh/config alias
 	Port         int
@@ -39,6 +48,8 @@ type DeployTarget struct {
 	Container    string // container and image name
 	RunArgs      string // extra docker run arguments
 	URL          string // where testers reach it; empty: not checked
+	BuildCmd     string // local: build command, run in the checkout
+	StartCmd     string // local: command that runs the server, in the checkout
 	UpdatedBy    string
 	UpdatedAt    string
 
@@ -58,14 +69,26 @@ func (t *DeployTarget) Validate() error {
 	t.Container = strings.TrimSpace(t.Container)
 	t.RunArgs = strings.TrimSpace(t.RunArgs)
 	t.URL = strings.TrimSpace(t.URL)
+	t.BuildCmd = strings.TrimSpace(t.BuildCmd)
+	t.StartCmd = strings.TrimSpace(t.StartCmd)
+	if t.Kind == "" {
+		t.Kind = TargetSSH
+	}
 	if t.Port == 0 {
 		t.Port = 22
 	}
 	switch {
 	case t.Env != EnvQA && t.Env != EnvProduction:
 		return ValidationError("unknown environment")
+	case t.Kind != TargetSSH && t.Kind != TargetLocal:
+		return ValidationError("unknown kind of server")
 	case t.RepositoryID == 0:
 		return ValidationError("repository: choose which repository to deploy")
+	}
+	if t.Kind == TargetLocal {
+		return t.validateLocal()
+	}
+	switch {
 	case !sshHost.MatchString(t.Host) || strings.HasPrefix(t.Host, "-"):
 		return ValidationError("SSH host: expected user@host or a host name")
 	case t.Port < 1 || t.Port > 65535:
@@ -86,19 +109,55 @@ func (t *DeployTarget) Validate() error {
 	return nil
 }
 
-// Label names the target for people: "QA (user@host)".
-func (t DeployTarget) Label() string { return EnvLabel(t.Env) + " (" + t.Host + ")" }
+func (t *DeployTarget) validateLocal() error {
+	t.Host, t.Container, t.RunArgs, t.Port = "", "", "", 22
+	if rest, ok := strings.CutPrefix(t.Dir, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			t.Dir = filepath.Join(home, rest)
+		}
+	}
+	switch {
+	case !filepath.IsAbs(t.Dir) || strings.ContainsAny(t.Dir, "\n\r\x00"):
+		return ValidationError("directory: an absolute path or one starting with ~/")
+	case t.StartCmd == "":
+		return ValidationError("start command: how to run the server, e.g. ./app -addr 127.0.0.1:8081")
+	case strings.ContainsAny(t.BuildCmd+t.StartCmd, "\n\r\x00"):
+		return ValidationError("commands: one line each")
+	case t.URL == "":
+		return ValidationError("URL: where the server answers, e.g. http://127.0.0.1:8081")
+	}
+	t.Dir = filepath.Clean(t.Dir)
+	u, err := url.Parse(t.URL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ValidationError("URL: expected http://… or https://…")
+	}
+	return nil
+}
 
-const targetColumns = `t.project_id, t.env, t.repository_id, t.ssh_host, t.ssh_port, t.remote_dir, t.container,
-	t.run_args, t.url, a.name, t.updated_at, r.name, r.url, r.default_branch, r.local_path
+// Local reports whether the target runs on this machine.
+func (t DeployTarget) Local() bool { return t.Kind == TargetLocal }
+
+// Where names the target's machine: its SSH host, or "this machine".
+func (t DeployTarget) Where() string {
+	if t.Local() {
+		return "this machine"
+	}
+	return t.Host
+}
+
+// Label names the target for people: "QA (user@host)".
+func (t DeployTarget) Label() string { return EnvLabel(t.Env) + " (" + t.Where() + ")" }
+
+const targetColumns = `t.project_id, t.env, t.kind, t.repository_id, t.ssh_host, t.ssh_port, t.remote_dir, t.container,
+	t.run_args, t.url, t.build_cmd, t.start_cmd, a.name, t.updated_at, r.name, r.url, r.default_branch, r.local_path
 	FROM deploy_targets t
 	JOIN actors a ON a.id = t.updated_by
 	JOIN repositories r ON r.id = t.repository_id`
 
 func scanTarget(sc interface{ Scan(...any) error }) (DeployTarget, error) {
 	var t DeployTarget
-	err := sc.Scan(&t.ProjectID, &t.Env, &t.RepositoryID, &t.Host, &t.Port, &t.Dir, &t.Container,
-		&t.RunArgs, &t.URL, &t.UpdatedBy, &t.UpdatedAt, &t.RepoName, &t.RepoURL, &t.Branch, &t.LocalPath)
+	err := sc.Scan(&t.ProjectID, &t.Env, &t.Kind, &t.RepositoryID, &t.Host, &t.Port, &t.Dir, &t.Container,
+		&t.RunArgs, &t.URL, &t.BuildCmd, &t.StartCmd, &t.UpdatedBy, &t.UpdatedAt, &t.RepoName, &t.RepoURL, &t.Branch, &t.LocalPath)
 	return t, err
 }
 
@@ -150,12 +209,14 @@ func (s *Store) SetDeployTarget(ctx context.Context, t DeployTarget, actorID int
 		return ValidationError("repository: not one of this project's repositories")
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO deploy_targets (project_id, env, repository_id, ssh_host, ssh_port, remote_dir, container, run_args, url, updated_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (project_id, env) DO UPDATE SET repository_id = excluded.repository_id, ssh_host = excluded.ssh_host,
-			ssh_port = excluded.ssh_port, remote_dir = excluded.remote_dir, container = excluded.container,
-			run_args = excluded.run_args, url = excluded.url, updated_by = excluded.updated_by, updated_at = `+isoNow,
-		t.ProjectID, t.Env, t.RepositoryID, t.Host, t.Port, t.Dir, t.Container, t.RunArgs, t.URL, actorID)
+		INSERT INTO deploy_targets (project_id, env, kind, repository_id, ssh_host, ssh_port, remote_dir, container, run_args, url,
+			build_cmd, start_cmd, updated_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (project_id, env) DO UPDATE SET kind = excluded.kind, repository_id = excluded.repository_id,
+			ssh_host = excluded.ssh_host, ssh_port = excluded.ssh_port, remote_dir = excluded.remote_dir,
+			container = excluded.container, run_args = excluded.run_args, url = excluded.url, build_cmd = excluded.build_cmd,
+			start_cmd = excluded.start_cmd, updated_by = excluded.updated_by, updated_at = `+isoNow,
+		t.ProjectID, t.Env, t.Kind, t.RepositoryID, t.Host, t.Port, t.Dir, t.Container, t.RunArgs, t.URL, t.BuildCmd, t.StartCmd, actorID)
 	return err
 }
 
