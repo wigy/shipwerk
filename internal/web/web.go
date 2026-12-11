@@ -122,6 +122,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/google/callback", s.googleCallback)
 	mux.HandleFunc("POST /logout", s.logout)
 	mux.HandleFunc("GET /{$}", s.projects)
+	mux.HandleFunc("POST /projects", s.createProject)
 	mux.HandleFunc("GET /projects/{id}", s.project)
 	mux.HandleFunc("GET /projects/{id}/docs/{context}", s.document)
 	mux.HandleFunc("PUT /projects/{id}/docs/{context}", s.saveDocument)
@@ -220,6 +221,28 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "projects", map[string]any{"Projects": ps})
+}
+
+// createProject adds a project with an empty vision and opens it.
+func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
+	name, desc := r.FormValue("name"), r.FormValue("description")
+	id, err := s.store.CreateProject(r.Context(), name, desc, s.who(r.Context()).ID)
+	var invalid store.ValidationError
+	if errors.As(err, &invalid) {
+		ps, err := s.store.Projects(r.Context())
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		s.render(w, "projects", map[string]any{"Projects": ps, "Error": string(invalid), "Name": name, "Description": desc})
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/projects/%d/docs/vision", id), http.StatusSeeOther)
 }
 
 func (s *Server) project(w http.ResponseWriter, r *http.Request) {

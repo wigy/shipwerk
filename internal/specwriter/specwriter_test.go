@@ -119,6 +119,9 @@ func TestRunStoresSpecsForApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SeedExample(context.Background()); err != nil { // the example project
+		t.Fatal(err)
+	}
 	defer st.Close()
 	wigy, _ := st.ActorByName(ctx, "wigy")
 	plannerAgent, _ := st.Agent(ctx, planner.AgentKey)
@@ -220,6 +223,9 @@ func TestCheckpointsShapeSpecRun(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SeedExample(context.Background()); err != nil { // the example project
 		t.Fatal(err)
 	}
 	defer st.Close()

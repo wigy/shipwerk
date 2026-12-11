@@ -30,6 +30,9 @@ func newEnv(t *testing.T, opts Options) *testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SeedExample(context.Background()); err != nil { // the example project
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { st.Close() })
 	actor, _ := st.ActorByName(ctx, "wigy")
 	srv, err := New(st, actor, opts)

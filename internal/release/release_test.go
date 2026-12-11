@@ -70,6 +70,9 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SeedExample(context.Background()); err != nil { // the example project
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { st.Close() })
 	e := &env{st: st, work: workflow.New(st), origin: filepath.Join(dir, "origin.git"), local: filepath.Join(dir, "local")}
 	e.wigy, _ = st.ActorByName(ctx, "wigy")

@@ -74,6 +74,9 @@ func setup(t *testing.T, stages ...string) env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SeedExample(context.Background()); err != nil { // the example project
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { st.Close() })
 	wigy, _ := st.ActorByName(ctx, "wigy")
 	// Most tests don't test by hand; QA tests turn it back on.

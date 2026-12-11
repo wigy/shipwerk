@@ -55,6 +55,9 @@ func authEnv(t *testing.T) (*testEnv, *fakeGoogle) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SeedExample(context.Background()); err != nil { // the example project
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { st.Close() })
 	actor, _ := st.ActorByName(context.Background(), "wigy")
 	srv, err := New(st, actor, Options{Auth: &Auth{GoogleClientID: "cid", GoogleClientSecret: "secret",

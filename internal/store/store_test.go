@@ -7,7 +7,18 @@ import (
 	"testing"
 )
 
+// open is a new database with the example project the tests are written
+// against.
 func open(t *testing.T) *Store {
+	t.Helper()
+	s := openEmpty(t)
+	if err := s.SeedExample(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func openEmpty(t *testing.T) *Store {
 	t.Helper()
 	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
@@ -19,7 +30,13 @@ func open(t *testing.T) *Store {
 
 func TestSeed(t *testing.T) {
 	ctx := context.Background()
-	s := open(t)
+	s := openEmpty(t)
+	if ps, err := s.Projects(ctx); err != nil || len(ps) != 0 {
+		t.Fatalf("a new database has projects: %+v %v", ps, err)
+	}
+	if err := s.SeedExample(ctx); err != nil {
+		t.Fatal(err)
+	}
 
 	a, err := s.ActorByName(ctx, "wigy")
 	if err != nil || a.Kind != "human" {

@@ -204,6 +204,9 @@ func setup(t *testing.T) env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SeedExample(context.Background()); err != nil { // the example project
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { st.Close() })
 	wigy, _ := st.ActorByName(ctx, "wigy")
 	repos, _ := st.Repositories(ctx, 1)

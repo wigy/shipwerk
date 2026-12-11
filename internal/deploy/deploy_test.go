@@ -43,6 +43,9 @@ func setup(t *testing.T, fakeBody string) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SeedExample(context.Background()); err != nil { // the example project
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { st.Close() })
 	origin, local := filepath.Join(dir, "origin.git"), filepath.Join(dir, "local")
 	run(t, dir, "git", "init", "--quiet", "--bare", "-b", "main", origin)

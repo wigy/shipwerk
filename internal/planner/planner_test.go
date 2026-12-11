@@ -111,6 +111,9 @@ func setup(t *testing.T) (*store.Store, store.Agent, int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SeedExample(context.Background()); err != nil { // the example project
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { st.Close() })
 	agent, err := st.Agent(ctx, AgentKey)
 	if err != nil {
@@ -224,6 +227,9 @@ func TestStoppedRunSavesNothing(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SeedExample(context.Background()); err != nil { // the example project
 		t.Fatal(err)
 	}
 	defer st.Close()

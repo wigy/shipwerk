@@ -17,6 +17,9 @@ func setup(t *testing.T) (*store.Store, *Controller, store.Agent, store.Actor) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SeedExample(context.Background()); err != nil { // the example project
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { st.Close() })
 	agent, _ := st.Agent(ctx, "vision_to_plan")
 	if err := st.UpdateAgent(ctx, agent.Key, agent.Provider, agent.Model, agent.SystemPrompt, 16, 1); err != nil {
