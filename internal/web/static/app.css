@@ -221,7 +221,7 @@ form.inline { display:inline; margin-left:.5rem; }
 @media (max-width: 860px) { .panes { grid-template-columns:1fr; height:auto; } .panes textarea { min-height:50vh; } }
 
 /* Planning */
-.planning { display:grid; grid-template-columns:minmax(0,1fr) 24rem; gap:1.5rem; align-items:start; }
+.planning { display:block; }
 .planning .bar h1 { margin:0; }
 .diagram { overflow:auto; background:var(--surface); background-image:radial-gradient(#e4e7ec 1px,transparent 1px); background-size:18px 18px; border:1px solid var(--line); border-radius:var(--radius); margin-top:1rem; max-height:75vh; box-shadow:var(--shadow); }
 .diagram svg { display:block; }
@@ -241,9 +241,9 @@ form.inline { display:inline; margin-left:.5rem; }
 .swatch { display:inline-block; width:1.4rem; height:.9rem; border:1.5px solid #475467; border-radius:3px; background:#fff; vertical-align:middle; margin-left:.6rem; }
 .legend { font-size:.84rem; display:flex; flex-wrap:wrap; align-items:center; gap:.4rem 1rem; }
 .legend svg { vertical-align:middle; }
-.side-pane { position:sticky; top:calc(var(--top) + 1rem); max-height:calc(100vh - var(--top) - 2rem); overflow:auto; }
+.side-pane { display:none; position:fixed; z-index:15; top:var(--top); right:0; bottom:0; width:min(28rem,100vw); overflow:auto; padding:1rem; background:var(--bg); border-left:1px solid var(--line); box-shadow:-8px 0 24px -8px rgba(16,24,40,.18); }
+.side-pane:has(.module-detail:target) { display:block; }
 .side-pane .card { max-width:none; }
-.side-pane > h2:first-of-type { margin-top:0; }
 .module-detail { display:none; }
 .module-detail:target { display:block; border-color:#b2c0f9; box-shadow:var(--shadow-2); }
 .module-detail .close { margin-left:auto; font-size:1.4rem; line-height:1; color:var(--muted); }
@@ -261,7 +261,6 @@ form.inline { display:inline; margin-left:.5rem; }
 .question p { margin:.3rem 0; }
 .question textarea { width:100%; margin:.35rem 0; resize:vertical; }
 details.answered > summary { cursor:pointer; color:var(--muted); font-size:.9rem; margin:.5rem 0; }
-@media (max-width: 1100px) { .planning { grid-template-columns:1fr; } .side-pane { position:static; max-height:none; } }
 
 /* Specs */
 .items { max-width:72rem; }
@@ -351,3 +350,8 @@ pre.log { background:#0c111d; color:#e4e7ec; padding:.85rem 1rem; border-radius:
 details.feedback { margin-bottom:.5rem; }
 details.feedback summary { cursor:pointer; }
 .implementation { margin-top:0; }
+.back { margin-bottom:1rem; }
+.back .ico { width:1rem; height:1rem; }
+.questions { max-width:52rem; }
+.questions .card { max-width:none; }
+a.button .count-badge { margin-left:.15rem; }

@@ -5,6 +5,7 @@
     <div class="bar">
       <h1>Planning</h1>
       <span class="muted">{{len .Modules}} modules · agent: {{.Agent.Name}} ({{.Agent.Model}})</span>
+      <a class="button secondary" href="/projects/{{.Project.ID}}/planning/questions">Questions{{if .Open}} <span class="count-badge">{{.Open}}</span>{{else if .Asked}} <span class="count-badge quiet">{{.Asked}}</span>{{end}}</a>
       <form method="post" action="/projects/{{.Project.ID}}/planning/runs">
         <button type="submit" {{if .Running}}disabled{{end}}>
           {{if .Running}}Agent is working…{{else if .Modules}}Continue planning{{else}}Launch planning{{end}}
@@ -70,7 +71,7 @@
     {{else}}<p class="muted">No runs yet.</p>{{end}}
   </section>
 
-  <aside class="side-pane">
+  <aside class="side-pane" aria-label="Module details">
     {{range .Modules}}
     <section class="module-detail card" id="m-{{.Key}}">
       <div class="bar"><h2>{{.Title}}</h2><a href="#" class="close" aria-label="Close">×</a></div>
@@ -103,19 +104,6 @@
     </section>
     {{end}}
 
-    <h2>Questions {{with .Open}}<span class="badge">{{len .}} open</span>{{end}}</h2>
-    {{if or .Open .Answered}}
-      {{if .Open}}<p class="muted small">Answers save automatically. When you're done, press <strong>Continue planning</strong>.</p>{{end}}
-      {{range .Open}}{{template "question" .}}{{end}}
-      {{if .Answered}}
-      <details class="answered">
-        <summary>{{len .Answered}} answered</summary>
-        {{range .Answered}}{{template "question" .}}{{end}}
-      </details>
-      {{end}}
-    {{else}}
-      <p class="muted">The agent has no questions{{if not .Modules}} yet{{end}}.</p>
-    {{end}}
   </aside>
 </div>
 {{end}}

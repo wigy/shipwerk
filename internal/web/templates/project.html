@@ -35,10 +35,10 @@
     <span class="tile-value">{{.Nav.ActiveJobs}}</span>
     <span class="tile-note">{{if .Summary.RunningRuns}}{{.Summary.RunningRuns}} agent run(s) now{{else}}no agent running{{end}}</span>
   </a>
-  <a class="tile{{if .Nav.OpenQuestions}} tile-attention{{end}}" href="/projects/{{$id}}/planning">
-    <span class="tile-label">Open questions</span>
-    <span class="tile-value">{{.Nav.OpenQuestions}}</span>
-    <span class="tile-note">from planning and specs</span>
+  <a class="tile{{if .Nav.PlanQuestions}} tile-attention{{end}}" href="/projects/{{$id}}/planning/questions">
+    <span class="tile-label">Planning questions</span>
+    <span class="tile-value">{{.Nav.PlanQuestions}}</span>
+    <span class="tile-note">{{if .Nav.PlanQuestions}}waiting for your answer{{else}}none open{{end}}</span>
   </a>
 </div>
 

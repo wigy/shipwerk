@@ -90,10 +90,9 @@ func TestSpecQuestions(t *testing.T) {
 	if !strings.Contains(overview, `href="/projects/1/specs/modules/store"`) || !strings.Contains(overview, "1 open") {
 		t.Errorf("overview lacks the open question count:\n%s", overview)
 	}
-	// The run history shows raw replies, so look at the questions panel only.
-	_, planning, _ := strings.Cut(get(t, ts.URL+"/projects/1/planning"), `<aside class="side-pane">`)
+	planning := get(t, ts.URL+"/projects/1/planning/questions")
 	if !strings.Contains(planning, "Who plans?") || strings.Contains(planning, "Which format?") {
-		t.Error("planning page must show only planning questions")
+		t.Error("planning questions page must show only planning questions")
 	}
 
 	qs, _ := st.Questions(ctx, 1, store.TopicSpecs)

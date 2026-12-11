@@ -1,0 +1,22 @@
+{{define "title"}}Questions · Planning · {{.Project.Name}} · Shipwerk{{end}}
+{{define "content"}}
+<a class="button secondary back" href="/projects/{{.Project.ID}}/planning">{{template "icon" "back"}}Back to planning</a>
+<div class="page-head">
+  <div><h1>Planning questions {{with .Open}}<span class="badge">{{len .}} open</span>{{end}}</h1>
+    <p class="lead">What the planner asked about the vision and the plan. Answers save automatically; the next planning run reads them.</p></div>
+</div>
+<div class="questions">
+{{if or .Open .Answered}}
+  {{if .Open}}<p class="muted small">When you're done, go back and press <strong>Continue planning</strong>.</p>{{end}}
+  {{range .Open}}{{template "question" .}}{{end}}
+  {{if .Answered}}
+  <details class="answered"{{if not .Open}} open{{end}}>
+    <summary>{{len .Answered}} answered</summary>
+    {{range .Answered}}{{template "question" .}}{{end}}
+  </details>
+  {{end}}
+{{else}}
+  <p class="empty muted">The planner has no questions yet.</p>
+{{end}}
+</div>
+{{end}}

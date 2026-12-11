@@ -30,7 +30,7 @@ func TestPageLinksResolve(t *testing.T) {
 	defer ts.Close()
 
 	href := regexp.MustCompile(`href="(/[^"#]*)"`)
-	for _, page := range []string{"/", "/projects/1", "/projects/1/planning", "/settings",
+	for _, page := range []string{"/", "/projects/1", "/projects/1/planning", "/projects/1/planning/questions", "/settings",
 		"/projects/1/docs/vision", "/projects/1/milestones", "/projects/1/milestones/1", "/projects/1/decisions", "/projects/1/decisions/1",
 		"/projects/1/settings", "/projects/1/specs", "/settings/checkpoints", "/projects/1/jobs", "/overview", "/projects/1/work", "/projects/1/work/new"} {
 		body := get(t, ts.URL+page)

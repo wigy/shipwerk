@@ -91,7 +91,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"mul":  func(a, b any) float64 { return num(a) * num(b) },
 		"half": func(a any) float64 { return num(a) / 2 },
 	}
-	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items"} {
+	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/"+page+".html")
 		if err != nil {
@@ -113,6 +113,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}/planning", s.planning)
 	mux.HandleFunc("POST /projects/{id}/planning/runs", s.startPlanning)
 	mux.HandleFunc("GET /projects/{id}/planning/status", s.planningStatus)
+	mux.HandleFunc("GET /projects/{id}/planning/questions", s.planningQuestions)
 	mux.HandleFunc("PUT /projects/{id}/questions/{qid}", s.answerQuestion)
 	mux.HandleFunc("PUT /projects/{id}/modules/{module}", s.saveModuleStatus)
 	mux.HandleFunc("POST /projects/{id}/modules/{module}/implement", s.implementModule)
@@ -395,6 +396,8 @@ func pageTab(page string, data map[string]any) string {
 	switch page {
 	case "project":
 		return "home"
+	case "planning_questions":
+		return "planning"
 	case "document", "history":
 		return "vision"
 	case "spec", "module_specs":

@@ -85,20 +85,35 @@ func (s *Server) renderPlanning(w http.ResponseWriter, r *http.Request, p store.
 		}
 		views[i] = moduleView{Module: m, HTML: s.renderHTML(m.BodyMD), Specs: specs, Specifying: specifying[m.ID]}
 	}
-	open, answered := splitQuestions(qs)
+	open, _ := splitQuestions(qs)
 	s.render(w, "planning", map[string]any{
 		"Project":  p,
 		"Agent":    agent,
 		"Diagram":  layoutDiagram(mods, rels),
 		"Modules":  views,
-		"Open":     open,
-		"Answered": answered,
+		"Open":     len(open),
+		"Asked":    len(qs),
 		"Runs":     runs,
 		"Running":  planning,
 		"Active":   len(active) > 0,
 		"Error":    errMsg,
 		"Statuses": store.ModuleStatuses,
 	})
+}
+
+// planningQuestions lists the planner's questions on a page of their own.
+func (s *Server) planningQuestions(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	qs, err := s.store.Questions(r.Context(), p.ID, store.TopicPlanning)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	open, answered := splitQuestions(qs)
+	s.render(w, "planning_questions", map[string]any{"Project": p, "Open": open, "Answered": answered})
 }
 
 // splitQuestions separates unanswered questions from answered ones, newest
