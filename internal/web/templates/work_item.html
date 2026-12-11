@@ -80,7 +80,7 @@
     {{with .QA.Target}}<p class="small">Tested on <strong>{{.Label}}</strong>{{if .URL}} at <a href="{{.URL}}">{{.URL}}</a>{{end}}.</p>
     {{else}}<p class="err small">No server to test on. Add a QA or production deployment in the <a href="/projects/{{.Project.ID}}/settings#deployment">project settings</a>.</p>{{end}}
     {{with .QA.Deployment}}<p class="small"><a href="/projects/{{$.Project.ID}}/deployments/{{.ID}}">Deployment {{.ID}}</a>
-      <span class="pill pill-deploy-{{.Status}}">{{.Status}}</span> <code>{{slice .Commit 0 12}}</code>{{if .Error}} · <span class="err">{{.Error}}</span>{{end}}</p>{{end}}
+      <span class="pill pill-deploy-{{.Status}}">{{.Status}}</span> {{if .Version}}<code>{{.Version}}</code>{{else}}<code>{{slice .Commit 0 12}}</code>{{end}}{{if .Error}} · <span class="err">{{.Error}}</span>{{end}}</p>{{end}}
     {{if .QA.CanDeploy}}
     <form method="post" action="/projects/{{.Project.ID}}/work/{{.Item.ID}}/deploy"
       {{if eq .QA.Target.Env "production"}}data-confirm="Deploy the default branch to production for testing?"{{end}}>

@@ -22,6 +22,7 @@ import (
 	"github.com/wigy/shipwerk/internal/deploy"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/planner"
+	"github.com/wigy/shipwerk/internal/release"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/specwriter"
 	"github.com/wigy/shipwerk/internal/store"
@@ -51,6 +52,8 @@ type Options struct {
 	Work *workflow.Service
 	// Deployer deploys to projects' servers; nil disables deploying.
 	Deployer *deploy.Deployer
+	// Releaser makes releases; nil disables them.
+	Releaser *release.Releaser
 }
 
 type Server struct {
@@ -94,7 +97,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"mul":  func(a, b any) float64 { return num(a) * num(b) },
 		"half": func(a any) float64 { return num(a) / 2 },
 	}
-	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment"} {
+	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/"+page+".html")
 		if err != nil {
@@ -146,6 +149,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /projects/{id}/deploy/{env}", s.saveDeployTarget)
 	mux.HandleFunc("POST /projects/{id}/deploy/{env}/run", s.deployNow)
 	mux.HandleFunc("GET /projects/{id}/deployments/{dep}", s.deploymentPage)
+	mux.HandleFunc("GET /projects/{id}/releases", s.releasesPage)
+	mux.HandleFunc("POST /projects/{id}/releases", s.createRelease)
+	mux.HandleFunc("POST /projects/{id}/releases/{rel}/retry", s.retryRelease)
 	mux.HandleFunc("GET /overview", s.overview)
 	mux.HandleFunc("GET /overview/live", s.overviewLive)
 	mux.HandleFunc("POST /agents/{key}/stop", s.stopAgent)
@@ -363,6 +369,9 @@ func (s *Server) render(w http.ResponseWriter, page string, data map[string]any)
 func (s *Server) renderStatus(w http.ResponseWriter, code int, page string, data map[string]any) {
 	data["Actor"] = s.actor
 	data["Area"] = pageArea(page)
+	if v, ok := buildVersion(); ok {
+		data["AppVersion"] = v
+	}
 	if p, ok := data["Project"].(store.Project); ok {
 		// Request contexts aren't passed to render; these counts are one
 		// short query.

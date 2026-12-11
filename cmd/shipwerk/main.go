@@ -18,6 +18,7 @@ import (
 	"github.com/wigy/shipwerk/internal/llm/localdev"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/qa"
+	"github.com/wigy/shipwerk/internal/release"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
 	"github.com/wigy/shipwerk/internal/web"
@@ -65,6 +66,8 @@ func main() {
 	orch := orchestrator.New(st, runs, root)
 	work := workflow.New(st)
 	deployer := &deploy.Deployer{Store: st}
+	releaser := &release.Releaser{Store: st, Deploy: deployer}
+	deployer.Version = releaser.BuildVersion // builds are named vX.Y.Z or vX.Y.Z-rc.N+commit
 	actor, err := st.ActorByName(ctx, *actorName)
 	if err != nil {
 		log.Fatalf("actor %q: %v", *actorName, err)
@@ -81,15 +84,16 @@ func main() {
 		Runs:            runs,
 		Work:            work,
 		Deployer:        deployer,
+		Releaser:        releaser,
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
-	// Release stays manual: a person reports its outcome.
 	work.Register(workflow.StageSpecs, workflow.SpecsStage{Store: st, Writer: srv.SpecLauncher()})
 	work.Register(workflow.StageCoding, workflow.CodingStage{Store: st, Coding: workflow.Jobs{Store: st, Orchestrator: orch}})
 	work.Register(workflow.StageQA, workflow.QAStage{Store: st, Deploy: deployer,
 		Tester: &qa.Tester{Store: st, Runs: runs, Runner: orch}})
+	work.Register(workflow.StageRelease, workflow.ReleaseStage{Store: st, Releaser: releaser})
 	hs := &http.Server{Addr: *addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	stopped := make(chan struct{})
 	go func() {

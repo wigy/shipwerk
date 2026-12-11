@@ -137,6 +137,7 @@ type ProjectCounts struct {
 	WorkApprovals int // work items waiting for approval
 	OpenQuestions int // unanswered questions of any topic
 	PlanQuestions int // unanswered planning questions
+	ToRelease     int // work items waiting in the release stage
 }
 
 // ProjectCounts counts one project's open items in a single query.
@@ -149,7 +150,8 @@ func (s *Store) ProjectCounts(ctx context.Context, projectID int64) (ProjectCoun
 		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND state IN ('waiting_approval', 'failed')),
 		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND state = 'waiting_approval'),
 		(SELECT COUNT(*) FROM questions WHERE project_id = ?1 AND TRIM(answer) = ''),
-		(SELECT COUNT(*) FROM questions WHERE project_id = ?1 AND TRIM(answer) = '' AND topic = ?2)`, projectID, TopicPlanning).
-		Scan(&c.WaitingSpecs, &c.ActiveJobs, &c.OpenWork, &c.WorkAttention, &c.WorkApprovals, &c.OpenQuestions, &c.PlanQuestions)
+		(SELECT COUNT(*) FROM questions WHERE project_id = ?1 AND TRIM(answer) = '' AND topic = ?2),
+		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND stage = 'release' AND state = 'running')`, projectID, TopicPlanning).
+		Scan(&c.WaitingSpecs, &c.ActiveJobs, &c.OpenWork, &c.WorkAttention, &c.WorkApprovals, &c.OpenQuestions, &c.PlanQuestions, &c.ToRelease)
 	return c, err
 }

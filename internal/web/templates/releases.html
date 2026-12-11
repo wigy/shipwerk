@@ -1,0 +1,60 @@
+{{define "title"}}Releases · {{.Project.Name}} · Shipwerk{{end}}
+{{define "head"}}{{if .Active}}<meta http-equiv="refresh" content="5">{{end}}{{end}}
+{{define "content"}}{{$id := .Project.ID}}
+<div class="page-head">
+  <h1>Releases</h1>
+  <p class="lead">A release tags the commit that passed QA with the next version, pushes the tag and deploys it to production. Versions are <code>vMAJOR.MINOR.PATCH</code>: the major number counts the <a href="/projects/{{$id}}/milestones">milestones</a> marked done, features bump the minor number and fixes the patch number. Builds deployed before release are called <code>vX.Y.Z-rc.N+commit</code>.</p>
+</div>
+{{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}
+
+{{with .Plan}}
+<section class="card release-next">
+  <div class="bar"><h2>Next release</h2>
+    {{if not .Problem}}<span class="pill pill-approved">{{.Version}}</span>{{end}}
+    <a href="/projects/{{$id}}/settings#cp-release_live" class="edit-link">{{if $.Auto}}Automatic{{else}}Released by a person{{end}}</a></div>
+  {{if .Problem}}
+    <p class="muted">{{.Problem}}</p>
+  {{else}}
+    <p class="small"><strong>{{.Version}}</strong>: {{.Reason}}{{with .Last}} (after {{.Version}}){{else}} (the first release){{end}}.
+      Tags <code>{{slice .Commit 0 12}}</code> in {{.Repo.Name}}{{with .Target}} and deploys it to {{.Label}}{{else}}; no production server is configured, so nothing is deployed{{end}}.</p>
+    <h3>Ships</h3>
+    <ul class="list compact">
+      {{range .Items}}<li><span class="pill pill-type-{{.Type}}">{{.Type}}</span> <a href="/projects/{{$id}}/work/{{.ID}}">{{.Title}}</a>
+        <span class="muted small">{{if .Tested}}passed QA on <code>{{slice .Commit 0 12}}</code>{{else if .Commit}}merged in <code>{{slice .Commit 0 12}}</code>, not tested on a server{{else}}no commit recorded{{end}}</span></li>{{end}}
+    </ul>
+    {{if .Later}}
+    <p class="small muted">Waiting, but not in this commit (they go in a later release):</p>
+    <ul class="list compact">{{range .Later}}<li><a href="/projects/{{$id}}/work/{{.ID}}">{{.Title}}</a></li>{{end}}</ul>
+    {{end}}
+    {{if .Untested}}
+    <p class="warn small">This commit also contains changes of items that haven't passed QA yet; they would reach production untested:</p>
+    <ul class="list compact">{{range .Untested}}<li><a href="/projects/{{$id}}/work/{{.ID}}">{{.Title}}</a> <span class="muted small">{{.Stage}} · merged in <code>{{slice .Commit 0 12}}</code></span></li>{{end}}</ul>
+    {{end}}
+    <form method="post" action="/projects/{{$id}}/releases" class="release-form"
+      {{if .Target}}data-confirm="Release {{.Version}} and deploy it to production?"{{end}}>
+      <label>Version <span class="muted">(empty: {{.Version}})</span> <input name="version" placeholder="{{.Version}}" spellcheck="false"></label>
+      <button type="submit" class="approve">Release</button>
+    </form>
+  {{end}}
+</section>
+{{else}}{{if not .Enabled}}<p class="muted">Releases are not available in this server.</p>{{end}}
+{{end}}
+
+<h2>History</h2>
+{{if .Releases}}
+<ul class="list">
+  {{range .Releases}}
+  <li>
+    <strong>{{.Version}}</strong> <span class="pill pill-release-{{.Status}}">{{.Status}}</span>
+    <span class="muted small"><code>{{slice .Commit 0 12}}</code> · {{.Reason}} · {{.CreatedBy}} {{.CreatedAt}}
+      {{if .DeploymentID}}· <a href="/projects/{{$id}}/deployments/{{.DeploymentID}}">deployment {{.DeploymentID}}</a>{{else if not .Error}}· tag only{{end}}</span>
+    {{if .Error}}<div class="err small">{{.Error}}</div>{{else if .DeployError}}<div class="err small">{{.DeployError}}</div>{{end}}
+    {{if .Items}}<div class="small">{{range $i, $it := .Items}}{{if $i}}, {{end}}<a href="/projects/{{$id}}/work/{{$it.ID}}">{{$it.Title}}</a>{{end}}</div>{{end}}
+    {{if eq .Status "failed"}}
+    <form method="post" action="/projects/{{$id}}/releases/{{.ID}}/retry" class="inline"><button type="submit" class="secondary small">Retry</button></form>
+    {{end}}
+  </li>
+  {{end}}
+</ul>
+{{else}}<p class="muted">No releases yet.</p>{{end}}
+{{end}}

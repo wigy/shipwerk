@@ -20,6 +20,8 @@ type Run struct {
 	Stage   string
 	Attempt int
 	Ref     string
+	// StartedAt is when the run started (ISO time).
+	StartedAt string
 	// Comments are the comments of rejections and returns that sent the
 	// item back to this stage, oldest first.
 	Comments []string
@@ -246,7 +248,7 @@ func (s *Service) runValue(ctx context.Context, w store.WorkItem, run store.Work
 	if err != nil {
 		return Run{}, err
 	}
-	r := Run{ID: run.ID, Item: w, Stage: run.Stage, Attempt: run.Attempt, Ref: run.Ref, ActorID: actor}
+	r := Run{ID: run.ID, Item: w, Stage: run.Stage, Attempt: run.Attempt, Ref: run.Ref, StartedAt: run.StartedAt, ActorID: actor}
 	for i, t := range history {
 		if (t.Event == EvReject || t.Event == EvReturn) && t.ToStage == run.Stage && t.Comment != "" {
 			r.Comments = append(r.Comments, t.Comment)

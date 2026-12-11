@@ -6,6 +6,7 @@
 {{if .Deployment.Error}}<p class="err">{{.Deployment.Error}}</p>{{end}}
 <table class="facts">
   <tr><th>Environment</th><td>{{.EnvLabel}} ({{.Deployment.Host}})</td></tr>
+  {{if .Deployment.Version}}<tr><th>Version</th><td><code>{{.Deployment.Version}}</code></td></tr>{{end}}
   <tr><th>Commit</th><td>{{.Deployment.Repository}} <code>{{.Deployment.Commit}}</code></td></tr>
   {{if .Deployment.URL}}<tr><th>URL</th><td><a href="{{.Deployment.URL}}">{{.Deployment.URL}}</a></td></tr>{{end}}
   <tr><th>Started</th><td>{{.Deployment.StartedAt}} by {{.Deployment.StartedBy}}</td></tr>

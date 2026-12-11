@@ -159,3 +159,36 @@ func TestTargetValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestVersionedDeploy(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, "true")
+	e.target(t, store.EnvQA, "")
+	e.d.Version = func(ctx context.Context, projectID int64, commit string) (string, error) {
+		return "v1.3.0-rc.2+" + commit[:7], nil
+	}
+	id, err := e.d.Start(ctx, 1, store.EnvQA, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.d.Wait()
+	dep, _ := e.st.Deployment(ctx, 1, id)
+	want := "v1.3.0-rc.2+" + e.head[:7]
+	if dep.Version != want || !strings.Contains(dep.Log, "Deploying app "+want) {
+		t.Fatalf("%+v", dep)
+	}
+	script, _ := os.ReadFile(e.script)
+	for _, s := range []string{"--build-arg VERSION='" + want + "'", "-e APP_VERSION='" + want + "'",
+		"app:v1.3.0-rc.2-" + e.head[:7], "-t app:latest"} {
+		if !strings.Contains(string(script), s) {
+			t.Errorf("script lacks %q:\n%s", s, script)
+		}
+	}
+	// An explicit commit and version, as a release deploys.
+	if _, err := e.d.Deploy(ctx, Request{ProjectID: 1, Env: store.EnvQA, Commit: e.head, Version: "v1.3.0; rm -rf /", ActorID: 1}); err == nil {
+		t.Error("bad version accepted")
+	}
+	if _, err := e.d.Deploy(ctx, Request{ProjectID: 1, Env: store.EnvQA, Commit: "main", Version: "v1.3.0", ActorID: 1}); err == nil {
+		t.Error("branch name accepted as commit")
+	}
+}

@@ -79,7 +79,7 @@
   {{range .Deployments}}
   <li><a href="/projects/{{$.Project.ID}}/deployments/{{.ID}}">Deployment {{.ID}}</a>
     <span class="pill pill-deploy-{{.Status}}">{{.Status}}</span>
-    <span class="muted small">{{if eq .Env "qa"}}QA{{else}}Production{{end}} · {{.Repository}} <code>{{slice .Commit 0 12}}</code> · {{.StartedBy}} {{.StartedAt}}{{if .Error}} · {{.Error}}{{end}}</span></li>
+    <span class="muted small">{{if eq .Env "qa"}}QA{{else}}Production{{end}} · {{.Repository}} {{if .Version}}<code>{{.Version}}</code>{{else}}<code>{{slice .Commit 0 12}}</code>{{end}} · {{.StartedBy}} {{.StartedAt}}{{if .Error}} · {{.Error}}{{end}}</span></li>
   {{end}}
 </ul>
 {{end}}

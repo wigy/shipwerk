@@ -1,0 +1,70 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/wigy/shipwerk/internal/release"
+	"github.com/wigy/shipwerk/internal/store"
+	"github.com/wigy/shipwerk/internal/workflow"
+)
+
+func TestReleasesPage(t *testing.T) {
+	ctx := context.Background()
+	e, d, _ := deployEnv(t)
+	e.st.SetCheckpoint(ctx, "manual_testing", "none", e.actor.ID)
+	ms, _ := e.st.Items(ctx, store.Milestones, 1)
+	for _, m := range ms {
+		e.st.UpdateItem(ctx, store.Milestones, 1, m.ID, m.Title, "planned", m.BodyMD, e.actor.ID)
+	}
+	e.srv.opts.Releaser = &release.Releaser{Store: e.st, Deploy: d}
+	if body := get(t, e.ts.URL+"/projects/1/releases"); !strings.Contains(body, "No work item waits to be released") {
+		t.Fatal("empty plan not explained")
+	}
+	if res, body := e.post(t, "/projects/1/releases", url.Values{}); res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "No work item waits") {
+		t.Fatalf("release of nothing: %d", res.StatusCode)
+	}
+
+	// A feature through every (manual) stage to waiting in release.
+	work := e.srv.opts.Work
+	id, err := work.Create(ctx, store.WorkItem{ProjectID: 1, Type: store.WorkFeature, Title: "Export"}, true, e.actor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for e.item(t, id).Stage != workflow.StageRelease {
+		work.Tick(ctx)
+		w := e.item(t, id)
+		switch w.State {
+		case store.WorkApproval:
+			e.act(t, id, workflow.EvApprove, "")
+		case store.WorkRunning:
+			e.act(t, id, workflow.EvSucceed, "")
+		}
+	}
+	work.Tick(ctx)
+	body := get(t, e.ts.URL+"/projects/1/releases")
+	for _, want := range []string{"<strong>v0.1.0</strong>: new features", "Export", "no production server is configured"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("plan lacks %q", want)
+		}
+	}
+	if res, body := e.post(t, "/projects/1/releases", url.Values{"version": {"1.2"}}); res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "looks like v1.2.3") {
+		t.Fatalf("bad version: %d", res.StatusCode)
+	}
+	if res, _ := e.post(t, "/projects/1/releases", url.Values{"version": {"v0.2.0"}}); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("release: %d", res.StatusCode)
+	}
+	body = get(t, e.ts.URL+"/projects/1/releases")
+	if !strings.Contains(body, "<strong>v0.2.0</strong>") || !strings.Contains(body, "chosen by a person") || !strings.Contains(body, "tag only") {
+		t.Errorf("history:\n%s", body)
+	}
+	if res, _ := e.post(t, "/projects/1/releases/99/retry", url.Values{}); res.StatusCode != http.StatusNotFound {
+		t.Errorf("retry of nothing: %d", res.StatusCode)
+	}
+	if rel, err := e.st.ItemRelease(ctx, id, ""); err != nil || rel.Version != "v0.2.0" {
+		t.Errorf("item release %+v %v", rel, err)
+	}
+}
