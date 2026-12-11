@@ -1,6 +1,6 @@
 {{define "title"}}New {{.Item.Type}} · {{.Project.Name}} · Shipwerk{{end}}
 {{define "content"}}
-<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}/work">work</a> / new</nav>
+<nav class="crumbs"><a href="/projects/{{.Project.ID}}/work">Work</a> / New</nav>
 <h1>{{if eq .Item.Type "bug"}}Report a bug{{else}}New feature{{end}}</h1>
 {{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}
 <form method="post" action="/projects/{{.Project.ID}}/work" class="stack">

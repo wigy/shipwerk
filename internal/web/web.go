@@ -4,6 +4,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -90,7 +91,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"mul":  func(a, b any) float64 { return num(a) * num(b) },
 		"half": func(a any) float64 { return num(a) / 2 },
 	}
-	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item"} {
+	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/"+page+".html")
 		if err != nil {
@@ -226,24 +227,24 @@ func (s *Server) project(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	waiting, err := s.store.CountSpecs(r.Context(), p.ID, store.SpecWaiting)
+	ov, err := s.store.Overview(r.Context())
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	jobs, err := s.store.Jobs(r.Context(), p.ID)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	active := 0
-	for _, j := range jobs {
-		if j.Active() {
-			active++
+	var sum store.ProjectOverview
+	for _, po := range ov.Projects {
+		if po.ID == p.ID {
+			sum = po
 		}
 	}
+	total := 0
+	for _, n := range sum.Modules {
+		total += n
+	}
 	s.render(w, "project", map[string]any{"Project": p, "Rows": rows, "Agent": agent, "Lists": lists,
-		"Repos": repos, "Waiting": waiting, "ActiveJobs": active})
+		"Repos": repos, "Summary": sum, "Modules": total, "Complete": sum.Modules["complete"],
+		"ModuleStatuses": store.ModuleStatuses})
 }
 
 func (s *Server) document(w http.ResponseWriter, r *http.Request) {
@@ -350,6 +351,17 @@ func (s *Server) render(w http.ResponseWriter, page string, data map[string]any)
 // shown again because its input was refused.
 func (s *Server) renderStatus(w http.ResponseWriter, code int, page string, data map[string]any) {
 	data["Actor"] = s.actor
+	data["Area"] = pageArea(page)
+	if p, ok := data["Project"].(store.Project); ok {
+		// Request contexts aren't passed to render; these counts are one
+		// short query.
+		counts, err := s.store.ProjectCounts(context.Background(), p.ID)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		data["Nav"] = projectNav{Tab: pageTab(page, data), ProjectCounts: counts}
+	}
 	var buf bytes.Buffer
 	if err := s.tmpl[page].Execute(&buf, data); err != nil {
 		s.fail(w, err)
@@ -358,6 +370,47 @@ func (s *Server) renderStatus(w http.ResponseWriter, code int, page string, data
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
 	buf.WriteTo(w)
+}
+
+// projectNav is what the project sidebar needs: the current section and
+// the counts shown next to sections.
+type projectNav struct {
+	Tab string
+	store.ProjectCounts
+}
+
+// pageArea is the top navigation entry a page belongs to.
+func pageArea(page string) string {
+	switch page {
+	case "overview", "confirm":
+		return "overview"
+	case "settings", "checkpoints":
+		return "settings"
+	}
+	return "projects"
+}
+
+// pageTab is the project section a page belongs to.
+func pageTab(page string, data map[string]any) string {
+	switch page {
+	case "project":
+		return "home"
+	case "document", "history":
+		return "vision"
+	case "spec", "module_specs":
+		return "specs"
+	case "work_new", "work_item":
+		return "work"
+	case "job":
+		return "jobs"
+	case "item", "items":
+		if k, ok := data["Kind"].(store.ItemKind); ok {
+			return k.Key
+		}
+	case "project_settings":
+		return "settings"
+	}
+	return page
 }
 
 func (s *Server) fail(w http.ResponseWriter, err error) {

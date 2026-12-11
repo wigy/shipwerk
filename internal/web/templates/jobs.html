@@ -1,6 +1,5 @@
 {{define "title"}}Jobs · {{.Project.Name}} · Shipwerk{{end}}
 {{define "content"}}
-<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / jobs</nav>
 <h1>Jobs</h1>
 <p class="muted">Each job carries one approved <a href="/projects/{{.Project.ID}}/specs">spec</a> through implementation, review, a pull request, CI and merge. One job per module at a time.</p>
 {{if .Jobs}}

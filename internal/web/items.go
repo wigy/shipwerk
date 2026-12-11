@@ -10,12 +10,13 @@ import (
 	"github.com/wigy/shipwerk/internal/store"
 )
 
-// Milestones and decisions: list on the project page, one autosaved edit
-// page per item.
+// Milestones and decisions: a list page per kind (also summarized on the
+// project page), one autosaved edit page per item.
 
 func (s *Server) itemRoutes(mux *http.ServeMux) {
 	for _, k := range store.ItemKinds {
 		base := "/projects/{id}/" + k.Key
+		mux.HandleFunc("GET "+base, s.withKind(k, s.itemsPage))
 		mux.HandleFunc("POST "+base, s.withKind(k, s.createItem))
 		mux.HandleFunc("GET "+base+"/{item}", s.withKind(k, s.itemPage))
 		mux.HandleFunc("PUT "+base+"/{item}", s.withKind(k, s.saveItem))
@@ -39,7 +40,7 @@ func (s *Server) createItem(w http.ResponseWriter, r *http.Request, k store.Item
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	title := strings.TrimSpace(r.PostFormValue("title"))
 	if title == "" {
-		http.Redirect(w, r, "/projects/"+strconv.FormatInt(p.ID, 10)+"#"+k.Key, http.StatusSeeOther)
+		http.Redirect(w, r, "/projects/"+strconv.FormatInt(p.ID, 10)+"/"+k.Key, http.StatusSeeOther)
 		return
 	}
 	id, err := s.store.CreateItem(r.Context(), k, p.ID, title, s.actor.ID)
@@ -48,6 +49,19 @@ func (s *Server) createItem(w http.ResponseWriter, r *http.Request, k store.Item
 		return
 	}
 	http.Redirect(w, r, itemURL(k, p.ID, id), http.StatusSeeOther)
+}
+
+func (s *Server) itemsPage(w http.ResponseWriter, r *http.Request, k store.ItemKind) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	items, err := s.store.Items(r.Context(), k, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "items", map[string]any{"Project": p, "Kind": k, "Items": items})
 }
 
 // loadItem resolves project and item from the path.

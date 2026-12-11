@@ -1,7 +1,7 @@
 {{define "title"}}Job {{.Job.ID}} · {{.Project.Name}} · Shipwerk{{end}}
 {{define "head"}}{{if or (eq .Job.Status "queued") (eq .Job.Status "running")}}<meta http-equiv="refresh" content="5">{{end}}{{end}}
 {{define "content"}}
-<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}/jobs">jobs</a> / {{.Job.ID}}</nav>
+<nav class="crumbs"><a href="/projects/{{.Project.ID}}/jobs">Jobs</a> / Job {{.Job.ID}}</nav>
 <div class="bar">
   <h1>Job {{.Job.ID}}: {{.Job.SpecTitle}}</h1>
   <span class="pill pill-job-{{.Job.Status}}">{{.Job.Status}}</span>

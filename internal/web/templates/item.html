@@ -1,6 +1,6 @@
 {{define "title"}}{{.Item.Title}} · {{.Project.Name}} · Shipwerk{{end}}
 {{define "content"}}
-<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}#{{.Kind.Key}}">{{.Kind.Key}}</a></nav>
+<nav class="crumbs"><a href="/projects/{{.Project.ID}}/{{.Kind.Key}}">{{.Kind.Plural}}</a> / {{.Item.Title}}</nav>
 <form class="editor item-form" data-autosave-url="/projects/{{.Project.ID}}/{{.Kind.Key}}/{{.Item.ID}}"
       data-preview="preview" data-status="save-status" onsubmit="return false">
   <div class="bar">

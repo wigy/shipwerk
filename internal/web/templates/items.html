@@ -1,0 +1,22 @@
+{{define "title"}}{{.Kind.Plural}} · {{.Project.Name}} · Shipwerk{{end}}
+{{define "content"}}{{$kind := .Kind}}
+<div class="page-head">
+  <div><h1>{{.Kind.Plural}}</h1>
+    <p class="lead">{{if eq .Kind.Key "milestones"}}Where the project is heading, in order. The planner reads them.{{else}}Choices made for the project. The planner respects accepted ones.{{end}}</p></div>
+</div>
+<form method="post" action="/projects/{{.Project.ID}}/{{.Kind.Key}}" class="add">
+  <input name="title" placeholder="New {{.Kind.Singular}} title" required aria-label="New {{.Kind.Singular}} title">
+  <button type="submit">Add {{.Kind.Singular}}</button>
+</form>
+{{if .Items}}
+<ol class="list rows">
+  {{range .Items}}
+  <li>
+    <span class="pill pill-{{.Status}}">{{label .Status}}</span>
+    <a href="/projects/{{$.Project.ID}}/{{$kind.Key}}/{{.ID}}"><strong>{{.Title}}</strong></a>
+    <span class="muted small">updated {{.UpdatedAt}} by {{.UpdatedBy}}</span>
+  </li>
+  {{end}}
+</ol>
+{{else}}<p class="empty muted">No {{.Kind.Key}} yet.</p>{{end}}
+{{end}}

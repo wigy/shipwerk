@@ -1,9 +1,8 @@
 {{define "title"}}{{.Context.Name}} · {{.Project.Name}} · Shipwerk{{end}}
 {{define "content"}}
-<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / {{.Context.Name}}</nav>
 <div class="editor">
   <div class="bar">
-    <h1>{{.Context.Name}}</h1>
+    <h1>{{if eq .Context.Name "vision"}}Vision{{else}}{{.Context.Name}}{{end}}</h1>
     <span class="muted">{{if .Doc.ID}}updated {{.Doc.UpdatedAt}} by {{.Doc.UpdatedBy}}{{else}}not written yet{{end}}</span>
     <span id="save-status" class="muted" aria-live="polite"></span>
     <a href="/projects/{{.Project.ID}}/docs/{{.Context.Name}}/history">History</a>

@@ -31,7 +31,7 @@ func TestPageLinksResolve(t *testing.T) {
 
 	href := regexp.MustCompile(`href="(/[^"#]*)"`)
 	for _, page := range []string{"/", "/projects/1", "/projects/1/planning", "/settings",
-		"/projects/1/docs/vision", "/projects/1/milestones/1", "/projects/1/decisions/1",
+		"/projects/1/docs/vision", "/projects/1/milestones", "/projects/1/milestones/1", "/projects/1/decisions", "/projects/1/decisions/1",
 		"/projects/1/settings", "/projects/1/specs", "/settings/checkpoints", "/projects/1/jobs", "/overview", "/projects/1/work", "/projects/1/work/new"} {
 		body := get(t, ts.URL+page)
 		for _, m := range href.FindAllStringSubmatch(body, -1) {

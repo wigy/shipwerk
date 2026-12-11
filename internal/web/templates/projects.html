@@ -1,10 +1,14 @@
 {{define "content"}}
-<h1>Projects</h1>
-<ul class="list">
+<div class="page-head"><div><h1>Projects</h1>
+  <p class="lead">Each project goes from a vision through a plan and specs to merged code.</p></div></div>
+<div class="project-grid">
 {{range .Projects}}
-  <li><a href="/projects/{{.ID}}">{{.Name}}</a> <span class="muted">{{.Description}}</span></li>
+  <a class="card project-card" href="/projects/{{.ID}}">
+    <span class="side-mark">{{printf "%.1s" .Name}}</span>
+    <span><strong>{{.Name}}</strong>{{if .Description}}<span class="muted small">{{.Description}}</span>{{end}}</span>
+  </a>
 {{else}}
-  <li class="muted">No projects yet.</li>
+  <p class="empty muted">No projects yet.</p>
 {{end}}
-</ul>
+</div>
 {{end}}

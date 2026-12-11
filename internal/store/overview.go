@@ -127,3 +127,25 @@ func (s *Store) Overview(ctx context.Context) (Overview, error) {
 	o.Recent, err = s.queryRuns(ctx, `ORDER BY r.id DESC LIMIT ?`, OverviewRecentRuns)
 	return o, err
 }
+
+// ProjectCounts is what a project's navigation shows next to its sections.
+type ProjectCounts struct {
+	WaitingSpecs  int // specs waiting for approval
+	ActiveJobs    int // queued, running or waiting jobs
+	OpenWork      int // work items neither done nor cancelled
+	WorkAttention int // work items waiting for approval or failed
+	OpenQuestions int // unanswered questions of any topic
+}
+
+// ProjectCounts counts one project's open items in a single query.
+func (s *Store) ProjectCounts(ctx context.Context, projectID int64) (ProjectCounts, error) {
+	var c ProjectCounts
+	err := s.db.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM specs WHERE project_id = ?1 AND status = 'waiting_approval'),
+		(SELECT COUNT(*) FROM jobs WHERE project_id = ?1 AND status IN ('queued', 'running', 'waiting')),
+		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND state NOT IN ('done', 'cancelled')),
+		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND state IN ('waiting_approval', 'failed')),
+		(SELECT COUNT(*) FROM questions WHERE project_id = ?1 AND TRIM(answer) = '')`, projectID).
+		Scan(&c.WaitingSpecs, &c.ActiveJobs, &c.OpenWork, &c.WorkAttention, &c.OpenQuestions)
+	return c, err
+}

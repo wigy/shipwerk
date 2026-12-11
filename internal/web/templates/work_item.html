@@ -1,7 +1,7 @@
 {{define "title"}}{{.Item.Title}} · {{.Project.Name}} · Shipwerk{{end}}
 {{define "head"}}{{if .Active}}<meta http-equiv="refresh" content="10">{{end}}{{end}}
 {{define "content"}}
-<nav class="crumbs"><a href="/">Projects</a> / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a> / <a href="/projects/{{.Project.ID}}/work">work</a> / {{.Item.ID}}</nav>
+<nav class="crumbs"><a href="/projects/{{.Project.ID}}/work">Work</a> / {{.Item.Type}} {{.Item.ID}}</nav>
 <div class="bar">
   <span class="pill pill-type-{{.Item.Type}}">{{.Item.Type}}</span>
   <h1>{{.Item.Title}}</h1>

@@ -1,61 +1,80 @@
 {{define "title"}}{{.Project.Name}} · Shipwerk{{end}}
-{{define "content"}}
-<nav class="crumbs"><a href="/">Projects</a> / {{.Project.Name}}</nav>
-<div class="bar head"><h1>{{.Project.Name}}</h1><a href="/projects/{{.Project.ID}}/settings">Project settings</a></div>
-<p class="muted">{{.Project.Description}}</p>
-<section class="card launch">
-  <div class="bar">
-    <h2>Planning</h2>
-    <a href="/projects/{{.Project.ID}}/planning">Open planning</a>
-    <form method="post" action="/projects/{{.Project.ID}}/planning/runs">
+{{define "content"}}{{$id := .Project.ID}}
+<div class="page-head">
+  <div>
+    <h1>{{.Project.Name}}</h1>
+    {{if .Project.Description}}<p class="lead">{{.Project.Description}}</p>{{end}}
+  </div>
+  <div class="page-actions">
+    <a class="button secondary" href="/projects/{{$id}}/work/new">New feature</a>
+    <form method="post" action="/projects/{{$id}}/planning/runs"
+          title="The {{.Agent.Name}} agent turns the vision into modules and asks questions where it needs more information">
       <button type="submit">Launch planning</button>
     </form>
   </div>
-  <p class="muted">The {{.Agent.Name}} agent turns the vision into modules and their relations, and asks questions where it needs more information.
-    Choose <strong>Implement</strong> on a module to have specs written for it.</p>
-  <p><a href="/projects/{{.Project.ID}}/specs">Specs</a>{{if .Waiting}} <span class="badge">{{.Waiting}} waiting for approval</span>{{end}}
-    · <a href="/projects/{{.Project.ID}}/jobs">Jobs</a>{{if .ActiveJobs}} <span class="badge">{{.ActiveJobs}} active</span>{{end}}
-    · <a href="/projects/{{.Project.ID}}/work">Work</a> <span class="muted small">(features and bugs)</span></p>
-</section>
-{{range .Lists}}{{$kind := .Kind}}
-<section class="items" id="{{.Kind.Key}}">
-  <h2>{{.Kind.Plural}}</h2>
-  {{if .Items}}
-  <ol class="list">
-    {{range .Items}}
-    <li>
-      <span class="pill pill-{{.Status}}">{{label .Status}}</span>
-      <a href="/projects/{{$.Project.ID}}/{{$kind.Key}}/{{.ID}}">{{.Title}}</a>
-      <span class="muted small">· updated {{.UpdatedAt}} by {{.UpdatedBy}}</span>
-    </li>
+</div>
+
+<div class="tiles">
+  <a class="tile" href="/projects/{{$id}}/planning">
+    <span class="tile-label">Modules complete</span>
+    <span class="tile-value">{{.Complete}}<small> / {{.Modules}}</small></span>
+    <span class="meter" aria-hidden="true">{{range $st := .ModuleStatuses}}{{with index $.Summary.Modules $st}}<span class="meter-{{$st}}" style="flex:{{.}}" title="{{.}} {{label $st}}"></span>{{end}}{{end}}</span>
+  </a>
+  <a class="tile{{if .Nav.WaitingSpecs}} tile-attention{{end}}" href="/projects/{{$id}}/specs">
+    <span class="tile-label">Specs to approve</span>
+    <span class="tile-value">{{.Nav.WaitingSpecs}}</span>
+    <span class="tile-note">{{if .Nav.WaitingSpecs}}waiting for your decision{{else}}nothing waiting{{end}}</span>
+  </a>
+  <a class="tile{{if .Nav.WorkAttention}} tile-attention{{end}}" href="/projects/{{$id}}/work">
+    <span class="tile-label">Open work</span>
+    <span class="tile-value">{{.Nav.OpenWork}}</span>
+    <span class="tile-note">{{if .Nav.WorkAttention}}{{.Nav.WorkAttention}} need you{{else}}features and bugs{{end}}</span>
+  </a>
+  <a class="tile" href="/projects/{{$id}}/jobs">
+    <span class="tile-label">Active jobs</span>
+    <span class="tile-value">{{.Nav.ActiveJobs}}</span>
+    <span class="tile-note">{{if .Summary.RunningRuns}}{{.Summary.RunningRuns}} agent run(s) now{{else}}no agent running{{end}}</span>
+  </a>
+  <a class="tile{{if .Nav.OpenQuestions}} tile-attention{{end}}" href="/projects/{{$id}}/planning">
+    <span class="tile-label">Open questions</span>
+    <span class="tile-value">{{.Nav.OpenQuestions}}</span>
+    <span class="tile-note">from planning and specs</span>
+  </a>
+</div>
+
+<div class="home-grid">
+  {{range .Rows}}{{if eq .Context.Name "vision"}}
+  <section class="card vision-card">
+    <div class="card-head">
+      <h2>Vision</h2>
+      <span class="muted small">{{if .Doc}}updated {{.Doc.UpdatedAt}} by {{.Doc.UpdatedBy}}{{end}}</span>
+      <a href="/projects/{{$id}}/docs/vision">Edit</a>
+    </div>
+    {{if .Doc}}<div class="md clip">{{markdown .Doc.BodyMD}}</div>
+    <a class="more" href="/projects/{{$id}}/docs/vision">Read the whole vision</a>
+    {{else}}<p class="muted">Not written yet. <a href="/projects/{{$id}}/docs/vision">Write the vision</a> to start planning.</p>{{end}}
+  </section>
+  {{end}}{{end}}
+
+  <div class="home-side">
+    {{range .Lists}}{{$kind := .Kind}}
+    <section class="card" id="{{.Kind.Key}}">
+      <div class="card-head"><h2>{{.Kind.Plural}}</h2><a href="/projects/{{$id}}/{{.Kind.Key}}">All</a></div>
+      {{if .Items}}
+      <ul class="compact">
+        {{range .Items}}<li><span class="pill pill-{{.Status}}">{{label .Status}}</span><a href="/projects/{{$id}}/{{$kind.Key}}/{{.ID}}">{{.Title}}</a></li>{{end}}
+      </ul>
+      {{else}}<p class="muted small">No {{.Kind.Key}} yet. <a href="/projects/{{$id}}/{{.Kind.Key}}">Add one</a></p>{{end}}
+    </section>
     {{end}}
-  </ol>
-  {{else}}<p class="muted">No {{.Kind.Key}} yet.</p>{{end}}
-  <form method="post" action="/projects/{{$.Project.ID}}/{{.Kind.Key}}" class="add">
-    <input name="title" placeholder="New {{.Kind.Singular}} title" required>
-    <button type="submit">Add</button>
-  </form>
-</section>
-{{end}}
-<section class="items" id="repositories">
-  <h2>Git repositories</h2>
-  {{if .Repos}}
-  <ul class="list">
-    {{range .Repos}}
-    <li><strong>{{.Name}}</strong> <code>{{.URL}}</code> <span class="muted small">· branch {{.DefaultBranch}}{{if .LocalPath}} · agent checkout {{.LocalPath}}{{end}}</span></li>
-    {{end}}
-  </ul>
-  {{else}}<p class="muted">No repositories yet.</p>{{end}}
-  <p><a href="/projects/{{.Project.ID}}/settings#repositories">Manage repositories</a></p>
-</section>
-<h2>Documents</h2>
-<ul class="list">
-{{range .Rows}}
-  <li>
-    <a href="/projects/{{$.Project.ID}}/docs/{{.Context.Name}}">{{.Context.Name}}</a>
-    <span class="muted">{{.Context.Description}}</span>
-    {{if .Doc}}<span class="muted">· updated {{.Doc.UpdatedAt}} by {{.Doc.UpdatedBy}}</span>{{else}}<span class="muted">· not written yet</span>{{end}}
-  </li>
-{{end}}
-</ul>
+    <section class="card" id="repositories">
+      <div class="card-head"><h2>Repositories</h2><a href="/projects/{{$id}}/settings#repositories">Manage</a></div>
+      {{if .Repos}}
+      <ul class="compact">
+        {{range .Repos}}<li><strong>{{.Name}}</strong> <span class="muted small mono">{{.DefaultBranch}}</span>{{if not .LocalPath}} <span class="pill">no agent checkout</span>{{end}}</li>{{end}}
+      </ul>
+      {{else}}<p class="muted small">No repositories yet.</p>{{end}}
+    </section>
+  </div>
+</div>
 {{end}}
