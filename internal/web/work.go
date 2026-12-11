@@ -240,6 +240,19 @@ func (s *Server) workAction(w http.ResponseWriter, r *http.Request) {
 	version, _ := strconv.Atoi(r.PostFormValue("version"))
 	comment := strings.TrimSpace(strings.ReplaceAll(r.PostFormValue("comment"), "\r\n", "\n"))
 	err := s.opts.Work.Apply(r.Context(), p.ID, item.ID, r.PostFormValue("event"), s.actor.ID, comment, version)
+	if r.PostFormValue("back") == "workflows" {
+		switch {
+		case errors.Is(err, store.ErrWorkItemStale):
+			s.renderWorkflows(w, r, p, "“"+item.Title+"” changed meanwhile (someone else may have acted on it); nothing was done. Check its current state below.", http.StatusConflict)
+		case isUserError(err):
+			s.renderWorkflows(w, r, p, "“"+item.Title+"”: "+err.Error(), http.StatusUnprocessableEntity)
+		case err != nil:
+			s.fail(w, err)
+		default:
+			http.Redirect(w, r, workflowsURL(p.ID)+"#approvals", http.StatusSeeOther)
+		}
+		return
+	}
 	if isUserError(err) {
 		code := http.StatusUnprocessableEntity
 		if errors.Is(err, store.ErrWorkItemStale) {

@@ -82,25 +82,12 @@ func (s *Service) Register(stage string, h StageHandler) { s.handlers[stage] = h
 // Manual reports whether a stage has no handler.
 func (s *Service) Manual(stage string) bool { return s.handlers[stage] == nil }
 
-// Definition returns the workflow of an item. The approval after specs
-// follows the spec approval checkpoint: when specs are approved
-// automatically, the workflow doesn't ask again.
+// Definition returns the workflow of an item as its project runs it: the
+// project's approval choices, else the spec approval checkpoint for the
+// approval after specs, else the definition (see projectDefinition).
 func (s *Service) Definition(ctx context.Context, w store.WorkItem) (Definition, error) {
-	d, ok := Definitions[w.Type]
-	if !ok {
-		return d, fmt.Errorf("no workflow for %q", w.Type)
-	}
-	cp, err := s.st.Checkpoint(ctx, "spec_approval")
-	if err != nil {
-		return d, err
-	}
-	d.Stages = slices.Clone(d.Stages)
-	for i := range d.Stages {
-		if d.Stages[i].Key == StageSpecs && cp.IsAuto() {
-			d.Stages[i].ApprovalAfter = false
-		}
-	}
-	return d, nil
+	d, _, err := projectDefinition(ctx, s.st, w.ProjectID, w.Type)
+	return d, err
 }
 
 // Create stores a new item and, if start is set, starts it.

@@ -18,23 +18,32 @@ type SpecWriter interface {
 	Stop(ctx context.Context, runID, actorID int64) error
 }
 
-// SpecsStage writes an item's specs with the spec writer agent. Bugs' specs
-// are approved at once; a feature's wait for the workflow's approval (which
-// approves them), unless the spec approval checkpoint is automatic.
+// SpecsStage writes an item's specs with the spec writer agent. When the
+// item's workflow asks for approval after specs, the specs wait for it (the
+// approval approves them); otherwise they are approved at once.
 type SpecsStage struct {
 	Store  *store.Store
 	Writer SpecWriter
 }
 
 func (h SpecsStage) approveNote(ctx context.Context, w store.WorkItem) (string, error) {
-	if w.Type == store.WorkBug {
-		return "Approved automatically: a bug's specs need no approval in its workflow.", nil
-	}
-	cp, err := h.Store.Checkpoint(ctx, "spec_approval")
-	if err != nil || !cp.IsAuto() {
+	_, settings, err := projectDefinition(ctx, h.Store, w.ProjectID, w.Type)
+	if err != nil {
 		return "", err
 	}
-	return "Approved automatically: the spec approval checkpoint is set to automatic.", nil
+	for _, st := range settings {
+		if st.Key != StageSpecs || st.ApprovalAfter {
+			continue
+		}
+		switch st.Source {
+		case SourceCheckpoint:
+			return "Approved automatically: the spec approval checkpoint is set to automatic.", nil
+		case SourceProject:
+			return "Approved automatically: this project's " + w.Type + " workflow asks no approval after specs.", nil
+		}
+		return "Approved automatically: a " + w.Type + "'s specs need no approval in its workflow.", nil
+	}
+	return "", nil
 }
 
 func (h SpecsStage) Start(ctx context.Context, run Run) (string, error) {

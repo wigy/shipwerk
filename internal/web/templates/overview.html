@@ -21,7 +21,7 @@
       <dt>Questions</dt><dd>{{if .OpenQuestions}}<span class="badge">{{.OpenQuestions}} open</span>{{else}}<span class="muted">none open</span>{{end}}</dd>
       <dt>Specs</dt><dd><a href="/projects/{{.ID}}/specs">{{if .WaitingSpecs}}<span class="badge">{{.WaitingSpecs}} waiting for approval</span>{{else}}none waiting{{end}}</a></dd>
       <dt>Jobs</dt><dd><a href="/projects/{{.ID}}/jobs">{{if .ActiveJobs}}{{.ActiveJobs}} active{{else}}none active{{end}}</a></dd>
-      <dt>Work</dt><dd><a href="/projects/{{.ID}}/work">{{if .OpenWork}}{{.OpenWork}} open{{else}}none open{{end}}</a>{{with index .Work "waiting_approval"}} · <a href="/projects/{{$p.ID}}/work?state=waiting_approval"><span class="badge">{{.}} need approval</span></a>{{end}}{{with index .Work "failed"}} · <a href="/projects/{{$p.ID}}/work?state=failed"><span class="badge badge-err">{{.}} failed</span></a>{{end}}</dd>
+      <dt>Work</dt><dd><a href="/projects/{{.ID}}/work">{{if .OpenWork}}{{.OpenWork}} open{{else}}none open{{end}}</a>{{with index .Work "waiting_approval"}} · <a href="/projects/{{$p.ID}}/workflows#approvals"><span class="badge">{{.}} need approval</span></a>{{end}}{{with index .Work "failed"}} · <a href="/projects/{{$p.ID}}/work?state=failed"><span class="badge badge-err">{{.}} failed</span></a>{{end}}</dd>
     </dl>
   </article>
   {{else}}<p class="muted">No projects yet.</p>{{end}}

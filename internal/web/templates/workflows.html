@@ -1,0 +1,65 @@
+{{define "title"}}Workflows · {{.Project.Name}} · Shipwerk{{end}}
+{{define "content"}}{{$id := .Project.ID}}
+<div class="page-head">
+  <div><h1>Workflows</h1>
+    <p class="lead">How <a href="/projects/{{$id}}/work">features and bugs</a> move through this project, and the items waiting for your approval.</p></div>
+</div>
+{{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}
+
+<section id="approvals">
+  <h2>Waiting for approval {{with .Waiting}}<span class="badge">{{len .}}</span>{{end}}</h2>
+  {{range .Waiting}}
+  <article class="card approval">
+    <div class="bar">
+      <span class="pill pill-type-{{.Type}}">{{.Type}}</span>
+      <h3><a href="/projects/{{$id}}/work/{{.ID}}">{{.Title}}</a></h3>
+      <span class="muted small">after {{.StageLabel}} · updated {{.UpdatedAt}}</span>
+    </div>
+    {{if .Message}}<p class="muted small">{{.Message}}</p>{{end}}
+    {{if eq .Stage "specs"}}<p class="small">Approving approves its {{if .Specs}}{{.Specs}} waiting spec(s){{else}}specs{{end}}; rejecting rejects them and has new ones written. <a href="/projects/{{$id}}/work/{{.ID}}">Read the specs</a></p>{{end}}
+    <form method="post" action="/projects/{{$id}}/work/{{.ID}}/actions" class="approval-form">
+      <input type="hidden" name="version" value="{{.Version}}">
+      <input type="hidden" name="back" value="workflows">
+      <textarea name="comment" rows="2" placeholder="Comment (required to reject or return)" aria-label="Comment for {{.Title}}"></textarea>
+      <div class="actions">
+        {{if .Allowed.approve}}<button type="submit" name="event" value="approve" class="approve">Approve</button>{{end}}
+        {{if .Allowed.reject}}<button type="submit" name="event" value="reject" class="reject">Reject</button>{{end}}
+        {{if .Allowed.return}}<button type="submit" name="event" value="return" class="secondary">Return to coding</button>{{end}}
+      </div>
+    </form>
+  </article>
+  {{else}}<p class="empty muted">Nothing waits for approval.</p>{{end}}
+</section>
+
+<h2>Approval points</h2>
+<p class="muted small">Choose after which stages a person approves before an item moves on. Stages are fixed; specs and coding run by agents, QA and release are reported by a person. A change applies from an item's next stage; items already waiting keep waiting.</p>
+{{range .Workflows}}{{$flow := .}}
+<section class="card workflow" id="workflow-{{.Type}}">
+  <div class="card-head">
+    <h2>{{if eq .Type "feature"}}Feature{{else if eq .Type "bug"}}Bug{{else}}{{.Type}}{{end}} workflow</h2>
+    {{if .Customized}}<span class="pill pill-in_progress">changed for this project</span>{{else}}<span class="pill">defaults</span>{{end}}
+    {{if eq $.Saved .Type}}<span class="ok small">Saved</span>{{end}}
+  </div>
+  <form method="post" action="/projects/{{$id}}/workflows/{{.Type}}">
+    <ol class="flow">
+      {{range $i, $st := .Stages}}
+      <li class="flow-stage">
+        <strong>{{.Label}}</strong>
+        <span class="muted small">{{if index $.Manual .Key}}reported by a person{{else}}run by an agent{{end}}</span>
+      </li>
+      {{if .Configurable}}
+      <li class="flow-gate{{if .ApprovalAfter}} on{{end}}">
+        <label><input type="checkbox" name="approval" value="{{.Key}}"{{if .ApprovalAfter}} checked{{end}}> Human approval</label>
+        <span class="muted small">{{if eq .Source "project"}}set by {{.UpdatedBy}}{{else if eq .Source "checkpoint"}}off: <a href="/settings/checkpoints">spec approval</a> is automatic{{else}}default{{end}}</span>
+      </li>
+      {{end}}
+      {{end}}
+    </ol>
+    <div class="actions">
+      <button type="submit">Save</button>
+      {{if .Customized}}<button type="submit" name="action" value="reset" class="secondary">Reset to defaults</button>{{end}}
+    </div>
+  </form>
+</section>
+{{end}}
+{{end}}

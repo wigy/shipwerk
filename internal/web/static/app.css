@@ -359,3 +359,18 @@ a.button .count-badge { margin-left:.15rem; }
 .implemented-note { margin-top:0; }
 .mark-implemented { margin-top:1rem; padding-top:.75rem; border-top:1px solid var(--line); }
 .complete-note { margin:0 0 .25rem; }
+
+/* Workflows */
+.approval { max-width:60rem; }
+.approval .bar h3 { font-size:1.02rem; }
+.approval-form textarea { width:100%; max-width:46rem; margin-top:.25rem; resize:vertical; }
+.workflow { max-width:none; }
+.flow { list-style:none; padding:0 0 .25rem; margin:.5rem 0 1rem; display:flex; align-items:stretch; overflow-x:auto; }
+.flow-stage { flex:0 0 auto; display:flex; flex-direction:column; justify-content:center; min-width:8rem; padding:.7rem .9rem; background:var(--sunken); border:1px solid var(--line-2); border-radius:var(--radius-sm); }
+.flow-gate { position:relative; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:.15rem; padding:0 .4rem; flex:1 1 9rem; min-width:9rem; text-align:center; }
+.flow-gate::before { content:""; position:absolute; left:0; right:0; top:50%; border-top:2px solid var(--line-2); z-index:0; }
+.flow-gate > * { position:relative; z-index:1; background:var(--surface); padding:0 .35rem; }
+.flow-gate label { white-space:nowrap; font-size:.85rem; font-weight:600; cursor:pointer; border:1px solid var(--line-2); border-radius:999px; padding:.2rem .65rem; display:flex; gap:.35rem; align-items:center; }
+.flow-gate.on label { border-color:var(--amber-line); background:var(--amber-bg); color:var(--amber); }
+.flow-gate.on::before { border-top-style:dashed; border-color:#f79009; }
+.flow-gate .small { margin-top:.2rem; }
