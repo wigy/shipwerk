@@ -55,7 +55,7 @@ func (s *Server) implementModule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err = s.specs.Module(ctx, p.ID, m, s.actor.ID)
+	_, err = s.specs.Module(ctx, p.ID, m, s.who(r.Context()).ID)
 	var perr specwriter.ProviderError
 	if errors.As(err, &perr) {
 		s.renderPlanning(w, r, p, perr.Error())
@@ -370,7 +370,7 @@ func (s *Server) decideSpec(w http.ResponseWriter, r *http.Request) {
 	note := strings.ReplaceAll(r.PostFormValue("note"), "\r\n", "\n")
 	version, _ := strconv.Atoi(r.PostFormValue("version"))
 	action := r.PostFormValue("action")
-	err := s.store.DecideSpec(r.Context(), p.ID, sp.ID, action, note, version, s.actor.ID)
+	err := s.store.DecideSpec(r.Context(), p.ID, sp.ID, action, note, version, s.who(r.Context()).ID)
 	if isUserError(err) {
 		sp.DecisionNote = note
 		code := http.StatusUnprocessableEntity
@@ -408,7 +408,7 @@ func (s *Server) editSpec(w http.ResponseWriter, r *http.Request) {
 	form := &specForm{Title: r.PostFormValue("title"), Summary: r.PostFormValue("summary"), Body: r.PostFormValue("body"),
 		Test: r.PostFormValue("test")}
 	form.Version, _ = strconv.Atoi(r.PostFormValue("version"))
-	_, err := s.store.EditSpec(r.Context(), p.ID, sp.ID, form.Title, form.Summary, form.Body, form.Test, form.Version, s.actor.ID)
+	_, err := s.store.EditSpec(r.Context(), p.ID, sp.ID, form.Title, form.Summary, form.Body, form.Test, form.Version, s.who(r.Context()).ID)
 	if isUserError(err) {
 		code := http.StatusUnprocessableEntity
 		if errors.Is(err, store.ErrSpecStale) {

@@ -419,3 +419,10 @@ form.inline { display:inline; }
 .pre-wrap { white-space:pre-wrap; }
 .clamp { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-wrap; }
 p.ok[role=status] { background:var(--green-bg); border:1px solid var(--green); padding:.55rem .8rem; border-radius:var(--radius-sm); }
+
+/* Sign-in */
+.card.login { max-width:28rem; margin:4rem auto; text-align:center; }
+button.link-button { background:none; border:0; box-shadow:none; color:inherit; padding:.25rem .5rem; font-weight:500; opacity:.8; }
+button.link-button:hover { background:none; opacity:1; text-decoration:underline; }
+fieldset.plain { border:0; padding:0; margin:0; min-width:0; }
+fieldset.plain[disabled] { opacity:.75; }

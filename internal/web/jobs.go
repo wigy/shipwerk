@@ -33,7 +33,7 @@ func (s *Server) startJob(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "repository "+repo.Name+" has no agent checkout; set one in the project settings", http.StatusUnprocessableEntity)
 		return
 	}
-	id, err := s.store.CreateJob(r.Context(), p.ID, sp.ID, repoID, s.actor.ID)
+	id, err := s.store.CreateJob(r.Context(), p.ID, sp.ID, repoID, s.who(r.Context()).ID)
 	if isUserError(err) {
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		return
@@ -79,7 +79,7 @@ func (s *Server) autoStart(ctx context.Context, projectID int64, moduleKey strin
 		if jobs, err := s.store.SpecJobs(ctx, projectID, sp.ID); err != nil || len(jobs) > 0 {
 			continue
 		}
-		_, err := s.store.CreateJob(ctx, projectID, sp.ID, repoID, s.actor.ID)
+		_, err := s.store.CreateJob(ctx, projectID, sp.ID, repoID, s.who(ctx).ID)
 		if err != nil && !errors.Is(err, store.ErrModuleBusy) {
 			log.Printf("auto start (project %d, spec %d): %v", projectID, sp.ID, err)
 		}
@@ -203,7 +203,7 @@ func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.opts.Orchestrator != nil {
-		if _, err := s.opts.Orchestrator.Cancel(r.Context(), p.ID, j.ID, s.actor.ID); err != nil {
+		if _, err := s.opts.Orchestrator.Cancel(r.Context(), p.ID, j.ID, s.who(r.Context()).ID); err != nil {
 			s.fail(w, err)
 			return
 		}
@@ -223,7 +223,7 @@ func (s *Server) jobAction(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	note := strings.TrimSpace(strings.ReplaceAll(r.PostFormValue("note"), "\r\n", "\n"))
-	err := s.opts.Orchestrator.Act(r.Context(), p.ID, j.ID, s.actor.ID, r.PostFormValue("action"), note)
+	err := s.opts.Orchestrator.Act(r.Context(), p.ID, j.ID, s.who(r.Context()).ID, r.PostFormValue("action"), note)
 	if isUserError(err) {
 		s.renderJob(w, r, p, j, err.Error(), http.StatusUnprocessableEntity)
 		return

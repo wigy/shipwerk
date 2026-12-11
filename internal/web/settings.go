@@ -77,6 +77,9 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, test *te
 }
 
 func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
@@ -108,14 +111,14 @@ func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
 		s.renderSettings(w, r, nil, agent.Name+": model and system prompt are required.")
 		return
 	}
-	err = s.store.UpdateAgent(r.Context(), key, provider, model, prompt, maxParallel, s.actor.ID)
+	err = s.store.UpdateAgent(r.Context(), key, provider, model, prompt, maxParallel, s.who(r.Context()).ID)
 	if err == nil && key == orchestrator.ReviewerKey {
 		rounds, convErr := strconv.Atoi(strings.TrimSpace(r.PostFormValue("review_rounds")))
 		if convErr != nil {
 			s.renderSettings(w, r, nil, agent.Name+": review rounds must be a number.")
 			return
 		}
-		err = s.store.SetReviewRounds(r.Context(), key, rounds, s.actor.ID)
+		err = s.store.SetReviewRounds(r.Context(), key, rounds, s.who(r.Context()).ID)
 	}
 	if isUserError(err) {
 		s.renderSettings(w, r, nil, agent.Name+": "+err.Error())
@@ -130,6 +133,9 @@ func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
 
 // testAgent sends a tiny request through the agent's saved provider and model.
 func (s *Server) testAgent(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	g, err := s.store.Agent(r.Context(), r.PathValue("key"))
 	if errors.Is(err, store.ErrNotFound) {
 		http.NotFound(w, r)

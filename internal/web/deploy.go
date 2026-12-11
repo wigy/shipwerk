@@ -95,7 +95,7 @@ func (s *Server) saveDeployTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	err := s.selfPort(t)
 	if err == nil {
-		err = s.store.SetDeployTarget(r.Context(), t, s.actor.ID)
+		err = s.store.SetDeployTarget(r.Context(), t, s.who(r.Context()).ID)
 	}
 	if err != nil {
 		if !isUserError(err) {
@@ -152,7 +152,7 @@ func (s *Server) startDeployment(r *http.Request, projectID int64, env string, w
 	if s.opts.Deployer == nil {
 		return 0, errNoDeployer
 	}
-	id, err := s.opts.Deployer.Start(r.Context(), projectID, env, workRunID, s.actor.ID)
+	id, err := s.opts.Deployer.Start(r.Context(), projectID, env, workRunID, s.who(r.Context()).ID)
 	if errors.Is(err, store.ErrNotFound) {
 		return 0, store.ValidationError(store.EnvLabel(env) + " has no deployment configured")
 	}

@@ -1,0 +1,9 @@
+{{define "title"}}Sign in · Shipwerk{{end}}
+{{define "content"}}
+<section class="card login">
+  <h1>Sign in</h1>
+  {{if .Message}}<p class="{{if eq .Message "You are signed out."}}muted{{else}}err{{end}}" role="alert">{{.Message}}</p>{{end}}
+  <p class="muted">Shipwerk is open to the people its admins allow. Sign in with your Google account.</p>
+  <p><a class="button" href="/auth/google?next={{.Next}}">Sign in with Google</a></p>
+</section>
+{{end}}

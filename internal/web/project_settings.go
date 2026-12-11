@@ -111,7 +111,7 @@ func (s *Server) addRepository(w http.ResponseWriter, r *http.Request) {
 	}
 	repo := repoFromForm(r)
 	repo.ProjectID = p.ID
-	if _, err := s.store.AddRepository(r.Context(), repo, s.actor.ID); err != nil {
+	if _, err := s.store.AddRepository(r.Context(), repo, s.who(r.Context()).ID); err != nil {
 		if !isUserError(err) {
 			s.fail(w, err)
 			return
@@ -158,7 +158,7 @@ func (s *Server) saveRepository(w http.ResponseWriter, r *http.Request) {
 	}
 	upd := repoFromForm(r)
 	upd.ID, upd.ProjectID = repo.ID, repo.ProjectID
-	if err := s.store.UpdateRepository(r.Context(), upd, s.actor.ID); err != nil {
+	if err := s.store.UpdateRepository(r.Context(), upd, s.who(r.Context()).ID); err != nil {
 		if !isUserError(err) {
 			s.fail(w, err)
 			return

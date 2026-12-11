@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log"
 	"net"
@@ -28,7 +29,7 @@ import (
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "listen address")
 	dbPath := flag.String("db", "shipwerk.db", "SQLite database file")
-	actorName := flag.String("actor", "wigy", "actor all input is attributed to (no login yet)")
+	actorName := flag.String("actor", "wigy", "actor input is attributed to without Google sign-in; the first admin to sign in takes it over")
 	worktrees := flag.String("worktrees", "~/.local/share/shipwerk/worktrees", "directory for coding jobs' git worktrees")
 	flag.Parse()
 
@@ -79,7 +80,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	auth, err := authFromEnv(*actorName)
+	if err != nil {
+		log.Fatal(err)
+	}
 	srv, err := web.New(st, actor, web.Options{
+		Auth:            auth,
 		LocalLLM:        localdev.New(2),
 		LocalLLMBaseURL: localBase + "/local-llm",
 		Orchestrator:    orch,
@@ -126,4 +132,27 @@ func selfURL(addr string) (string, error) {
 		host = "127.0.0.1"
 	}
 	return "http://" + net.JoinHostPort(host, port), nil
+}
+
+// authFromEnv turns on Google sign-in when SHIPWERK_GOOGLE_CLIENT_ID is
+// set. Without it the server has no login: run it only where nobody else
+// reaches it.
+func authFromEnv(claim string) (*web.Auth, error) {
+	id := os.Getenv("SHIPWERK_GOOGLE_CLIENT_ID")
+	if id == "" {
+		return nil, nil
+	}
+	a := &web.Auth{GoogleClientID: id, GoogleClientSecret: os.Getenv("SHIPWERK_GOOGLE_CLIENT_SECRET"),
+		PublicURL: os.Getenv("SHIPWERK_PUBLIC_URL"), Admins: web.SplitEmails(os.Getenv("SHIPWERK_ADMIN_EMAILS")),
+		Allowed: web.SplitEmails(os.Getenv("SHIPWERK_ALLOWED_EMAILS")), ClaimActor: claim}
+	switch {
+	case a.GoogleClientSecret == "":
+		return nil, errors.New("SHIPWERK_GOOGLE_CLIENT_SECRET is not set")
+	case !strings.HasPrefix(a.PublicURL, "http"):
+		return nil, errors.New("SHIPWERK_PUBLIC_URL must be the server's URL, e.g. https://shipwerk.example.com")
+	case len(a.Admins) == 0:
+		return nil, errors.New("SHIPWERK_ADMIN_EMAILS names nobody")
+	}
+	log.Printf("Google sign-in: %d admin(s), %d other user(s) allowed", len(a.Admins), len(a.Allowed))
+	return a, nil
 }

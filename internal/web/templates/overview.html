@@ -34,7 +34,8 @@
     <div class="bar">
       <h3>{{.Name}}</h3>
       {{if .Stopped}}<span class="pill pill-stopped">stopped</span>{{else}}<span class="pill pill-started">started</span>{{end}}
-      {{if .Stopped}}
+      {{if not $.User.Admin}}
+      {{else if .Stopped}}
       <form method="post" action="/agents/{{.Key}}/start"><button type="submit">Start</button></form>
       {{else}}
       <form method="post" action="/agents/{{.Key}}/stop" {{with .Running}}data-confirm="Stop {{$agent.Name}}? {{len .}} running run(s) will be cancelled and their results discarded."{{end}}>

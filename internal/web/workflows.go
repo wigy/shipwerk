@@ -109,7 +109,7 @@ func (s *Server) saveWorkflow(w http.ResponseWriter, r *http.Request) {
 		for _, stage := range r.PostForm["approval"] {
 			approvals[stage] = true
 		}
-		err = s.opts.Work.SetApprovals(r.Context(), p.ID, typ, approvals, s.actor.ID)
+		err = s.opts.Work.SetApprovals(r.Context(), p.ID, typ, approvals, s.who(r.Context()).ID)
 	}
 	var invalid store.ValidationError
 	if errors.As(err, &invalid) {

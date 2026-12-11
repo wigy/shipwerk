@@ -120,7 +120,7 @@ func (s *Server) createWork(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	start := r.PostFormValue("start") != ""
-	id, err := s.opts.Work.Create(r.Context(), item, start, s.actor.ID)
+	id, err := s.opts.Work.Create(r.Context(), item, start, s.who(r.Context()).ID)
 	if isUserError(err) {
 		s.renderNewWork(w, r, p, item, start, err.Error(), http.StatusUnprocessableEntity)
 		return
@@ -326,7 +326,7 @@ func (s *Server) workAction(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	version, _ := strconv.Atoi(r.PostFormValue("version"))
 	comment := strings.TrimSpace(strings.ReplaceAll(r.PostFormValue("comment"), "\r\n", "\n"))
-	err := s.opts.Work.Apply(r.Context(), p.ID, item.ID, r.PostFormValue("event"), s.actor.ID, comment, version)
+	err := s.opts.Work.Apply(r.Context(), p.ID, item.ID, r.PostFormValue("event"), s.who(r.Context()).ID, comment, version)
 	if r.PostFormValue("back") == "workflows" {
 		switch {
 		case errors.Is(err, store.ErrWorkItemStale):

@@ -1,0 +1,6 @@
+# .git stays: the build reads its version from the Git tag.
+/.internal/
+/shipwerk
+*.db
+*.db-shm
+*.db-wal

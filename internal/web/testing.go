@@ -168,7 +168,7 @@ func (s *Server) testingAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	note := strings.TrimSpace(strings.ReplaceAll(r.PostFormValue("note"), "\r\n", "\n"))
-	err := s.opts.Orchestrator.Act(r.Context(), p.ID, j.ID, s.actor.ID, action, note)
+	err := s.opts.Orchestrator.Act(r.Context(), p.ID, j.ID, s.who(r.Context()).ID, action, note)
 	if isUserError(err) {
 		s.renderTestingJob(w, r, p, j, err.Error(), http.StatusUnprocessableEntity)
 		return

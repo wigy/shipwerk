@@ -74,7 +74,7 @@ func (s *Server) createRelease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	_, err := s.opts.Releaser.Release(r.Context(), p.ID, r.PostFormValue("version"), s.actor.ID)
+	_, err := s.opts.Releaser.Release(r.Context(), p.ID, r.PostFormValue("version"), s.who(r.Context()).ID)
 	s.afterRelease(w, r, p, err)
 }
 
@@ -89,7 +89,7 @@ func (s *Server) retryRelease(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	err = s.opts.Releaser.Retry(r.Context(), p.ID, id, s.actor.ID)
+	err = s.opts.Releaser.Retry(r.Context(), p.ID, id, s.who(r.Context()).ID)
 	if errors.Is(err, store.ErrNotFound) {
 		http.NotFound(w, r)
 		return

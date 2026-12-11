@@ -54,6 +54,8 @@ type Options struct {
 	Deployer *deploy.Deployer
 	// Releaser makes releases; nil disables them.
 	Releaser *release.Releaser
+	// Auth turns on Google sign-in; nil: no login.
+	Auth *Auth
 }
 
 type Server struct {
@@ -71,6 +73,9 @@ func (s *Server) SpecLauncher() *specwriter.Launcher { return s.specs }
 func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 	if opts.Runs == nil {
 		opts.Runs = runctl.New(s)
+	}
+	if opts.Auth != nil {
+		opts.Auth.setDefaults()
 	}
 	srv := &Server{
 		store: s,
@@ -97,7 +102,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"mul":  func(a, b any) float64 { return num(a) * num(b) },
 		"half": func(a any) float64 { return num(a) / 2 },
 	}
-	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job"} {
+	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job", "login"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/"+page+".html")
 		if err != nil {
@@ -111,6 +116,11 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.FileServerFS(staticFS))
+	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /login", s.loginPage)
+	mux.HandleFunc("GET /auth/google", s.googleStart)
+	mux.HandleFunc("GET /auth/google/callback", s.googleCallback)
+	mux.HandleFunc("POST /logout", s.logout)
 	mux.HandleFunc("GET /{$}", s.projects)
 	mux.HandleFunc("GET /projects/{id}", s.project)
 	mux.HandleFunc("GET /projects/{id}/docs/{context}", s.document)
@@ -169,8 +179,23 @@ func (s *Server) Handler() http.Handler {
 	if s.opts.LocalLLM != nil {
 		mux.Handle("/local-llm/v1/messages", s.opts.LocalLLM)
 	}
-	return sameOrigin(mux)
+	return sameOrigin(s.withAuth(withUser(mux)))
 }
+
+// withUser lets render, which gets no request, show who is signed in.
+func withUser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(&userWriter{ResponseWriter: w, ctx: r.Context()}, r)
+	})
+}
+
+// userWriter carries the request's context to render.
+type userWriter struct {
+	http.ResponseWriter
+	ctx context.Context
+}
+
+func (u *userWriter) Unwrap() http.ResponseWriter { return u.ResponseWriter }
 
 // sameOrigin rejects state-changing requests sent by other sites' pages.
 func sameOrigin(next http.Handler) http.Handler {
@@ -289,7 +314,7 @@ func (s *Server) saveDocument(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	if err := s.store.SaveDocument(r.Context(), p.ID, c.ID, s.actor.ID, string(body)); err != nil {
+	if err := s.store.SaveDocument(r.Context(), p.ID, c.ID, s.who(r.Context()).ID, string(body)); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -370,7 +395,11 @@ func (s *Server) render(w http.ResponseWriter, page string, data map[string]any)
 // renderStatus renders a page with the given HTTP status, e.g. a form
 // shown again because its input was refused.
 func (s *Server) renderStatus(w http.ResponseWriter, code int, page string, data map[string]any) {
-	data["Actor"] = s.actor
+	u := user{Actor: s.actor, Admin: true}
+	if uw, ok := w.(*userWriter); ok {
+		u = s.currentUser(uw.ctx)
+	}
+	data["Actor"], data["User"], data["Login"] = u.Actor, u, s.opts.Auth != nil
 	data["Area"] = pageArea(page)
 	if v, ok := buildVersion(); ok {
 		data["AppVersion"] = v

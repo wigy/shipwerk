@@ -34,8 +34,11 @@ func (s *Server) checkpointsPage(w http.ResponseWriter, r *http.Request) {
 
 // saveCheckpoint autosaves one checkpoint's mode (form: mode).
 func (s *Server) saveCheckpoint(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	err := s.store.SetCheckpoint(r.Context(), r.PathValue("key"), r.PostFormValue("mode"), s.actor.ID)
+	err := s.store.SetCheckpoint(r.Context(), r.PathValue("key"), r.PostFormValue("mode"), s.who(r.Context()).ID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		http.NotFound(w, r)
@@ -84,7 +87,7 @@ func (s *Server) saveProjectCheckpoint(w http.ResponseWriter, r *http.Request) {
 	if mode == inheritMode {
 		err = s.store.ClearProjectCheckpoint(r.Context(), p.ID, key)
 	} else {
-		err = s.store.SetProjectCheckpoint(r.Context(), p.ID, key, mode, s.actor.ID)
+		err = s.store.SetProjectCheckpoint(r.Context(), p.ID, key, mode, s.who(r.Context()).ID)
 	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):

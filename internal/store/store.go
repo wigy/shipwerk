@@ -112,9 +112,10 @@ func (s *Store) apply(ctx context.Context, name, body string, version int) (err 
 }
 
 type Actor struct {
-	ID   int64
-	Name string
-	Kind string
+	ID    int64
+	Name  string
+	Kind  string
+	Email string // the Google account a person signs in with; empty for agents
 }
 
 type Project struct {

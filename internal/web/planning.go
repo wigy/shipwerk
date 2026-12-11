@@ -187,7 +187,7 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 	}
 	prompt := planner.Prompt(planner.Input{Vision: vision.BodyMD, Decisions: decisions,
 		Milestones: milestones, Modules: mods, Relations: rels, Questions: qs})
-	run, err := s.opts.Runs.Begin(context.Background(), p.ID, agent, 0, s.actor.ID, prompt)
+	run, err := s.opts.Runs.Begin(context.Background(), p.ID, agent, 0, s.who(r.Context()).ID, prompt)
 	if errors.Is(err, store.ErrRunActive) {
 		http.Redirect(w, r, planningURL(p.ID), http.StatusSeeOther)
 		return
@@ -247,7 +247,7 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answer := strings.TrimSpace(strings.ReplaceAll(string(body), "\r\n", "\n"))
-	err = s.store.AnswerQuestion(r.Context(), p.ID, qid, answer, s.actor.ID)
+	err = s.store.AnswerQuestion(r.Context(), p.ID, qid, answer, s.who(r.Context()).ID)
 	if errors.Is(err, store.ErrNotFound) {
 		http.NotFound(w, r)
 		return
@@ -298,7 +298,7 @@ func (s *Server) saveModuleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
-	err = s.store.SetModuleStatus(r.Context(), p.ID, id, r.PostFormValue("status"), s.actor.ID)
+	err = s.store.SetModuleStatus(r.Context(), p.ID, id, r.PostFormValue("status"), s.who(r.Context()).ID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		http.NotFound(w, r)

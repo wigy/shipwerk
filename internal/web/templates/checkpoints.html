@@ -12,7 +12,7 @@
       <h3>{{.Name}}</h3>
       {{if not .InUse}}<span class="pill">not in use yet</span>{{end}}
       <form data-autosave-url="/settings/checkpoints/{{.Key}}" data-status="cs-{{.Key}}" onsubmit="return false" class="cp-mode">
-        {{$mode := .Mode}}{{range .Modes}}<label><input type="radio" name="mode" value="{{.Value}}" {{if eq .Value $mode}}checked{{end}}> {{.Label}}</label>{{end}}
+        {{$mode := .Mode}}{{range .Modes}}<label><input type="radio" name="mode" value="{{.Value}}" {{if eq .Value $mode}}checked{{end}}{{if not $.User.Admin}} disabled{{end}}> {{.Label}}</label>{{end}}
       </form>
       <span id="cs-{{.Key}}" class="muted small" aria-live="polite"></span>
     </div>

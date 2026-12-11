@@ -27,7 +27,7 @@ func (s *Server) overviewData(r *http.Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	data := map[string]any{"Overview": o, "MilestoneStatuses": store.Milestones.Statuses,
+	data := map[string]any{"User": s.currentUser(r.Context()), "Overview": o, "MilestoneStatuses": store.Milestones.Statuses,
 		"ModuleStatuses": store.ModuleStatuses}
 	if f, ok := overviewMessages[r.URL.Query().Get("done")]; ok {
 		data["Message"] = strings.Replace(f, "%s", r.URL.Query().Get("what"), 1)
@@ -84,6 +84,9 @@ func backToOverview(w http.ResponseWriter, r *http.Request, code, what string) {
 // user confirms first (form field confirm=1): the page script asks in a
 // dialog, and without JavaScript a confirmation page is shown.
 func (s *Server) stopAgent(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	g, ok := s.loadAgent(w, r)
 	if !ok {
 		return
@@ -97,7 +100,7 @@ func (s *Server) stopAgent(w http.ResponseWriter, r *http.Request) {
 		s.render(w, "confirm", map[string]any{"Agent": g, "Runs": len(ids)})
 		return
 	}
-	_, changed, err := s.opts.Runs.StopAgent(r.Context(), g, s.actor.ID)
+	_, changed, err := s.opts.Runs.StopAgent(r.Context(), g, s.who(r.Context()).ID)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -110,11 +113,14 @@ func (s *Server) stopAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) startAgent(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAdmin(w, r) {
+		return
+	}
 	g, ok := s.loadAgent(w, r)
 	if !ok {
 		return
 	}
-	changed, err := s.opts.Runs.StartAgent(r.Context(), g, s.actor.ID)
+	changed, err := s.opts.Runs.StartAgent(r.Context(), g, s.who(r.Context()).ID)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -132,7 +138,7 @@ func (s *Server) stopRun(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	ok, err := s.opts.Runs.StopRun(r.Context(), id, s.actor.ID)
+	ok, err := s.opts.Runs.StopRun(r.Context(), id, s.who(r.Context()).ID)
 	if errors.Is(err, store.ErrNotFound) {
 		http.NotFound(w, r)
 		return

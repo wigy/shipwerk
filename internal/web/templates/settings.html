@@ -2,6 +2,7 @@
 {{define "content"}}
 <h1>Settings</h1>
 {{template "settings-nav" .}}
+{{if not .User.Admin}}<p class="muted">Global settings are shown read-only: only admins can change them. Each project's own settings are on its Settings page.</p>{{end}}
 {{if .FormError}}<p class="err">{{.FormError}}</p>{{end}}
 
 <h2>Projects</h2>
@@ -30,6 +31,7 @@
   {{if eq .Key "reviewer"}}<p class="small">Reviews run when the <a href="/settings/checkpoints#cp-review">Review the change</a> checkpoint is set to <strong>Agent</strong>; it is now <span class="pill pill-review-{{$.Review.Mode}}">{{range $.Review.Modes}}{{if eq .Value $.Review.Mode}}{{.Label}}{{end}}{{end}}</span>{{if ne $.Review.Mode "agent"}}, so this agent isn't used{{end}}. Projects can choose otherwise.</p>{{end}}
 
   <form method="post" action="/settings/agents/{{.Key}}" class="form">
+    <fieldset class="plain"{{if not $.User.Admin}} disabled{{end}}>
     <div class="row">
       <label class="grow">Provider
         <select name="provider">
@@ -58,6 +60,7 @@
       <button type="submit" formaction="/settings/agents/{{.Key}}/test" class="secondary"
               title="{{if eq .Kind "workspace"}}Checks that the claude CLI is installed{{else}}Sends a short message using the saved provider and model{{end}}">Test connection</button>
     </div>
+    </fieldset>
   </form>
 
   {{if and $.Test (eq $.Test.Agent .Key)}}

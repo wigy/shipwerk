@@ -43,7 +43,7 @@ func (s *Server) createItem(w http.ResponseWriter, r *http.Request, k store.Item
 		http.Redirect(w, r, "/projects/"+strconv.FormatInt(p.ID, 10)+"/"+k.Key, http.StatusSeeOther)
 		return
 	}
-	id, err := s.store.CreateItem(r.Context(), k, p.ID, title, s.actor.ID)
+	id, err := s.store.CreateItem(r.Context(), k, p.ID, title, s.who(r.Context()).ID)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -117,7 +117,7 @@ func (s *Server) saveItem(w http.ResponseWriter, r *http.Request, k store.ItemKi
 		return
 	}
 	body := strings.ReplaceAll(r.PostFormValue("body_md"), "\r\n", "\n")
-	if err := s.store.UpdateItem(r.Context(), k, p.ID, it.ID, title, status, body, s.actor.ID); err != nil {
+	if err := s.store.UpdateItem(r.Context(), k, p.ID, it.ID, title, status, body, s.who(r.Context()).ID); err != nil {
 		s.fail(w, err)
 		return
 	}

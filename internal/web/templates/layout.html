@@ -16,7 +16,9 @@
     <a href="/settings"{{if eq .Area "settings"}} class="active" aria-current="page"{{end}}>Settings</a>
   </nav>
   {{with .AppVersion}}<span class="build-version" title="Shipwerk {{.Full}}">{{.Short}}</span>{{end}}
-  <span class="actor" title="Every change is attributed to this {{.Actor.Kind}}"><span class="avatar">{{printf "%.1s" .Actor.Name}}</span>{{.Actor.Name}}</span>
+  {{if .Login}}{{if .User.ID}}<span class="actor" title="Signed in as {{.User.Email}}{{if .User.Admin}}, an admin{{end}}"><span class="avatar">{{printf "%.1s" .User.Name}}</span>{{.User.Name}}{{if .User.Admin}} <span class="pill small">admin</span>{{end}}</span>
+  <form method="post" action="/logout" class="inline"><button type="submit" class="link-button">Sign out</button></form>{{end}}
+  {{else}}<span class="actor" title="Every change is attributed to this {{.Actor.Kind}}"><span class="avatar">{{printf "%.1s" .Actor.Name}}</span>{{.Actor.Name}}</span>{{end}}
 </header>
 <div class="shell{{if .Nav}} with-side{{end}}">
   {{if .Nav}}{{template "project-nav" .}}{{end}}
