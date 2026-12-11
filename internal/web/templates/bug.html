@@ -1,0 +1,9 @@
+{{define "title"}}{{.Bug.Title}} · Shipwerk{{end}}
+{{define "content"}}
+<nav class="crumbs"><a href="/projects/{{.Project.ID}}/work">Work</a> / Bug {{.Bug.ID}}</nav>
+<section class="card">
+  <h1>{{.Bug.Title}}</h1>
+  <p class="meta">Status: <span class="pill">{{.Bug.State}}</span> · reported by {{.Bug.CreatedBy}} at {{.Bug.CreatedAt}}</p>
+  <pre class="description">{{.Bug.DescriptionMD}}</pre>
+</section>
+{{end}}
