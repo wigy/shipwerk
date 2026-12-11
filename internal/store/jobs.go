@@ -22,6 +22,7 @@ const (
 // Job stages, in pipeline order.
 const (
 	StageImplement = "implement" // the coding agent commits on the job's branch
+	StageTest      = "test"      // run the repository's test command on the head
 	StageReview    = "review"    // the review agent checks the change against the spec
 	StagePublish   = "publish"   // push the branch and open a pull request
 	StageCI        = "ci"        // wait for the pull request's checks
@@ -31,7 +32,7 @@ const (
 )
 
 // JobStages lists the stages in order.
-var JobStages = []string{StageImplement, StageReview, StagePublish, StageCI, StageQA, StageMerge, StageDone}
+var JobStages = []string{StageImplement, StageTest, StageReview, StagePublish, StageCI, StageQA, StageMerge, StageDone}
 
 // NextStage is the stage after s.
 func NextStage(s string) string {
@@ -117,6 +118,8 @@ type Job struct {
 	QARounds           int    // QA agent failures that sent the work back
 	TestedHead         string // head the testing accepted
 	TestStatus         string // TestPassed or TestSkipped
+	AutotestHead       string // head the test step ran the test command on
+	AutotestStatus     string // AutotestPassed, AutotestFailed or AutotestSkipped
 	MergeConfirmedHead string
 	MergeCommit        string
 	CreatedByID        int64
@@ -131,6 +134,19 @@ const (
 	TestPassed  = "passed"  // a person or the QA agent tested it
 	TestSkipped = "skipped" // no testing: turned off, nothing to test, or a person skipped it
 )
+
+// Outcomes of the test step on a head.
+const (
+	AutotestPassed  = "passed"
+	AutotestFailed  = "failed"
+	AutotestSkipped = "skipped" // no automated tests, or a person continued without them
+)
+
+// AutotestOK reports whether the job's current head passed the test step or
+// skipped it.
+func (j Job) AutotestOK() bool {
+	return j.AutotestHead == j.HeadCommit && (j.AutotestStatus == AutotestPassed || j.AutotestStatus == AutotestSkipped)
+}
 
 // Tested reports whether the job's current head passed or skipped testing.
 func (j Job) Tested() bool { return j.HeadCommit != "" && j.TestedHead == j.HeadCommit }
@@ -151,6 +167,7 @@ const jobColumns = `j.id, j.project_id, j.spec_id, j.spec_title, j.spec_body, j.
 	j.review_rounds, j.reviewed_head, j.publish_confirmed, j.pr_number, j.pr_url, j.pr_state,
 	j.ci_head, j.ci_status, j.ci_details, COALESCE(j.ci_since, ''), j.fix_attempts, j.fix_limit,
 	COALESCE(j.qa_deployment, 0), j.qa_deploy_head, COALESCE(j.qa_run, 0), j.qa_rounds, j.tested_head, j.test_status,
+	j.autotest_head, j.autotest_status,
 	j.merge_confirmed_head, j.merge_commit,
 	j.created_by, a.name, j.created_at, COALESCE(j.started_at, ''), COALESCE(j.finished_at, '')
 	FROM jobs j JOIN actors a ON a.id = j.created_by
@@ -171,6 +188,7 @@ func (s *Store) queryJobs(ctx context.Context, where string, args ...any) ([]Job
 			&j.ReviewRounds, &j.ReviewedHead, &j.PublishConfirmed, &j.PRNumber, &j.PRURL, &j.PRState,
 			&j.CIHead, &j.CIStatus, &j.CIDetails, &j.CISince, &j.FixAttempts, &j.FixLimit,
 			&j.QADeployment, &j.QADeployHead, &j.QARun, &j.QARounds, &j.TestedHead, &j.TestStatus,
+			&j.AutotestHead, &j.AutotestStatus,
 			&j.MergeConfirmedHead, &j.MergeCommit,
 			&j.CreatedByID, &j.CreatedBy, &j.CreatedAt, &j.StartedAt, &j.FinishedAt); err != nil {
 			return nil, err
@@ -363,7 +381,8 @@ var jobFields = map[string]bool{"run_id": true, "branch": true, "worktree": true
 	"reviewed_head": true, "publish_confirmed": true, "pr_number": true, "pr_url": true, "pr_state": true,
 	"ci_head": true, "ci_status": true, "ci_details": true, "ci_since": true, "fix_attempts": true,
 	"fix_limit": true, "merge_confirmed_head": true, "merge_commit": true, "reason": true,
-	"qa_deployment": true, "qa_deploy_head": true, "qa_run": true, "qa_rounds": true, "tested_head": true, "test_status": true}
+	"qa_deployment": true, "qa_deploy_head": true, "qa_run": true, "qa_rounds": true, "tested_head": true, "test_status": true,
+	"autotest_head": true, "autotest_status": true}
 
 // JobFields are column values for UpdateJob.
 type JobFields map[string]any

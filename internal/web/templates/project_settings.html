@@ -18,6 +18,8 @@
       {{else if eq .Checkout "missing"}}<span class="err small">Directory does not exist</span>
       {{else if eq .Checkout "not-git"}}<span class="err small">Not a Git checkout</span>{{end}}
     </label>
+    <label class="wide">Test command <span class="muted">(runs every automated test in a checkout of the change; required unless the project has no automated tests)</span>
+      <input name="test_cmd" value="{{.TestCmd}}" placeholder="go test ./..." spellcheck="false"></label>
   </form>
   <div class="repo-foot">
     <span id="rs-{{.ID}}" class="muted" aria-live="polite"></span>
@@ -40,6 +42,7 @@
     <label class="wide">Remote URL <input name="url" value="{{.Draft.URL}}" required placeholder="https://github.com/org/repo" spellcheck="false"></label>
     <label>Default branch <input name="default_branch" value="{{.Draft.DefaultBranch}}" required spellcheck="false"></label>
     <label class="wide">Agent checkout <span class="muted">(optional)</span> <input name="local_path" value="{{.Draft.LocalPath}}" placeholder="~/.local/share/shipwerk/repos/name" spellcheck="false"></label>
+    <label class="wide">Test command <span class="muted">(runs every automated test, e.g. go test ./... or npm test)</span> <input name="test_cmd" value="{{.Draft.TestCmd}}" placeholder="go test ./..." spellcheck="false"></label>
     <div class="actions"><button type="submit">Add repository</button></div>
   </form>
 </section>

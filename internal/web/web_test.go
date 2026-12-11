@@ -122,11 +122,14 @@ func TestNewProjectWizard(t *testing.T) {
 		contains(body, "Set up Webshop")
 	}
 	code, loc, _ = post("/projects/1/repositories", url.Values{"back": {"setup"}, "name": {"shop"},
-		"url": {"https://github.com/example/shop"}, "default_branch": {"main"}})
+		"url": {"https://github.com/example/shop"}, "default_branch": {"main"}, "test_cmd": {"npm test"}})
 	if code != http.StatusSeeOther || loc != "/projects/1/setup/repository" {
 		t.Fatalf("repository: %d %s", code, loc)
 	}
 	contains(get(t, ts.URL+loc), "github.com/example/shop")
+	if repos, _ := st.Repositories(ctx, 1); len(repos) != 1 || repos[0].TestCmd != "npm test" {
+		t.Fatalf("repositories: %+v", repos)
+	}
 
 	// 3. Deployment.
 	body := get(t, ts.URL+"/projects/1/setup/deployment")
@@ -150,10 +153,19 @@ func TestNewProjectWizard(t *testing.T) {
 	// 4. Human involvement.
 	body = get(t, ts.URL+"/projects/1/setup/involvement")
 	contains(body, `value="balanced" required checked`)
-	if code, _, _ := post("/projects/1/setup/involvement", url.Values{"preset": {"reckless"}}); code != http.StatusUnprocessableEntity {
+	contains(body, `name="tests" value="unit" required checked`)
+	if code, _, _ := post("/projects/1/setup/involvement", url.Values{"preset": {"reckless"}, "tests": {"unit"}}); code != http.StatusUnprocessableEntity {
 		t.Fatalf("unknown level: %d", code)
 	}
-	code, loc, _ = post("/projects/1/setup/involvement", url.Values{"preset": {"autonomous"}})
+	if code, _, body := post("/projects/1/setup/involvement", url.Values{"preset": {"autonomous"}, "tests": {"none"}}); code != http.StatusUnprocessableEntity {
+		t.Fatalf("autonomous without tests: %d", code)
+	} else {
+		contains(body, "choose unit tests or more")
+	}
+	if c, _ := st.ProjectCheckpoint(ctx, 1, "merge_pr"); c.IsAuto() {
+		t.Error("a refused choice was partly applied")
+	}
+	code, loc, _ = post("/projects/1/setup/involvement", url.Values{"preset": {"autonomous"}, "tests": {"integration"}})
 	if code != http.StatusSeeOther || loc != "/projects/1/docs/vision" {
 		t.Fatalf("involvement: %d %s", code, loc)
 	}
@@ -163,7 +175,12 @@ func TestNewProjectWizard(t *testing.T) {
 	if c, _ := st.ProjectCheckpoint(ctx, 1, "release_live"); c.IsAuto() {
 		t.Error("autonomous releases on its own")
 	}
-	contains(get(t, ts.URL+"/projects/1/setup/involvement"), `value="autonomous" required checked`)
+	if c, _ := st.ProjectCheckpoint(ctx, 1, "automated_tests"); c.Mode != "integration" {
+		t.Errorf("test level: %s", c.Mode)
+	}
+	body = get(t, ts.URL+"/projects/1/setup/involvement")
+	contains(body, `value="autonomous" required checked`)
+	contains(body, `name="tests" value="integration" required checked`)
 	get(t, ts.URL+loc)
 
 	// The settings page still saves to itself.

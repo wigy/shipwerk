@@ -36,6 +36,10 @@ var Presets = []Preset{
 		}},
 }
 
+// ChosenApart are checkpoints the presets leave alone: the new project
+// wizard asks for them on their own.
+var ChosenApart = []string{"automated_tests"}
+
 // PresetByKey finds a preset.
 func PresetByKey(key string) (Preset, bool) {
 	for _, p := range Presets {

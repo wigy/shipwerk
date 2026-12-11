@@ -59,10 +59,10 @@ func TestParse(t *testing.T) {
 
 func TestParseManualTest(t *testing.T) {
 	const reply = `{"specs":[{"title":"A","plan":"p","manual_test":" 1. Open /x "},{"title":"B","plan":"p"}]}`
-	if _, err := Parser(true)(reply); err == nil || !strings.Contains(err.Error(), "(B) has no manual_test") {
+	if _, err := Parser(Rules{ManualTest: true})(reply); err == nil || !strings.Contains(err.Error(), "(B) has no manual_test") {
 		t.Fatalf("missing section accepted: %v", err)
 	}
-	out, err := Parser(false)(reply)
+	out, err := Parser(Rules{})(reply)
 	if err != nil || out.Specs[0].TestMD != "1. Open /x" || out.Specs[1].TestMD != "" {
 		t.Fatalf("%+v %v", out, err)
 	}

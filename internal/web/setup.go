@@ -98,6 +98,12 @@ func (s *Server) renderSetup(w http.ResponseWriter, r *http.Request, p store.Pro
 			return
 		}
 		data["Presets"], data["Preset"] = checkpoint.Presets, preset
+		tests, err := s.store.ProjectCheckpoint(ctx, p.ID, "automated_tests")
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		data["TestLevels"], data["TestLevel"], data["TestHints"] = tests.Modes(), tests.Mode, testHints
 	}
 	for k, v := range extra {
 		data[k] = v
@@ -111,7 +117,19 @@ func (s *Server) saveInvolvement(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := s.store.ApplyCheckpointPreset(r.Context(), p.ID, r.FormValue("preset"), s.who(r.Context()).ID)
+	preset, tests := r.FormValue("preset"), r.FormValue("tests")
+	var err error
+	if c, _ := checkpoint.ByKey("automated_tests"); !c.Allows(tests) {
+		err = store.ValidationError("choose a level of automated tests")
+	} else if preset == "autonomous" && tests == checkpoint.TestsNone {
+		err = store.ValidationError("Autonomous merges changes no person has checked: choose unit tests or more.")
+	}
+	if err == nil {
+		err = s.store.ApplyCheckpointPreset(r.Context(), p.ID, preset, s.who(r.Context()).ID)
+	}
+	if err == nil {
+		err = s.store.SetProjectCheckpoint(r.Context(), p.ID, "automated_tests", tests, s.who(r.Context()).ID)
+	}
 	if isUserError(err) {
 		s.renderSetup(w, r, p, "involvement", http.StatusUnprocessableEntity, map[string]any{"Error": err.Error()})
 		return
@@ -121,6 +139,13 @@ func (s *Server) saveInvolvement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, nextSetupURL(p.ID, "involvement"), http.StatusSeeOther)
+}
+
+// testHints explain the automated test levels in the wizard.
+var testHints = map[string]string{
+	checkpoint.TestsNone:        "None required; the test command doesn't run. For prototypes and throwaway tools.",
+	checkpoint.TestsUnit:        "Every change brings unit tests for its logic, and the suite must pass. For most projects.",
+	checkpoint.TestsIntegration: "Also tests across real components: database, HTTP handlers, files. For services, and for changes merged without a person.",
 }
 
 // fromSetup tells whether a settings form was posted by the wizard.

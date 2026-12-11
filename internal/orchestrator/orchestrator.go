@@ -2,7 +2,7 @@
 // deterministic Go rather than as an agent. A job implements one approved
 // spec and moves through stages:
 //
-//	implement → review → publish → ci → qa → merge → done
+//	implement → test → review → publish → ci → qa → merge → done
 //
 // Each stage is a handler that does one step and returns an outcome:
 // advance to the next stage, go back to an earlier one (with feedback for
@@ -240,6 +240,8 @@ func (o *Orchestrator) handler(stage string) func(context.Context, *step) outcom
 	switch stage {
 	case store.StageImplement:
 		return o.implement
+	case store.StageTest:
+		return o.test
 	case store.StageReview:
 		return o.review
 	case store.StagePublish:
@@ -330,6 +332,7 @@ const (
 	ActAcceptReview   = "accept_review"   // continue after the review, whatever its verdict
 	ActSendBack       = "send_back"       // back to the coding agent with a note
 	ActConfirmPublish = "confirm_publish" // push and open the pull request
+	ActSkipTests      = "skip_tests"      // continue without automated tests
 	ActSkipCI         = "skip_ci"         // continue without CI
 	ActConfirmMerge   = "confirm_merge"   // merge the pull request
 	ActDeployTest     = "deploy_test"     // deploy the head to the test server
@@ -345,6 +348,8 @@ func Actions(j store.Job, hasReview bool) []string {
 		switch j.Stage {
 		case store.StageImplement:
 			out = append(out, ActSendBack)
+		case store.StageTest:
+			out = append(out, ActSkipTests, ActSendBack)
 		case store.StageReview:
 			// A person may accept the change whatever the review said, also
 			// when they review it themselves or the agent couldn't.
@@ -409,10 +414,10 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 		}
 		if j.Stage == store.StageCI {
 			f["ci_since"] = isoTime(o.Now()) // wait for CI afresh
-			if j.FixAttempts >= j.FixLimit {
-				f["fix_limit"] = j.FixAttempts + 1
-				msg = "Retry, allowing one more automatic CI fix."
-			}
+		}
+		if (j.Stage == store.StageCI || j.Stage == store.StageTest) && j.FixAttempts >= j.FixLimit {
+			f["fix_limit"] = j.FixAttempts + 1
+			msg = "Retry, allowing one more automatic fix."
 		}
 	case ActAcceptReview:
 		stage, f["reviewed_head"] = store.StagePublish, j.HeadCommit
@@ -440,6 +445,12 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 	case ActConfirmPublish:
 		f["publish_confirmed"] = 1
 		msg = "Confirmed: push the branch and open a pull request."
+	case ActSkipTests:
+		stage, f["autotest_head"], f["autotest_status"] = store.StageReview, j.HeadCommit, store.AutotestSkipped
+		msg = "Continue without automated tests."
+		if note != "" {
+			msg += " Note: " + note
+		}
 	case ActSkipCI:
 		stage, f["ci_head"], f["ci_status"] = store.StageQA, j.HeadCommit, "skipped"
 		msg = "Continue without CI."

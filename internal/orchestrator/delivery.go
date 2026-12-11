@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/checkpoint"
 	"github.com/wigy/shipwerk/internal/github"
 	"github.com/wigy/shipwerk/internal/store"
 )
@@ -154,6 +155,17 @@ func (o *Orchestrator) ci(ctx context.Context, s *step) outcome {
 	if !ok {
 		return out
 	}
+	if err := s.worktree(ctx); err != nil {
+		return fail(s.j, err.Error())
+	}
+	j = s.j
+	if !hasWorkflows(j.Worktree) {
+		// Nothing would ever run: don't wait for it.
+		if err := s.update(ctx, store.JobFields{"ci_head": j.HeadCommit, "ci_status": "skipped", "ci_details": ""}); err != nil {
+			return fail(j, err.Error())
+		}
+		return advance(j, "No CI: the repository has no GitHub Actions workflows.")
+	}
 	if j.CIHead != j.HeadCommit || j.CISince == "" {
 		if err := s.update(ctx, store.JobFields{"ci_head": j.HeadCommit, "ci_status": "pending", "ci_since": isoTime(o.Now())}); err != nil {
 			return fail(j, err.Error())
@@ -238,6 +250,13 @@ func (o *Orchestrator) merge(ctx context.Context, s *step) outcome {
 		return fail(s.j, err.Error())
 	}
 	j := s.j
+	level, err := o.testLevel(ctx, j.ProjectID)
+	if err != nil {
+		return fail(j, err.Error())
+	}
+	if level != checkpoint.TestsNone && !j.AutotestOK() {
+		return back(store.StageTest, "The tests haven't passed on "+short(j.HeadCommit)+" yet.")
+	}
 	if j.HeadCommit != j.ReviewedHead {
 		return back(store.StageReview, "Commit "+short(j.HeadCommit)+" isn't reviewed yet.")
 	}
@@ -267,7 +286,7 @@ func (o *Orchestrator) merge(ctx context.Context, s *step) outcome {
 		if err := s.syncFromRemote(ctx); err != nil {
 			return transient(j, "fetching the changed branch", err)
 		}
-		return back(store.StageReview, fmt.Sprintf("The pull request's branch changed on GitHub (now %s); reviewing it again.", short(pr.HeadSHA)))
+		return back(store.StageTest, fmt.Sprintf("The pull request's branch changed on GitHub (now %s); testing and reviewing it again.", short(pr.HeadSHA)))
 	}
 	cp, err := o.store.ProjectCheckpoint(ctx, j.ProjectID, "merge_pr")
 	if err != nil {

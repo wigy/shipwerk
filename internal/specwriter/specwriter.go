@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/wigy/shipwerk/internal/agentkit"
+	"github.com/wigy/shipwerk/internal/checkpoint"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -77,6 +79,9 @@ type Input struct {
 	// ManualTesting says each spec needs a manual testing section: the
 	// project tests work by hand (a person or the QA agent) on a server.
 	ManualTesting bool
+	// AutomatedTests is the project's automated test level
+	// (checkpoint.Tests*).
+	AutomatedTests string
 }
 
 // Output is what a reply asks to be stored.
@@ -210,6 +215,17 @@ func Prompt(in Input) string {
 	}
 	questions("Your earlier questions about "+about+" (do not ask again)", in.Questions)
 	questions("Planning questions of the project (do not ask again)", in.PlanningQuestions)
+	b.WriteString("\n# Automated tests\n\n")
+	if req := checkpoint.TestsRequirement(in.AutomatedTests); req == "" {
+		b.WriteString("This project requires no automated tests: specs have no Automated tests section, and none sets up a test framework.\n")
+	} else {
+		b.WriteString("The project requires " + strings.ToLower(req[:1]) + req[1:] + "\n\n" +
+			"Every spec's plan has a section \"## Automated tests\" naming the tests it adds or changes, at that level, and what each one checks. " +
+			"Follow the style of the existing tests.\n\n" +
+			"If the code has no test setup for this level yet (no test framework, or no tests), the first spec sets it up: the framework, " +
+			"a first test of existing behaviour, one command that runs every test, and, for a repository on GitHub, a CI workflow that runs it. " +
+			"Name that command in the spec's summary, so a person can set it as the repository's test command in Shipwerk.\n")
+	}
 	if in.ManualTesting {
 		b.WriteString("\n# Manual testing\n\nEvery spec is tested by hand on a running server (QA, or production without one) after it is merged. " +
 			"Give each spec a manual_test section: numbered steps a tester follows from the outside (browser, HTTP requests, command line), " +
@@ -231,15 +247,23 @@ func Prompt(in Input) string {
 
 // Parse validates a reply into specs and questions. Blank questions are
 // dropped; a reply must have at least one spec or question.
-func Parse(text string) (Output, error) { return parse(text, false) }
+func Parse(text string) (Output, error) { return parse(text, Rules{}) }
 
-// Parser returns Parse, or with testing a parser that also requires every
-// spec's manual testing section.
-func Parser(testing bool) func(string) (Output, error) {
-	return func(text string) (Output, error) { return parse(text, testing) }
+// Rules are what every spec of a reply must have.
+type Rules struct {
+	ManualTest     bool // a manual_test section
+	AutomatedTests bool // an "Automated tests" section in its plan
 }
 
-func parse(text string, testing bool) (Output, error) {
+// Parser returns a parser that also applies rules.
+func Parser(rules Rules) func(string) (Output, error) {
+	return func(text string) (Output, error) { return parse(text, rules) }
+}
+
+// automatedTests finds a plan's "Automated tests" heading.
+var automatedTests = regexp.MustCompile(`(?im)^#{1,6}[ \t]*automated tests\b`)
+
+func parse(text string, rules Rules) (Output, error) {
 	raw, err := agentkit.ExtractJSON(text)
 	if err != nil {
 		return Output{}, err
@@ -269,8 +293,11 @@ func parse(text string, testing bool) (Output, error) {
 			return Output{}, fmt.Errorf("spec %d has no title or plan", i+1)
 		}
 		test := strings.TrimSpace(sp.Test)
-		if testing && test == "" {
+		if rules.ManualTest && test == "" {
 			return Output{}, fmt.Errorf("spec %d (%s) has no manual_test section; every spec needs one", i+1, title)
+		}
+		if rules.AutomatedTests && !automatedTests.MatchString(plan) {
+			return Output{}, fmt.Errorf(`spec %d (%s) has no "## Automated tests" section in its plan; every spec needs one`, i+1, title)
 		}
 		out.Specs = append(out.Specs, store.Spec{Title: title, Summary: strings.TrimSpace(sp.Summary), BodyMD: plan, TestMD: test})
 	}

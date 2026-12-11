@@ -124,7 +124,7 @@ type stageView struct {
 	State      string // done, current, todo
 }
 
-var stageLabels = map[string]string{store.StageImplement: "Implement", store.StageReview: "Review",
+var stageLabels = map[string]string{store.StageImplement: "Implement", store.StageTest: "Tests", store.StageReview: "Review",
 	store.StagePublish: "Pull request", store.StageCI: "CI", store.StageQA: "QA", store.StageMerge: "Merge", store.StageDone: "Done"}
 
 func (s *Server) renderJob(w http.ResponseWriter, r *http.Request, p store.Project, j store.Job, msg string, code int) {

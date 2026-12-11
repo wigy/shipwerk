@@ -18,6 +18,7 @@ type Repository struct {
 	URL           string
 	DefaultBranch string
 	LocalPath     string
+	TestCmd       string // runs all automated tests in a checkout, e.g. go test ./...
 	UpdatedBy     string
 	UpdatedAt     string
 }
@@ -41,6 +42,7 @@ func (r *Repository) Validate() error {
 	r.URL = strings.TrimSpace(r.URL)
 	r.DefaultBranch = strings.TrimSpace(r.DefaultBranch)
 	r.LocalPath = strings.TrimSpace(r.LocalPath)
+	r.TestCmd = strings.TrimSpace(r.TestCmd)
 	if rest, ok := strings.CutPrefix(r.LocalPath, "~/"); ok {
 		if home, err := os.UserHomeDir(); err == nil {
 			r.LocalPath = filepath.Join(home, rest)
@@ -55,6 +57,8 @@ func (r *Repository) Validate() error {
 		return ValidationError("default branch: not a valid branch name")
 	case r.LocalPath != "" && !filepath.IsAbs(r.LocalPath):
 		return ValidationError("agent checkout: must be an absolute path or start with ~/")
+	case strings.ContainsAny(r.TestCmd, "\n\r\x00"):
+		return ValidationError("test command: one line")
 	}
 	if r.LocalPath != "" {
 		r.LocalPath = filepath.Clean(r.LocalPath)
@@ -62,12 +66,12 @@ func (r *Repository) Validate() error {
 	return nil
 }
 
-const repoColumns = `r.id, r.project_id, r.name, r.url, r.default_branch, r.local_path, a.name, r.updated_at
+const repoColumns = `r.id, r.project_id, r.name, r.url, r.default_branch, r.local_path, r.test_cmd, a.name, r.updated_at
 	FROM repositories r JOIN actors a ON a.id = r.updated_by`
 
 func scanRepo(row interface{ Scan(...any) error }) (Repository, error) {
 	var r Repository
-	err := row.Scan(&r.ID, &r.ProjectID, &r.Name, &r.URL, &r.DefaultBranch, &r.LocalPath, &r.UpdatedBy, &r.UpdatedAt)
+	err := row.Scan(&r.ID, &r.ProjectID, &r.Name, &r.URL, &r.DefaultBranch, &r.LocalPath, &r.TestCmd, &r.UpdatedBy, &r.UpdatedAt)
 	return r, err
 }
 
@@ -100,10 +104,10 @@ func (s *Store) AddRepository(ctx context.Context, r Repository, actorID int64) 
 	}
 	var id int64
 	err := s.db.QueryRowContext(ctx, `
-		INSERT INTO repositories (project_id, position, name, url, default_branch, local_path, created_by, updated_by)
-		VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM repositories WHERE project_id = ?), ?, ?, ?, ?, ?, ?)
+		INSERT INTO repositories (project_id, position, name, url, default_branch, local_path, test_cmd, created_by, updated_by)
+		VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM repositories WHERE project_id = ?), ?, ?, ?, ?, ?, ?, ?)
 		RETURNING id`,
-		r.ProjectID, r.ProjectID, r.Name, r.URL, r.DefaultBranch, r.LocalPath, actorID, actorID).Scan(&id)
+		r.ProjectID, r.ProjectID, r.Name, r.URL, r.DefaultBranch, r.LocalPath, r.TestCmd, actorID, actorID).Scan(&id)
 	return id, uniqueErr(err)
 }
 
@@ -113,12 +117,12 @@ func (s *Store) UpdateRepository(ctx context.Context, r Repository, actorID int6
 		return err
 	}
 	res, err := s.db.ExecContext(ctx, fmt.Sprintf(`
-		UPDATE repositories SET name = ?, url = ?, default_branch = ?, local_path = ?,
+		UPDATE repositories SET name = ?, url = ?, default_branch = ?, local_path = ?, test_cmd = ?,
 		       updated_by = ?, updated_at = %s
 		WHERE project_id = ? AND id = ?
-		  AND (name, url, default_branch, local_path) IS NOT (?, ?, ?, ?)`, isoNow),
-		r.Name, r.URL, r.DefaultBranch, r.LocalPath, actorID, r.ProjectID, r.ID,
-		r.Name, r.URL, r.DefaultBranch, r.LocalPath)
+		  AND (name, url, default_branch, local_path, test_cmd) IS NOT (?, ?, ?, ?, ?)`, isoNow),
+		r.Name, r.URL, r.DefaultBranch, r.LocalPath, r.TestCmd, actorID, r.ProjectID, r.ID,
+		r.Name, r.URL, r.DefaultBranch, r.LocalPath, r.TestCmd)
 	if err != nil {
 		return uniqueErr(err)
 	}

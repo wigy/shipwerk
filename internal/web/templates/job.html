@@ -31,6 +31,8 @@
       {{if .Actions.confirm_merge}}<button type="submit" name="action" value="confirm_merge" class="approve">Merge pull request</button>{{end}}
       {{if .Actions.accept_review}}<button type="submit" name="action" value="accept_review" class="approve">{{if .Reviews}}Accept review and continue{{else}}Accept the change{{end}}</button>{{end}}
       {{if .Actions.send_back}}<button type="submit" name="action" value="send_back">Send back to coding agent</button>{{end}}
+      {{if .Actions.skip_tests}}<button type="submit" name="action" value="skip_tests" class="secondary"
+        data-confirm="Continue without running the automated tests on this change?">Continue without tests</button>{{end}}
       {{if .Actions.skip_ci}}<button type="submit" name="action" value="skip_ci" class="secondary">Continue without CI</button>{{end}}
       {{if .Actions.retry}}<button type="submit" name="action" value="retry" class="secondary">Retry {{.Job.Stage}}</button>{{end}}
     </div>
@@ -53,6 +55,7 @@
   {{if .Job.Worktree}}<tr><th>Worktree</th><td><code>{{.Job.Worktree}}</code></td></tr>{{end}}
   {{if .Job.BaseCommit}}<tr><th>Commits</th><td>{{.Job.Commits}} on top of <code>{{printf "%.12s" .Job.BaseCommit}}</code>{{if .Job.HeadCommit}} → <code>{{printf "%.12s" .Job.HeadCommit}}</code>{{end}}</td></tr>{{end}}
   {{if .Job.PRURL}}<tr><th>Pull request</th><td><a href="{{.Job.PRURL}}">#{{.Job.PRNumber}}</a> {{.Job.PRState}}</td></tr>{{end}}
+  {{if .Job.AutotestStatus}}<tr><th>Tests</th><td>{{.Job.AutotestStatus}} on <code>{{printf "%.12s" .Job.AutotestHead}}</code>{{if ne .Job.AutotestHead .Job.HeadCommit}} (an earlier commit){{end}}</td></tr>{{end}}
   {{if .Job.CIStatus}}<tr><th>CI</th><td>{{.Job.CIStatus}} on <code>{{printf "%.12s" .Job.CIHead}}</code>{{if .Job.FixAttempts}} · {{.Job.FixAttempts}} of {{.Job.FixLimit}} automatic fixes used{{end}}
     {{if .Job.CIDetails}}<pre class="log small">{{.Job.CIDetails}}</pre>{{end}}</td></tr>{{end}}
   {{if .Job.TestStatus}}<tr><th>Testing</th><td>{{if eq .Job.TestStatus "passed"}}<a href="/projects/{{.Project.ID}}/testing/{{.Job.ID}}">tested</a>{{else}}not tested{{end}} on <code>{{printf "%.12s" .Job.TestedHead}}</code>{{if ne .Job.TestedHead .Job.HeadCommit}} (an earlier commit){{end}}</td></tr>{{end}}

@@ -105,7 +105,7 @@ func TestLauncherReadsTheCode(t *testing.T) {
 	}
 	mods, _ := st.Modules(ctx, 1)
 
-	agent := &fakeAgent{replies: []string{"I looked around.", `{"specs":[{"title":"Button","plan":"Add it.","manual_test":"Click it."}]}`}}
+	agent := &fakeAgent{replies: []string{"I looked around.", `{"specs":[{"title":"Button","plan":"Add it.\n\n## Automated tests\n\nA page test.","manual_test":"Click it."}]}`}}
 	l := &Launcher{Store: st, Runs: runctl.New(st), Runner: agent}
 	runID, err := l.Module(ctx, 1, mods[0], wigy.ID)
 	if err != nil {
@@ -149,7 +149,7 @@ func TestLauncherReadsTheCode(t *testing.T) {
 			t.Errorf("git metadata copied: %s", name)
 		}
 	}
-	if !strings.Contains(first.prompt, "# Code\n\n- shipwerk: main at commit ") || !strings.Contains(first.prompt, "in the working directory") {
+	if !strings.Contains(first.prompt, "# Code\n\n- shipwerk: main at commit ") || !strings.Contains(first.prompt, "in the working directory; no test command is set") {
 		t.Errorf("prompt's code section:\n%s", first.prompt)
 	}
 	if !strings.Contains(second.prompt, "# Your previous reply\n\nI looked around.") {
@@ -186,5 +186,38 @@ func TestLauncherWithoutRunner(t *testing.T) {
 	var perr ProviderError
 	if _, err := l.Module(ctx, 1, store.Module{Key: "x"}, 1); !errors.As(err, &perr) {
 		t.Fatalf("%v", err)
+	}
+}
+
+// Two unusable replies fail the run with the reason, and the project's test
+// level is in the prompt and enforced.
+func TestLauncherUnusableTwice(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	st.SeedExample(ctx)
+	noTests := `{"specs":[{"title":"A","plan":"Do it.","manual_test":"Look."}]}`
+	agent := &fakeAgent{replies: []string{noTests, noTests}}
+	l := &Launcher{Store: st, Runs: runctl.New(st), Runner: agent}
+	if _, err := l.Module(ctx, 1, store.Module{Key: "x", Title: "X"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if active, _ := st.ActiveRuns(ctx, 1); len(active) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the run did not end")
+		}
+	}
+	runs, _ := st.Runs(ctx, 1, 1)
+	if runs[0].Status != "failed" || !strings.Contains(runs[0].Error, `unusable reply: spec 1 (A) has no "## Automated tests" section`) {
+		t.Fatalf("run: %s %q", runs[0].Status, runs[0].Error)
+	}
+	if p := agent.calls[0].prompt; !strings.Contains(p, "# Automated tests\n\nThe project requires unit tests:") || !strings.Contains(p, "the first spec sets it up") {
+		t.Errorf("prompt:\n%s", p)
 	}
 }

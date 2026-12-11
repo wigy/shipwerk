@@ -43,7 +43,7 @@ func (m *model) lastPrompt() string {
 	return m.prompts[len(m.prompts)-1]
 }
 
-const twoSpecs = `{"specs":[{"title":"Schema","summary":"s","plan":"Add the table."},{"title":"Page","summary":"p","plan":"Add the page."}]}`
+const twoSpecs = `{"specs":[{"title":"Schema","summary":"s","plan":"Add the table.\n\n## Automated tests\n\nA store test."},{"title":"Page","summary":"p","plan":"Add the page.\n\n## Automated tests\n\nA page test."}]}`
 
 func specsEnv(t *testing.T, replies ...string) (env, *model) {
 	e := setup(t)
@@ -89,7 +89,7 @@ func (e env) runningIn(t *testing.T, id int64, stage string) store.WorkItem {
 }
 
 func TestSpecsStageFeature(t *testing.T) {
-	e, m := specsEnv(t, twoSpecs, `{"specs":[{"title":"Smaller","plan":"Do less."}]}`)
+	e, m := specsEnv(t, twoSpecs, `{"specs":[{"title":"Smaller","plan":"Do less.\n\n## Automated tests\n\nOne test."}]}`)
 	ctx := context.Background()
 	id, err := e.svc.Create(ctx, store.WorkItem{ProjectID: 1, Type: store.WorkFeature, Title: "Export",
 		DescriptionMD: "Export the plan as CSV."}, true, e.wigy.ID)

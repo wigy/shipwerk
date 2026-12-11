@@ -96,6 +96,7 @@ func repoFromForm(r *http.Request) store.Repository {
 		URL:           r.PostFormValue("url"),
 		DefaultBranch: r.PostFormValue("default_branch"),
 		LocalPath:     r.PostFormValue("local_path"),
+		TestCmd:       r.PostFormValue("test_cmd"),
 	}
 }
 

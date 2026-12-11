@@ -23,6 +23,13 @@ const (
 	TestNone  = "none"  // no manual testing: specs have no testing section
 )
 
+// Automated test levels: which tests every change must bring and pass.
+const (
+	TestsNone        = "none"        // no automated tests are required
+	TestsUnit        = "unit"        // unit tests for the logic a change adds or changes
+	TestsIntegration = "integration" // also tests across real components
+)
+
 // Option is one mode a checkpoint can be set to.
 type Option struct {
 	Value string
@@ -94,6 +101,11 @@ var All = []Checkpoint{
 	{Key: "start_coding", Stage: "Coding", Name: "Start coding",
 		Description: "Human: an approved spec starts when a person presses Start coding. Automatic: when a spec is approved, the module's next approved spec is queued for a coding agent (one job per module at a time).",
 		Default:     Human, InUse: true},
+	{Key: "automated_tests", Stage: "Coding", Name: "Automated tests",
+		Description: "Unit: every spec names the unit tests for the logic it adds or changes, the coding agent writes them, and the repository's test command must pass before the change is reviewed; failures go back to the coding agent. Unit + integration: also tests across real components (database, HTTP handlers, files), with outside services faked. No tests: none are required and the test command doesn't run.",
+		Default:     TestsUnit, InUse: true,
+		Options: []Option{{TestsNone, "No tests"}, {TestsUnit, "Unit"}, {TestsIntegration, "Unit + integration"}},
+		Warning: "Changes merge without automated tests.", WarnOn: TestsNone},
 	{Key: "review", Stage: "Review", Name: "Review the change",
 		Description: "Agent: the review agent reviews every change; an approval continues to the pull request and requested changes go back to the coding agent (up to the review agent's round limit). Human: the review agent doesn't run; a person reads the change on the job page and accepts it or sends it back. No review: the change goes straight to the pull request; merging still follows the merge checkpoint.",
 		Default:     ReviewAgent, InUse: true,
@@ -128,4 +140,16 @@ func ByKey(key string) (Checkpoint, bool) {
 		}
 	}
 	return Checkpoint{}, false
+}
+
+// TestsRequirement says what a test level asks of every change, for agents'
+// prompts; empty for no tests.
+func TestsRequirement(level string) string {
+	switch level {
+	case TestsUnit:
+		return "Unit tests: every change adds or updates unit tests for the logic it adds or changes, and the whole suite passes."
+	case TestsIntegration:
+		return "Unit and integration tests: every change adds or updates unit tests for the logic it adds or changes, and integration tests for behaviour across real components (database, HTTP handlers, files; outside services faked), and the whole suite passes."
+	}
+	return ""
 }

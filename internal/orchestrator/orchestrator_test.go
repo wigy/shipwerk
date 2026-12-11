@@ -185,11 +185,17 @@ func setup(t *testing.T) env {
 	origin := filepath.Join(dir, "origin.git")
 	checkout := filepath.Join(dir, "checkout")
 	seed := filepath.Join(dir, "seed")
-	for _, args := range [][]string{{"init", "-q", "--bare", "-b", "main", origin},
+	// The repository has a CI workflow, so the ci stage waits for GitHub.
+	for i, args := range [][]string{{"init", "-q", "--bare", "-b", "main", origin},
 		{"init", "-q", "-b", "main", seed},
-		{"-C", seed, "commit", "-q", "--allow-empty", "-m", "init"},
+		{"-C", seed, "add", "."},
+		{"-C", seed, "commit", "-q", "-m", "init"},
 		{"-C", seed, "push", "-q", origin, "main"},
 		{"clone", "-q", origin, checkout}} {
+		if i == 2 {
+			os.MkdirAll(filepath.Join(seed, ".github", "workflows"), 0o755)
+			os.WriteFile(filepath.Join(seed, ".github", "workflows", "ci.yml"), []byte("on: push\n"), 0o644)
+		}
 		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
@@ -214,6 +220,8 @@ func setup(t *testing.T) env {
 	r := repos[0]
 	r.LocalPath = checkout
 	r.URL = "https://github.com/example/shipwerk.git" // the checkout's origin is the bare repository
+	// The tests pass unless a test creates $FAKE_DIR/tests-fail.
+	r.TestCmd = `test ! -e "$FAKE_DIR/tests-fail" || { echo "FAIL: TestThing"; exit 1; }`
 	if err := st.UpdateRepository(ctx, r, wigy.ID); err != nil {
 		t.Fatal(err)
 	}

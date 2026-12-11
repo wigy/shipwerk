@@ -46,7 +46,12 @@ func snapshot(ctx context.Context, repos []store.Repository) (Code, error) {
 			c.Notes = append(c.Notes, fmt.Sprintf("- %s: no code available (%s)", r.Name, err))
 			continue
 		}
-		line := fmt.Sprintf("- %s: %s at commit %s, in %s", r.Name, r.DefaultBranch, commit, where)
+		line := fmt.Sprintf("- %s: %s at commit %s, in %s; ", r.Name, r.DefaultBranch, commit, where)
+		if cmd := strings.TrimSpace(r.TestCmd); cmd != "" {
+			line += fmt.Sprintf("its test command is `%s`", cmd)
+		} else {
+			line += "no test command is set in Shipwerk"
+		}
 		if note != "" {
 			line += " (" + note + ")"
 		}

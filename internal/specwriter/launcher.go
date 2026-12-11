@@ -75,6 +75,11 @@ func (l *Launcher) context(ctx context.Context, projectID int64) (Input, error) 
 	}
 	testing, err := st.ProjectCheckpoint(ctx, projectID, "manual_testing")
 	in.ManualTesting = testing.Mode != checkpoint.TestNone
+	if err != nil {
+		return in, err
+	}
+	auto, err := st.ProjectCheckpoint(ctx, projectID, "automated_tests")
+	in.AutomatedTests = auto.Mode
 	return in, err
 }
 
@@ -126,7 +131,7 @@ func (l *Launcher) run(ctx context.Context, agent store.Agent, runID int64, in I
 	}
 	defer code.Remove()
 	in.Code = code.Notes
-	prompt, parse := Prompt(in), Parser(in.ManualTesting)
+	prompt, parse := Prompt(in), Parser(Rules{ManualTest: in.ManualTesting, AutomatedTests: checkpoint.TestsRequirement(in.AutomatedTests) != ""})
 	var text string
 	var inTok, outTok int
 	for attempt := 0; attempt < 2; attempt++ {
@@ -150,7 +155,7 @@ func (l *Launcher) run(ctx context.Context, agent store.Agent, runID int64, in I
 		prompt = Prompt(in) + "\n\n# Your previous reply\n\n" + text + "\n\nIt could not be used: " + perr.Error() +
 			". Reply again with only the JSON object described in the output format."
 		if attempt == 1 {
-			return l.Store.FailRun(bg, runID, text, "unusable reply: "+err.Error(), inTok, outTok)
+			return l.Store.FailRun(bg, runID, text, "unusable reply: "+perr.Error(), inTok, outTok)
 		}
 	}
 	return nil

@@ -22,7 +22,7 @@
 {{else if eq .Step "repository"}}
 <p class="lead">The Git repository where the project's code lives. Agents push branches to it and open pull requests.</p>
 {{range .Repos}}
-<div class="card repo"><strong>{{.Name}}</strong> <span class="muted small">{{.URL}} · {{.DefaultBranch}}{{if .LocalPath}} · agent checkout <code>{{.LocalPath}}</code>{{else}} · no agent checkout yet{{end}}</span></div>
+<div class="card repo"><strong>{{.Name}}</strong> <span class="muted small">{{.URL}} · {{.DefaultBranch}}{{if .LocalPath}} · agent checkout <code>{{.LocalPath}}</code>{{else}} · no agent checkout yet{{end}}{{if .TestCmd}} · tests <code>{{.TestCmd}}</code>{{end}}</span></div>
 {{end}}
 <section class="card repo">
   <h3>{{if .Repos}}Add another repository{{else}}Add the repository{{end}}</h3>
@@ -34,6 +34,8 @@
     <label>Default branch <input name="default_branch" value="{{.Draft.DefaultBranch}}" required spellcheck="false"></label>
     <label class="wide">Agent checkout <span class="muted">(optional: Shipwerk's own clone, which agents make worktrees from; clone it there yourself)</span>
       <input name="local_path" value="{{.Draft.LocalPath}}" placeholder="~/.local/share/shipwerk/repos/app" spellcheck="false"></label>
+    <label class="wide">Test command <span class="muted">(runs every automated test, e.g. go test ./... or npm test; leave empty if the project has no tests yet: the first spec sets them up)</span>
+      <input name="test_cmd" value="{{.Draft.TestCmd}}" placeholder="go test ./..." spellcheck="false"></label>
     <div class="actions"><button type="submit"{{if .Repos}} class="secondary"{{end}}>Add repository</button></div>
   </form>
 </section>
@@ -59,6 +61,17 @@
       <strong>{{.Name}}</strong>
       <span class="small">{{.Summary}}</span>
       <span class="muted small">People: {{range $i, $p := .People}}{{if $i}}, {{end}}{{$p}}{{end}}.</span>
+    </label>
+  {{end}}
+  </div>
+  <h2>Automated tests</h2>
+  <p class="muted small">Which tests every change must bring. The repository's test command must pass before a change is reviewed; failures go back to the coding agent.</p>
+  <div class="presets">
+  {{range .TestLevels}}
+    <label class="card preset">
+      <input type="radio" name="tests" value="{{.Value}}" required{{if eq .Value $.TestLevel}} checked{{end}}>
+      <strong>{{.Label}}</strong>
+      <span class="small">{{index $.TestHints .Value}}</span>
     </label>
   {{end}}
   </div>
