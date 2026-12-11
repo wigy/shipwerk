@@ -66,6 +66,21 @@ func TestCreateWorkItems(t *testing.T) {
 	}
 }
 
+func TestSummaryReportBugButton(t *testing.T) {
+	e := workEnv(t)
+	page := get(t, e.ts.URL+"/projects/1")
+	feature := strings.Index(page, `href="/projects/1/work/new"`)
+	bug := strings.Index(page, `href="/projects/1/work/new?type=bug"`)
+	launch := strings.Index(page, `action="/projects/1/planning/runs"`)
+	if feature < 0 || bug < feature || launch < bug || !strings.Contains(page, "Report a bug") {
+		t.Fatalf("summary page lacks the Report a bug button after New feature: %d %d %d", feature, bug, launch)
+	}
+	form := get(t, e.ts.URL+"/projects/1/work/new?type=bug")
+	if !strings.Contains(form, "Report a bug") || !strings.Contains(form, `value="bug" checked`) {
+		t.Error("bug form")
+	}
+}
+
 func TestWorkActions(t *testing.T) {
 	e := workEnv(t)
 	ctx := context.Background()
