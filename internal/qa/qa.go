@@ -1,0 +1,221 @@
+// Package qa is the QA agent ("tester"): it tests a work item on a running
+// server by following each spec's manual testing section, and reports a
+// verdict per spec. It works from an empty directory with only HTTP tools;
+// it never sees or changes the code.
+package qa
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/wigy/shipwerk/internal/agentkit"
+	"github.com/wigy/shipwerk/internal/orchestrator"
+	"github.com/wigy/shipwerk/internal/runctl"
+	"github.com/wigy/shipwerk/internal/store"
+)
+
+// AgentKey is the QA agent.
+const AgentKey = "tester"
+
+// Tools let the QA agent reach the server over HTTP, and nothing else.
+const Tools = "Bash(curl:*),WebFetch"
+
+const outputContract = `## Output format
+
+Finish with one JSON object and nothing after it:
+
+{
+  "results": [
+    {"spec": <the spec's id>, "passed": true or false, "notes": "what you did and saw; for a failure: the step, what you expected and what happened"}
+  ],
+  "summary": "one or two sentences on the outcome"
+}
+
+Give exactly one result for every spec in the input.`
+
+// System is the QA agent's system prompt with the output contract.
+func System(agentPrompt string) string {
+	return strings.TrimSpace(agentPrompt) + "\n\n" + outputContract
+}
+
+// Prompt describes the item, where it runs and how to test each spec.
+func Prompt(w store.WorkItem, dep store.Deployment, specs []store.Spec) string {
+	var b strings.Builder
+	kind := "Feature"
+	if w.Type == store.WorkBug {
+		kind = "Bug fix"
+	}
+	fmt.Fprintf(&b, "# %s: %s\n\n%s\n", kind, w.Title, strings.TrimSpace(w.DescriptionMD))
+	fmt.Fprintf(&b, "\n# Server\n\n%s, commit %s", store.EnvLabel(dep.Env), dep.Commit)
+	if dep.URL != "" {
+		fmt.Fprintf(&b, ", at %s. Test only there.\n", dep.URL)
+	} else {
+		fmt.Fprintf(&b, " on host %s (no URL is configured; the testing sections say how to reach it).\n", dep.Host)
+	}
+	b.WriteString("\n# Specs to test\n")
+	for _, sp := range specs {
+		fmt.Fprintf(&b, "\n## Spec %d: %s\n", sp.ID, sp.Title)
+		if sp.Summary != "" {
+			b.WriteString("\n" + sp.Summary + "\n")
+		}
+		fmt.Fprintf(&b, "\n### Manual testing\n\n%s\n", strings.TrimSpace(sp.TestMD))
+	}
+	return b.String()
+}
+
+// Result is a spec's verdict.
+type Result struct {
+	SpecID int64  `json:"spec"`
+	Passed bool   `json:"passed"`
+	Notes  string `json:"notes"`
+}
+
+// Report is the QA agent's reply.
+type Report struct {
+	Results []Result `json:"results"`
+	Summary string   `json:"summary"`
+}
+
+// Passed reports whether every spec passed.
+func (r Report) Passed() bool {
+	for _, res := range r.Results {
+		if !res.Passed {
+			return false
+		}
+	}
+	return true
+}
+
+// Failures describes the failed specs, for the return to coding.
+func (r Report) Failures(specs []store.Spec) string {
+	titles := map[int64]string{}
+	for _, sp := range specs {
+		titles[sp.ID] = sp.Title
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Manual testing failed. %s\n", strings.TrimSpace(r.Summary))
+	for _, res := range r.Results {
+		if !res.Passed {
+			fmt.Fprintf(&b, "\n- Spec %d (%s): %s", res.SpecID, titles[res.SpecID], strings.TrimSpace(res.Notes))
+		}
+	}
+	return b.String()
+}
+
+// Parse reads the report at the end of a reply and checks that it covers
+// exactly the given specs.
+func Parse(text string, specs []store.Spec) (Report, error) {
+	raw, err := agentkit.ExtractJSON(lastObject(text))
+	if err != nil {
+		return Report{}, err
+	}
+	var r Report
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		return Report{}, fmt.Errorf("the report is not valid JSON: %w", err)
+	}
+	want := map[int64]bool{}
+	for _, sp := range specs {
+		want[sp.ID] = true
+	}
+	seen := map[int64]bool{}
+	for _, res := range r.Results {
+		if !want[res.SpecID] || seen[res.SpecID] {
+			return Report{}, fmt.Errorf("the report has an unknown or repeated spec %d", res.SpecID)
+		}
+		seen[res.SpecID] = true
+	}
+	if len(seen) != len(want) {
+		return Report{}, fmt.Errorf("the report covers %d of %d specs", len(seen), len(want))
+	}
+	return r, nil
+}
+
+// lastObject is the text from the last line that starts a JSON object, so
+// JSON quoted earlier in the agent's notes isn't taken for the report.
+func lastObject(text string) string {
+	if i := strings.LastIndex(text, "\n{"); i >= 0 {
+		return text[i+1:]
+	}
+	return text
+}
+
+// Runner runs a workspace agent (the orchestrator does).
+type Runner interface {
+	RunAgent(ctx context.Context, agent store.Agent, dir, system, tools, prompt string, logf func(string, ...any)) (orchestrator.AgentResult, error)
+}
+
+// Tester starts QA agent runs in the background.
+type Tester struct {
+	Store  *store.Store
+	Runs   *runctl.Controller
+	Runner Runner
+	// Timeout bounds one run (default 30 minutes).
+	Timeout time.Duration
+}
+
+// Test starts the QA agent on an item's specs as deployed by dep and
+// returns the agent run id. Busy and stopped agents are refused as by
+// runctl.
+func (t *Tester) Test(ctx context.Context, w store.WorkItem, dep store.Deployment, specs []store.Spec, actorID int64) (int64, error) {
+	agent, err := t.Store.Agent(ctx, AgentKey)
+	if err != nil {
+		return 0, err
+	}
+	prompt := Prompt(w, dep, specs)
+	run, err := t.Runs.Begin(context.Background(), w.ProjectID, agent, 0, actorID, prompt)
+	if err != nil {
+		return 0, err
+	}
+	go func() {
+		defer run.End()
+		timeout := t.Timeout
+		if timeout == 0 {
+			timeout = 30 * time.Minute
+		}
+		ctx, cancel := context.WithTimeout(run.Context, timeout)
+		defer cancel()
+		if err := t.run(ctx, agent, run.ID, prompt, specs); err != nil {
+			log.Printf("QA run %d (item %d): %v", run.ID, w.ID, err)
+		}
+	}()
+	return run.ID, nil
+}
+
+func (t *Tester) run(ctx context.Context, agent store.Agent, runID int64, prompt string, specs []store.Spec) error {
+	bg := context.WithoutCancel(ctx)
+	dir, err := os.MkdirTemp("", "shipwerk-qa-")
+	if err != nil {
+		return t.Store.FailRun(bg, runID, "", err.Error(), 0, 0)
+	}
+	defer os.RemoveAll(dir)
+	res, err := t.Runner.RunAgent(ctx, agent, dir, System(agent.SystemPrompt), Tools, prompt, func(string, ...any) {})
+	in, out := res.Usage.InputTokens, res.Usage.OutputTokens
+	switch {
+	case ctx.Err() != nil:
+		return t.Store.FailRun(bg, runID, res.Result, "cancelled", in, out)
+	case err != nil:
+		return t.Store.FailRun(bg, runID, res.Result, err.Error(), in, out)
+	case res.IsError:
+		return t.Store.FailRun(bg, runID, res.Result, "the agent reported an error", in, out)
+	}
+	if _, err := Parse(res.Result, specs); err != nil {
+		return t.Store.FailRun(bg, runID, res.Result, "unusable report: "+err.Error(), in, out)
+	}
+	err = t.Store.CompleteRun(bg, runID, res.Result, in, out)
+	if errors.Is(err, store.ErrRunEnded) {
+		return nil
+	}
+	return err
+}
+
+// Stop stops a QA run.
+func (t *Tester) Stop(ctx context.Context, runID, actorID int64) error {
+	_, err := t.Runs.StopRun(ctx, runID, actorID)
+	return err
+}

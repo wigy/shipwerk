@@ -32,6 +32,7 @@ type Spec struct {
 	Title        string
 	Summary      string
 	BodyMD       string
+	TestMD       string // the manual testing section; empty when not tested
 	Status       string
 	DecisionNote string
 	DecidedBy    string
@@ -94,7 +95,7 @@ func (sp Spec) Validate() error {
 // decide the rest: "spec_approval" set to automatic approves the specs at
 // once; "module_in_progress" set to automatic moves a planned module to in
 // progress (never backwards, and only if there are specs). Only Title, Summary
-// and BodyMD of specs, and Question and Reason of questions, are used.
+// BodyMD and TestMD of specs, and Question and Reason of questions, are used.
 func (s *Store) ApplySpecs(ctx context.Context, projectID, runID, actorID int64, m Module, specs []Spec, questions []Question, response string, in, out int) error {
 	approval, err := s.ProjectCheckpoint(ctx, projectID, "spec_approval")
 	if err != nil {
@@ -158,9 +159,9 @@ func (s *Store) applySpecs(ctx context.Context, b specBatch, response string, in
 	for i, sp := range b.specs {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO specs (project_id, module_id, module_key, module_title, work_item_id, run_id, position,
-			                   title, summary, body_md, status, decision_note, decided_by, decided_at, created_by)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IS NULL THEN NULL ELSE `+isoNow+` END, ?)`,
-			b.projectID, nullID(m.ID), m.Key, m.Title, nullID(b.workItemID), b.runID, i, sp.Title, sp.Summary, sp.BodyMD,
+			                   title, summary, body_md, test_md, status, decision_note, decided_by, decided_at, created_by)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IS NULL THEN NULL ELSE `+isoNow+` END, ?)`,
+			b.projectID, nullID(m.ID), m.Key, m.Title, nullID(b.workItemID), b.runID, i, sp.Title, sp.Summary, sp.BodyMD, sp.TestMD,
 			status, note, decidedBy, decidedBy, b.actorID); err != nil {
 			return err
 		}
@@ -187,7 +188,7 @@ func (s *Store) RunSpecCount(ctx context.Context, runID int64) (int, error) {
 
 const specColumns = `
 	s.id, s.project_id, COALESCE(s.module_id, 0), s.module_key, s.module_title, COALESCE(s.work_item_id, 0), COALESCE(s.run_id, 0),
-	s.title, s.summary, s.body_md, s.status, s.decision_note, COALESCE(d.name, ''),
+	s.title, s.summary, s.body_md, s.test_md, s.status, s.decision_note, COALESCE(d.name, ''),
 	COALESCE(s.decided_at, ''), c.name, s.created_at, s.version, COALESCE(u.name, ''), COALESCE(s.updated_at, ''),
 	COALESCE(i.name, ''), COALESCE(s.implemented_at, ''), COALESCE(s.implemented_job, 0)
 	FROM specs s
@@ -206,7 +207,7 @@ func (s *Store) querySpecs(ctx context.Context, where string, args ...any) ([]Sp
 	for rows.Next() {
 		var sp Spec
 		if err := rows.Scan(&sp.ID, &sp.ProjectID, &sp.ModuleID, &sp.ModuleKey, &sp.ModuleTitle, &sp.WorkItemID, &sp.RunID,
-			&sp.Title, &sp.Summary, &sp.BodyMD, &sp.Status, &sp.DecisionNote, &sp.DecidedBy,
+			&sp.Title, &sp.Summary, &sp.BodyMD, &sp.TestMD, &sp.Status, &sp.DecisionNote, &sp.DecidedBy,
 			&sp.DecidedAt, &sp.CreatedBy, &sp.CreatedAt, &sp.Version, &sp.UpdatedBy, &sp.UpdatedAt,
 			&sp.ImplementedBy, &sp.ImplementedAt, &sp.ImplementedJob); err != nil {
 			return nil, err
@@ -339,13 +340,13 @@ func (s *Store) DecideSpec(ctx context.Context, projectID, id int64, action, not
 	return tx.Commit()
 }
 
-// EditSpec changes a spec's title, summary and plan, if the spec is still at
+// EditSpec changes a spec's title, summary, plan and manual testing section, if the spec is still at
 // version. Rejected specs must be reopened first. A real change to an approved
 // spec sends it back for approval, so coding never gets text nobody approved.
 // It reports whether anything changed.
-func (s *Store) EditSpec(ctx context.Context, projectID, id int64, title, summary, body string, version int, actorID int64) (bool, error) {
+func (s *Store) EditSpec(ctx context.Context, projectID, id int64, title, summary, body, test string, version int, actorID int64) (bool, error) {
 	norm := func(v string) string { return strings.TrimSpace(strings.ReplaceAll(v, "\r\n", "\n")) }
-	title, summary, body = norm(title), norm(summary), norm(body)
+	title, summary, body, test = norm(title), norm(summary), norm(body), norm(test)
 	if err := (Spec{Title: title, BodyMD: body}).Validate(); err != nil {
 		return false, err
 	}
@@ -355,8 +356,8 @@ func (s *Store) EditSpec(ctx context.Context, projectID, id int64, title, summar
 	}
 	defer tx.Rollback()
 	var cur Spec
-	if err := tx.QueryRowContext(ctx, `SELECT status, version, title, summary, body_md, COALESCE(implemented_at, '') FROM specs
-		WHERE project_id = ? AND id = ?`, projectID, id).Scan(&cur.Status, &cur.Version, &cur.Title, &cur.Summary, &cur.BodyMD, &cur.ImplementedAt); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT status, version, title, summary, body_md, test_md, COALESCE(implemented_at, '') FROM specs
+		WHERE project_id = ? AND id = ?`, projectID, id).Scan(&cur.Status, &cur.Version, &cur.Title, &cur.Summary, &cur.BodyMD, &cur.TestMD, &cur.ImplementedAt); err != nil {
 		return false, notFound(err)
 	}
 	if cur.Version != version {
@@ -368,15 +369,15 @@ func (s *Store) EditSpec(ctx context.Context, projectID, id int64, title, summar
 	if cur.Status == SpecRejected {
 		return false, ValidationError("reopen the spec before editing it")
 	}
-	if cur.Title == title && cur.Summary == summary && strings.TrimSpace(cur.BodyMD) == body {
+	if cur.Title == title && cur.Summary == summary && strings.TrimSpace(cur.BodyMD) == body && strings.TrimSpace(cur.TestMD) == test {
 		return false, nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE specs SET title = ?, summary = ?, body_md = ?,
+	if _, err := tx.ExecContext(ctx, `UPDATE specs SET title = ?, summary = ?, body_md = ?, test_md = ?,
 		status = 'waiting_approval',
 		decided_by = CASE WHEN status = 'approved' THEN NULL ELSE decided_by END,
 		decided_at = CASE WHEN status = 'approved' THEN NULL ELSE decided_at END,
 		version = version + 1, updated_by = ?, updated_at = `+isoNow+`
-		WHERE project_id = ? AND id = ?`, title, summary, body, actorID, projectID, id); err != nil {
+		WHERE project_id = ? AND id = ?`, title, summary, body, test, actorID, projectID, id); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()

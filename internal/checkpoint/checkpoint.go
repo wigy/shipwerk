@@ -16,6 +16,13 @@ const (
 	ReviewNone  = "none"  // no review
 )
 
+// Manual testing modes: who tests a work item on the QA server.
+const (
+	TestHuman = "human" // a person follows the specs' testing sections
+	TestAgent = "agent" // the QA agent does
+	TestNone  = "none"  // no manual testing: specs have no testing section
+)
+
 // Option is one mode a checkpoint can be set to.
 type Option struct {
 	Value string
@@ -70,7 +77,7 @@ func (c Checkpoint) WarnMode() string {
 }
 
 // Stages in pipeline order.
-var Stages = []string{"Planning", "Specs", "Coding", "Review", "Delivery"}
+var Stages = []string{"Planning", "Specs", "Coding", "Review", "Delivery", "QA", "Release"}
 
 // All checkpoints, in pipeline order.
 var All = []Checkpoint{
@@ -99,10 +106,15 @@ var All = []Checkpoint{
 		Description: "Human: a person confirms the merge after review and CI pass. Automatic: the pull request is squash-merged once the reviewed commit passes CI.",
 		Default:     Human, InUse: true,
 		Warning: "Code written and reviewed only by agents will reach the default branch."},
-	{Key: "deploy_qa", Stage: "Delivery", Name: "Deploy to QA",
-		Description: "Automatic: merged changes are deployed to the QA server. Human: a person starts the deployment.",
-		Default:     Auto},
-	{Key: "release_live", Stage: "Delivery", Name: "Release to production",
+	{Key: "deploy_qa", Stage: "QA", Name: "Deploy to QA",
+		Description: "Automatic: when a work item reaches QA, the default branch is deployed to the QA server. Human: a person presses Deploy on the item first. Testing on production (a project without a QA server) always waits for a person to deploy.",
+		Default:     Auto, InUse: true},
+	{Key: "manual_testing", Stage: "QA", Name: "Manual testing",
+		Description: "Human: a person follows each spec's manual testing section on the QA server (or production, without one) and reports the outcome. Agent: the QA agent follows them and returns failures to coding. No testing: specs have no testing section and the QA stage passes without deploying.",
+		Default:     TestHuman, InUse: true,
+		Options: []Option{{TestHuman, "Human"}, {TestAgent, "Agent"}, {TestNone, "No testing"}},
+		Warning: "Work items pass QA without anyone trying the change.", WarnOn: TestNone},
+	{Key: "release_live", Stage: "Release", Name: "Release to production",
 		Description: "Human: a person releases to the live server. Automatic: changes accepted in QA are released.",
 		Default:     Human,
 		Warning:     "Changes will reach production without a person deciding."},

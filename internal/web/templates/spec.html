@@ -13,6 +13,9 @@
       <label>Summary <input name="summary" value="{{.Form.Summary}}"></label>
       <label>Plan (Markdown) <textarea name="body" rows="28" required>
 {{.Form.Body}}</textarea></label>
+      <label>Manual testing (Markdown) <span class="muted small">{{if .Testing}}steps a tester follows on the running server, with what should happen{{else}}this project skips manual testing{{end}}</span>
+        <textarea name="test" rows="10">
+{{.Form.Test}}</textarea></label>
       <div class="actions">
         <button type="submit">Save</button>
         <a href="/projects/{{.Project.ID}}/specs/{{.Spec.ID}}" class="button secondary">Cancel</a>
@@ -30,6 +33,14 @@
     </p>
     {{if .Spec.Summary}}<p><strong>{{.Spec.Summary}}</strong></p>{{end}}
     <div class="md">{{.HTML}}</div>
+    {{if .Spec.TestMD}}
+    <section class="manual-test">
+      <h2>Manual testing</h2>
+      <div class="md">{{.TestHTML}}</div>
+    </section>
+    {{else if and .Testing (not .Spec.Implemented)}}
+    <p class="muted small manual-test">No manual testing section yet. {{if ne .Spec.Status "rejected"}}<a href="/projects/{{.Project.ID}}/specs/{{.Spec.ID}}?edit">Add one</a> so QA knows how to check this spec.{{end}}</p>
+    {{end}}
     {{end}}
   </article>
 

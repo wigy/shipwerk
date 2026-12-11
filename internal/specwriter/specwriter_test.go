@@ -67,6 +67,23 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestParseManualTest(t *testing.T) {
+	const reply = `{"specs":[{"title":"A","plan":"p","manual_test":" 1. Open /x "},{"title":"B","plan":"p"}]}`
+	if _, err := Parser(true)(reply); err == nil || !strings.Contains(err.Error(), "(B) has no manual_test") {
+		t.Fatalf("missing section accepted: %v", err)
+	}
+	out, err := Parser(false)(reply)
+	if err != nil || out.Specs[0].TestMD != "1. Open /x" || out.Specs[1].TestMD != "" {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if p := Prompt(Input{ManualTesting: true}); !strings.Contains(p, "Give each spec a manual_test section") {
+		t.Error("prompt doesn't ask for testing sections")
+	}
+	if p := Prompt(Input{}); !strings.Contains(p, "leave manual_test empty") {
+		t.Error("prompt asks for testing sections without testing")
+	}
+}
+
 func TestPrompt(t *testing.T) {
 	p := Prompt(Input{
 		Vision:       "Build X",
@@ -133,7 +150,7 @@ func TestRunStoresSpecsForApproval(t *testing.T) {
 	}
 
 	client := fakeModel(t, `{"specs":[{"title":"Schema","summary":"Tables","plan":"# Schema"},{"title":"API","plan":"# API"}]}`)
-	if err := Run(ctx, st, client, agent, 1, runID, m, "prompt"); err != nil {
+	if err := Run(ctx, st, client, agent, 1, runID, m, "prompt", false); err != nil {
 		t.Fatal(err)
 	}
 	specs, _ := st.ModuleSpecs(ctx, 1, "store")
@@ -153,7 +170,7 @@ func TestRunStoresSpecsForApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Run(ctx, st, fakeModel(t, `{"specs":[{"title":"Extra","plan":"p"}]}`), agent, 1, run2, m, "more"); err != nil {
+	if err := Run(ctx, st, fakeModel(t, `{"specs":[{"title":"Extra","plan":"p"}]}`), agent, 1, run2, m, "more", false); err != nil {
 		t.Fatal(err)
 	}
 	if mods, _ = st.Modules(ctx, 1); mods[0].Status != "complete" {
@@ -228,7 +245,7 @@ func TestCheckpointsShapeSpecRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	runID, _ := st.StartRun(ctx, 1, agent, mods[0].ID, wigy.ID, "p")
-	if err := Run(ctx, st, fakeModel(t, `{"specs":[{"title":"A","plan":"p"}]}`), agent, 1, runID, mods[0], "p"); err != nil {
+	if err := Run(ctx, st, fakeModel(t, `{"specs":[{"title":"A","plan":"p"}]}`), agent, 1, runID, mods[0], "p", false); err != nil {
 		t.Fatal(err)
 	}
 	specs, _ := st.ModuleSpecs(ctx, 1, "store")

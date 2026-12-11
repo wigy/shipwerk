@@ -29,7 +29,8 @@ Reply with one JSON object and nothing else (no Markdown fences, no commentary):
     {
       "title": "short imperative name of the unit of work",
       "summary": "one or two sentences",
-      "plan": "the full spec in Markdown"
+      "plan": "the full spec in Markdown",
+      "manual_test": "how a tester checks this spec on the running server, in Markdown (see Manual testing in the input)"
     }
   ],
   "questions": [
@@ -62,6 +63,10 @@ type Input struct {
 
 	Questions         []store.Question // asked by the spec writer about this module
 	PlanningQuestions []store.Question
+
+	// ManualTesting says each spec needs a manual testing section: the
+	// project tests work by hand (a person or the QA agent) on a server.
+	ManualTesting bool
 }
 
 // Output is what a reply asks to be stored.
@@ -189,6 +194,14 @@ func Prompt(in Input) string {
 	}
 	questions("Your earlier questions about "+about+" (do not ask again)", in.Questions)
 	questions("Planning questions of the project (do not ask again)", in.PlanningQuestions)
+	if in.ManualTesting {
+		b.WriteString("\n# Manual testing\n\nEvery spec is tested by hand on a running server (QA, or production without one) after it is merged. " +
+			"Give each spec a manual_test section: numbered steps a tester follows from the outside (browser, HTTP requests, command line), " +
+			"each with the result that shows the spec works. Include how to reach the feature and any data the test needs. " +
+			"For changes nobody can observe from outside, say how their effect shows.\n")
+	} else {
+		b.WriteString("\n# Manual testing\n\nThis project does no manual testing: leave manual_test empty.\n")
+	}
 	switch {
 	case w != nil && w.Type == store.WorkBug:
 		b.WriteString("\nWrite the specs to fix this bug: usually one small spec, including a test that reproduces it.")
@@ -202,7 +215,15 @@ func Prompt(in Input) string {
 
 // Parse validates a reply into specs and questions. Blank questions are
 // dropped; a reply must have at least one spec or question.
-func Parse(text string) (Output, error) {
+func Parse(text string) (Output, error) { return parse(text, false) }
+
+// Parser returns Parse, or with testing a parser that also requires every
+// spec's manual testing section.
+func Parser(testing bool) func(string) (Output, error) {
+	return func(text string) (Output, error) { return parse(text, testing) }
+}
+
+func parse(text string, testing bool) (Output, error) {
 	raw, err := agentkit.ExtractJSON(text)
 	if err != nil {
 		return Output{}, err
@@ -212,6 +233,7 @@ func Parse(text string) (Output, error) {
 			Title   string `json:"title"`
 			Summary string `json:"summary"`
 			Plan    string `json:"plan"`
+			Test    string `json:"manual_test"`
 		} `json:"specs"`
 		Questions []struct {
 			Question string `json:"question"`
@@ -230,7 +252,11 @@ func Parse(text string) (Output, error) {
 		if title == "" || plan == "" {
 			return Output{}, fmt.Errorf("spec %d has no title or plan", i+1)
 		}
-		out.Specs = append(out.Specs, store.Spec{Title: title, Summary: strings.TrimSpace(sp.Summary), BodyMD: plan})
+		test := strings.TrimSpace(sp.Test)
+		if testing && test == "" {
+			return Output{}, fmt.Errorf("spec %d (%s) has no manual_test section; every spec needs one", i+1, title)
+		}
+		out.Specs = append(out.Specs, store.Spec{Title: title, Summary: strings.TrimSpace(sp.Summary), BodyMD: plan, TestMD: test})
 	}
 	for _, q := range r.Questions {
 		if t := strings.TrimSpace(q.Question); t != "" {
@@ -245,16 +271,16 @@ func Parse(text string) (Output, error) {
 
 // RunWorkItem executes one spec run for a work item; approveNote, if set,
 // approves the specs it stores.
-func RunWorkItem(ctx context.Context, st *store.Store, client *llm.Client, agent store.Agent, runID int64, w store.WorkItem, approveNote, prompt string) error {
-	out, res, err := agentkit.CallJSON(ctx, client, agent, System(agent.SystemPrompt), prompt, Parse)
+func RunWorkItem(ctx context.Context, st *store.Store, client *llm.Client, agent store.Agent, runID int64, w store.WorkItem, approveNote, prompt string, testing bool) error {
+	out, res, err := agentkit.CallJSON(ctx, client, agent, System(agent.SystemPrompt), prompt, Parser(testing))
 	return agentkit.Finish(ctx, st, runID, res, err, func() error {
 		return st.ApplyWorkItemSpecs(ctx, w, runID, agent.ActorID, out.Specs, out.Questions, approveNote, res.Text, res.InputTokens, res.OutputTokens)
 	})
 }
 
 // Run executes one spec run that StartRun already recorded for module m.
-func Run(ctx context.Context, st *store.Store, client *llm.Client, agent store.Agent, projectID, runID int64, m store.Module, prompt string) error {
-	out, res, err := agentkit.CallJSON(ctx, client, agent, System(agent.SystemPrompt), prompt, Parse)
+func Run(ctx context.Context, st *store.Store, client *llm.Client, agent store.Agent, projectID, runID int64, m store.Module, prompt string, testing bool) error {
+	out, res, err := agentkit.CallJSON(ctx, client, agent, System(agent.SystemPrompt), prompt, Parser(testing))
 	return agentkit.Finish(ctx, st, runID, res, err, func() error {
 		return st.ApplySpecs(ctx, projectID, runID, agent.ActorID, m, out.Specs, out.Questions, res.Text, res.InputTokens, res.OutputTokens)
 	})

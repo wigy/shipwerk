@@ -117,33 +117,40 @@ func TestEditSpec(t *testing.T) {
 	a, _ = s.Spec(ctx, 1, a.ID)
 
 	// Saving without changes keeps the approval.
-	if changed, err := s.EditSpec(ctx, 1, a.ID, "A", "", "a\r\n", a.Version, 1); err != nil || changed {
+	if changed, err := s.EditSpec(ctx, 1, a.ID, "A", "", "a\r\n", "", a.Version, 1); err != nil || changed {
 		t.Fatalf("unchanged save: %v %v", changed, err)
 	}
 	if cur, _ := s.Spec(ctx, 1, a.ID); cur.Status != SpecApproved {
 		t.Fatalf("unchanged save changed status to %s", cur.Status)
 	}
 	// A stale version changes nothing.
-	if _, err := s.EditSpec(ctx, 1, a.ID, "A2", "", "a", a.Version-1, 1); !errors.Is(err, ErrSpecStale) {
+	if _, err := s.EditSpec(ctx, 1, a.ID, "A2", "", "a", "", a.Version-1, 1); !errors.Is(err, ErrSpecStale) {
 		t.Fatalf("stale: %v", err)
 	}
 	// A real change needs approval again.
-	if changed, err := s.EditSpec(ctx, 1, a.ID, "A2", "s", "a2", a.Version, 1); err != nil || !changed {
+	if changed, err := s.EditSpec(ctx, 1, a.ID, "A2", "s", "a2", "", a.Version, 1); err != nil || !changed {
 		t.Fatalf("edit: %v", err)
 	}
 	cur, _ := s.Spec(ctx, 1, a.ID)
 	if cur.Status != SpecWaiting || cur.Title != "A2" || cur.DecidedBy != "" || cur.Version != a.Version+1 {
 		t.Fatalf("after edit: %+v", cur)
 	}
+	// The manual testing section is part of the spec.
+	if changed, err := s.EditSpec(ctx, 1, a.ID, "A2", "s", "a2", " 1. Open /a\r\n", cur.Version, 1); err != nil || !changed {
+		t.Fatalf("test edit: %v %v", changed, err)
+	}
+	if cur, _ = s.Spec(ctx, 1, a.ID); cur.TestMD != "1. Open /a" {
+		t.Fatalf("test section %q", cur.TestMD)
+	}
 	// Rejected specs must be reopened first; blank plans are refused.
 	must(t, s.DecideSpec(ctx, 1, b.ID, SpecReject, "no", 0, 1))
-	if _, err := s.EditSpec(ctx, 1, b.ID, "B", "", "b2", 2, 1); err == nil {
+	if _, err := s.EditSpec(ctx, 1, b.ID, "B", "", "b2", "", 2, 1); err == nil {
 		t.Fatal("edited a rejected spec")
 	}
-	if _, err := s.EditSpec(ctx, 1, a.ID, "A3", "", " ", cur.Version, 1); err == nil {
+	if _, err := s.EditSpec(ctx, 1, a.ID, "A3", "", " ", "", cur.Version, 1); err == nil {
 		t.Fatal("blank plan accepted")
 	}
-	if _, err := s.EditSpec(ctx, 2, a.ID, "A3", "", "x", cur.Version, 1); !errors.Is(err, ErrNotFound) {
+	if _, err := s.EditSpec(ctx, 2, a.ID, "A3", "", "x", "", cur.Version, 1); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("other project: %v", err)
 	}
 }
@@ -199,7 +206,7 @@ func TestImplementedSpecs(t *testing.T) {
 			t.Errorf("%s allowed on an implemented spec", action)
 		}
 	}
-	if _, err := s.EditSpec(ctx, 1, a1.ID, "New", "", "y", a1.Version, 1); err == nil {
+	if _, err := s.EditSpec(ctx, 1, a1.ID, "New", "", "y", "", a1.Version, 1); err == nil {
 		t.Error("implemented spec edited")
 	}
 	if _, err := s.CreateJob(ctx, 1, a1.ID, 1, 1); err == nil {

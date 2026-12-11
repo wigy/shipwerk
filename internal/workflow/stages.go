@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/wigy/shipwerk/internal/checkpoint"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -181,8 +182,17 @@ func (h CodingStage) followUp(ctx context.Context, run Run) error {
 		b.WriteString("\nThe item's earlier specs, already implemented:\n\n" + strings.Join(done, "\n") + "\n")
 	}
 	b.WriteString("\nFix what was found, with a test that shows it is fixed.")
+	testing, err := h.Store.ProjectCheckpoint(ctx, w.ProjectID, "manual_testing")
+	if err != nil {
+		return err
+	}
+	test := ""
+	if testing.Mode != checkpoint.TestNone {
+		test = "Repeat what failed and check that it now works:\n\n> " +
+			strings.ReplaceAll(strings.TrimSpace(ret.Comment), "\n", "\n> ")
+	}
 	_, err = h.Store.AddFollowUpSpec(ctx, w, store.Spec{Title: "Fix after " + strings.ToUpper(ret.FromStage) + ": " + w.Title,
-		Summary: firstLine(ret.Comment), BodyMD: b.String(),
+		Summary: firstLine(ret.Comment), BodyMD: b.String(), TestMD: test,
 		DecisionNote: "Written from " + ret.Actor + "'s comment " + tag + "."}, ret.ActorID)
 	return err
 }

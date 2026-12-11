@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/checkpoint"
 	"github.com/wigy/shipwerk/internal/llm"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
@@ -63,7 +64,11 @@ func (l *Launcher) context(ctx context.Context, projectID int64) (Input, error) 
 	if in.Repositories, err = st.Repositories(ctx, projectID); err != nil {
 		return in, err
 	}
-	in.PlanningQuestions, err = st.Questions(ctx, projectID, store.TopicPlanning)
+	if in.PlanningQuestions, err = st.Questions(ctx, projectID, store.TopicPlanning); err != nil {
+		return in, err
+	}
+	testing, err := st.ProjectCheckpoint(ctx, projectID, "manual_testing")
+	in.ManualTesting = testing.Mode != checkpoint.TestNone
 	return in, err
 }
 
@@ -107,7 +112,7 @@ func (l *Launcher) Module(ctx context.Context, projectID int64, m store.Module, 
 		defer run.End()
 		ctx, cancel := context.WithTimeout(run.Context, l.timeout())
 		defer cancel()
-		if err := Run(ctx, l.Store, client, agent, projectID, run.ID, m, prompt); err != nil {
+		if err := Run(ctx, l.Store, client, agent, projectID, run.ID, m, prompt, in.ManualTesting); err != nil {
 			logErr(run.ID, projectID, err)
 			return
 		}
@@ -151,7 +156,7 @@ func (l *Launcher) WorkItem(ctx context.Context, w store.WorkItem, feedback []st
 		defer run.End()
 		ctx, cancel := context.WithTimeout(run.Context, l.timeout())
 		defer cancel()
-		if err := RunWorkItem(ctx, l.Store, client, agent, run.ID, w, approveNote, prompt); err != nil {
+		if err := RunWorkItem(ctx, l.Store, client, agent, run.ID, w, approveNote, prompt, in.ManualTesting); err != nil {
 			logErr(run.ID, w.ProjectID, err)
 		}
 	}()

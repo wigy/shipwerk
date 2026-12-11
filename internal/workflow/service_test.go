@@ -76,6 +76,10 @@ func setup(t *testing.T, stages ...string) env {
 	}
 	t.Cleanup(func() { st.Close() })
 	wigy, _ := st.ActorByName(ctx, "wigy")
+	// Most tests don't test by hand; QA tests turn it back on.
+	if err := st.SetCheckpoint(ctx, "manual_testing", "none", wigy.ID); err != nil {
+		t.Fatal(err)
+	}
 	svc := New(st)
 	e := env{st: st, svc: svc, wigy: wigy, h: map[string]*fakeHandler{}}
 	for _, s := range stages {

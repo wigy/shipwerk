@@ -82,6 +82,23 @@ func (s *Service) Register(stage string, h StageHandler) { s.handlers[stage] = h
 // Manual reports whether a stage has no handler.
 func (s *Service) Manual(stage string) bool { return s.handlers[stage] == nil }
 
+// AwaitsPerson reports whether a person reports the outcome of the item's
+// stage now: the stage is manual, or its handler's run waits for a person.
+func (s *Service) AwaitsPerson(ctx context.Context, w store.WorkItem) (bool, error) {
+	if s.Manual(w.Stage) {
+		return true, nil
+	}
+	h, ok := s.handlers[w.Stage].(PersonStep)
+	if !ok || w.State != store.WorkRunning {
+		return false, nil
+	}
+	run, active, err := s.st.ActiveWorkRun(ctx, w.ID)
+	if err != nil || !active {
+		return false, err
+	}
+	return h.AwaitsPerson(run.Ref), nil
+}
+
 // Definition returns the workflow of an item as its project runs it: the
 // project's approval choices, else the spec approval checkpoint for the
 // approval after specs, else the definition (see projectDefinition).
@@ -109,7 +126,11 @@ func (s *Service) Allowed(ctx context.Context, w store.WorkItem) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
-	return Allowed(d, w, s.Manual(w.Stage)), nil
+	manual, err := s.AwaitsPerson(ctx, w)
+	if err != nil {
+		return nil, err
+	}
+	return Allowed(d, w, manual), nil
 }
 
 // ErrNotAllowed refuses an action the item doesn't allow now.
@@ -128,7 +149,10 @@ func (s *Service) Apply(ctx context.Context, projectID, itemID int64, event stri
 	if err != nil {
 		return err
 	}
-	manual := s.Manual(w.Stage)
+	manual, err := s.AwaitsPerson(ctx, w)
+	if err != nil {
+		return err
+	}
 	if !slices.Contains(Allowed(d, w, manual), event) {
 		if (event == EvReject || event == EvReturn) && comment == "" {
 			if _, err := Transition(d, w, event, ""); errors.Is(err, ErrCommentRequired) {

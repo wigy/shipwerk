@@ -1,7 +1,8 @@
 {{define "title"}}Settings · {{.Project.Name}} · Shipwerk{{end}}
 {{define "content"}}
 <h1>Settings</h1>
-<p class="muted">Only for this project. Agent settings for all projects are under <a href="/settings">Settings</a>.</p>
+<p class="muted">Only for this project. Agent settings and the global checkpoints are under <a href="/settings">Settings</a>.</p>
+<nav class="tabs"><a href="#repositories">Git repositories</a><a href="#deployment">Deployment</a><a href="#checkpoints">Checkpoints</a></nav>
 
 <h2 id="repositories">Git repositories</h2>
 <p class="muted small">Where the project's code lives. Changes save automatically. Keep the agent checkout separate from your own working copy.</p>
@@ -42,4 +43,68 @@
     <div class="actions"><button type="submit">Add repository</button></div>
   </form>
 </section>
+
+<h2 id="deployment">Deployment</h2>
+<p class="muted small">How Shipwerk puts the default branch on a server: over SSH it checks the latest commit out in the server's clone of the repository (cloning it first if needed), runs <code>docker build</code> there and replaces the container with <code>docker run</code>. The server needs Git, Docker and access to the repository; this machine needs an SSH key the server accepts, without a passphrase prompt.</p>
+{{range .Envs}}
+<section class="card deploy" id="deploy-{{.Env}}">
+  <div class="bar"><h3>{{.Label}} server</h3>
+    {{if .Configured}}<span class="pill pill-approved">configured</span>{{else if eq .Env "qa"}}<span class="pill">none</span>{{else}}<span class="pill">not configured</span>{{end}}</div>
+  <p class="muted small">{{.Hint}}</p>
+  {{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
+  {{if $.Repos}}
+  <form method="post" action="/projects/{{$.Project.ID}}/deploy/{{.Env}}" class="repo-form">
+    <label>Repository <select name="repository">{{$t := .Target}}{{range $.Repos}}<option value="{{.ID}}"{{if eq .ID $t.RepositoryID}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+    <label class="wide">SSH host <input name="host" value="{{.Target.Host}}" placeholder="deploy@{{.Env}}.example.com" spellcheck="false" required></label>
+    <label>SSH port <input name="port" type="number" min="1" max="65535" value="{{.Target.Port}}"></label>
+    <label class="wide">Directory on the server <input name="dir" value="{{.Target.Dir}}" placeholder="~/apps/{{$.Project.Name}}" spellcheck="false" required></label>
+    <label>Container name <input name="container" value="{{.Target.Container}}" placeholder="app" spellcheck="false" required></label>
+    <label class="wide">docker run arguments <span class="muted">(optional)</span> <input name="run_args" value="{{.Target.RunArgs}}" placeholder="-p 8080:8080 --env-file /srv/app.env" spellcheck="false"></label>
+    <label class="wide">URL <span class="muted">(where testers reach it; checked after launch)</span> <input name="url" value="{{.Target.URL}}" placeholder="https://{{.Env}}.example.com" spellcheck="false"></label>
+    <div class="actions">
+      <button type="submit" name="action" value="save">Save</button>
+      {{if and .Configured $.CanDeploy}}<button type="submit" formaction="/projects/{{$.Project.ID}}/deploy/{{.Env}}/run" class="secondary"
+        {{if eq .Env "production"}}data-confirm="Deploy the default branch to production now?"{{end}}>Deploy now</button>{{end}}
+      {{if .Configured}}<button type="submit" name="action" value="remove" class="danger" formnovalidate
+        data-confirm="{{if eq .Env "qa"}}Remove the QA server? Testing will then use production.{{else}}Remove the production deployment?{{end}}">{{if eq .Env "qa"}}No QA server{{else}}Remove{{end}}</button>{{end}}
+    </div>
+    {{if .Configured}}<p class="muted small">updated {{.Target.UpdatedAt}} by {{.Target.UpdatedBy}}</p>{{end}}
+  </form>
+  {{else}}<p class="muted">Add a repository first.</p>{{end}}
+</section>
+{{end}}
+{{if .Deployments}}
+<h3>Latest deployments</h3>
+<ul class="list compact">
+  {{range .Deployments}}
+  <li><a href="/projects/{{$.Project.ID}}/deployments/{{.ID}}">Deployment {{.ID}}</a>
+    <span class="pill pill-deploy-{{.Status}}">{{.Status}}</span>
+    <span class="muted small">{{if eq .Env "qa"}}QA{{else}}Production{{end}} · {{.Repository}} <code>{{slice .Commit 0 12}}</code> · {{.StartedBy}} {{.StartedAt}}{{if .Error}} · {{.Error}}{{end}}</span></li>
+  {{end}}
+</ul>
+{{end}}
+
+<h2 id="checkpoints">Checkpoints</h2>
+<p class="muted small">Where this project's work waits for a person. Each checkpoint follows the <a href="/settings/checkpoints">global setting</a> unless you choose a mode for this project. Changes save immediately.</p>
+{{range .Checkpoints}}{{if .Checkpoints}}
+<section class="stage">
+  <h3>{{.Name}}</h3>
+  {{range .Checkpoints}}{{$cp := .}}
+  <div class="card checkpoint" id="cp-{{.Key}}" data-mode="{{.Mode}}" data-global="{{.GlobalMode}}"{{if .Warning}} data-warn-on="{{.WarnMode}}"{{if eq .Mode .WarnMode}} data-warn="on"{{end}}{{end}}>
+    <div class="cp-head">
+      <h3>{{.Name}}</h3>
+      {{if not .InUse}}<span class="pill">not in use yet</span>{{end}}
+      <form data-autosave-url="/projects/{{$.Project.ID}}/checkpoints/{{.Key}}" data-status="pcs-{{.Key}}" onsubmit="return false" class="cp-mode">
+        <label title="Follow the global setting"><input type="radio" name="mode" value="inherit" {{if not .Overridden}}checked{{end}}> Global ({{range .Modes}}{{if eq .Value $cp.GlobalMode}}{{.Label}}{{end}}{{end}})</label>
+        {{range .Modes}}<label><input type="radio" name="mode" value="{{.Value}}" {{if and $cp.Overridden (eq .Value $cp.Mode)}}checked{{end}}> {{.Label}}</label>{{end}}
+      </form>
+      <span id="pcs-{{.Key}}" class="muted small" aria-live="polite"></span>
+    </div>
+    <p class="muted small">{{.Description}}</p>
+    {{if .Warning}}<p class="cp-warning small">⚠ {{.Warning}}</p>{{end}}
+    <p class="muted small">{{if .Overridden}}set for this project by {{.UpdatedBy}} {{.UpdatedAt}}{{else}}follows the global setting{{end}}</p>
+  </div>
+  {{end}}
+</section>
+{{end}}{{end}}
 {{end}}

@@ -10,7 +10,8 @@ import (
 	"github.com/wigy/shipwerk/internal/store"
 )
 
-// Project settings: currently the project's Git repositories.
+// Project settings: the project's Git repositories and its own checkpoint
+// modes (overrides of the global ones).
 
 func projectSettingsURL(projectID int64) string {
 	return "/projects/" + strconv.FormatInt(projectID, 10) + "/settings"
@@ -27,20 +28,45 @@ func (s *Server) projectSettings(w http.ResponseWriter, r *http.Request) {
 // renderProjectSettings shows the page; draft refills the "add" form after a
 // rejected submission.
 func (s *Server) renderProjectSettings(w http.ResponseWriter, r *http.Request, p store.Project, draft store.Repository, addErr string) {
+	s.renderProjectSettingsWith(w, r, p, draft, addErr, nil, "")
+}
+
+// renderProjectSettingsWith also refills a deployment form refused with
+// deployErr.
+func (s *Server) renderProjectSettingsWith(w http.ResponseWriter, r *http.Request, p store.Project, draft store.Repository, addErr string,
+	deployDraft *store.DeployTarget, deployErr string) {
 	repos, err := s.store.Repositories(r.Context(), p.ID)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	if addErr != "" {
-		w.WriteHeader(http.StatusUnprocessableEntity)
+	envs, err := s.deployViews(r, p.ID, deployDraft, deployErr)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	deployments, err := s.store.Deployments(r.Context(), p.ID, 10)
+	if err != nil {
+		s.fail(w, err)
+		return
 	}
 	views := make([]repoView, len(repos))
 	for i, repo := range repos {
 		views[i] = repoView{Repository: repo, Checkout: checkoutState(repo.LocalPath)}
 	}
-	s.render(w, "project_settings", map[string]any{
+	cps, err := s.store.ProjectCheckpoints(r.Context(), p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	code := http.StatusOK
+	if addErr != "" || deployErr != "" {
+		code = http.StatusUnprocessableEntity
+	}
+	s.renderStatus(w, code, "project_settings", map[string]any{
 		"Project": p, "Repos": views, "Draft": draft, "AddError": addErr,
+		"Checkpoints": groupProjectCheckpoints(cps), "Envs": envs, "Deployments": deployments,
+		"CanDeploy": s.opts.Deployer != nil,
 	})
 }
 

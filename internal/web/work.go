@@ -1,7 +1,9 @@
 package web
 
 import (
+	"context"
 	"errors"
+	"html/template"
 	"net/http"
 	"slices"
 	"strconv"
@@ -34,13 +36,14 @@ type workRow struct {
 	Attention string // approval, failed, report; empty if none
 }
 
-func (s *Server) attention(w store.WorkItem) string {
+func (s *Server) attention(ctx context.Context, w store.WorkItem) string {
 	switch {
 	case w.State == store.WorkApproval:
 		return "approval"
 	case w.State == store.WorkFailed:
 		return "failed"
-	case w.State == store.WorkRunning && s.opts.Work.Manual(w.Stage):
+	}
+	if waits, err := s.opts.Work.AwaitsPerson(ctx, w); err == nil && waits {
 		return "report"
 	}
 	return ""
@@ -66,7 +69,7 @@ func (s *Server) workPage(w http.ResponseWriter, r *http.Request) {
 	}
 	var rows []workRow
 	for _, it := range items {
-		rows = append(rows, workRow{it, s.attention(it)})
+		rows = append(rows, workRow{it, s.attention(r.Context(), it)})
 	}
 	s.render(w, "work", map[string]any{"Project": p, "Items": rows, "Filter": f,
 		"Types": store.WorkTypes, "States": store.WorkStates})
@@ -162,7 +165,81 @@ func (s *Server) workItemPage(w http.ResponseWriter, r *http.Request) {
 // itemSpec is one of an item's specs with its latest coding job.
 type itemSpec struct {
 	store.Spec
-	Job *store.Job
+	Job      *store.Job
+	TestHTML template.HTML
+}
+
+// qaView is the work item page's manual testing card.
+type qaView struct {
+	Mode       string // manual_testing: human, agent or none
+	Target     *store.DeployTarget
+	Deployment *store.Deployment // the latest made for the active QA run
+	CanDeploy  bool              // the QA run waits for a person to deploy
+}
+
+// qaState gathers the QA card for an item.
+func (s *Server) qaState(ctx context.Context, item store.WorkItem) (qaView, error) {
+	var v qaView
+	mode, err := s.store.ProjectCheckpoint(ctx, item.ProjectID, "manual_testing")
+	if err != nil {
+		return v, err
+	}
+	v.Mode = mode.Mode
+	t, err := s.store.TestTarget(ctx, item.ProjectID)
+	switch {
+	case err == nil:
+		v.Target = &t
+	case !errors.Is(err, store.ErrNotFound):
+		return v, err
+	}
+	if item.Stage != workflow.StageQA || item.State != store.WorkRunning {
+		return v, nil
+	}
+	run, active, err := s.store.ActiveWorkRun(ctx, item.ID)
+	if err != nil || !active {
+		return v, err
+	}
+	dep, err := s.store.RunDeployment(ctx, run.ID)
+	switch {
+	case err == nil:
+		v.Deployment = &dep
+	case !errors.Is(err, store.ErrNotFound):
+		return v, err
+	}
+	v.CanDeploy = run.Ref == workflow.QADeployWait && v.Deployment == nil && v.Target != nil && s.opts.Deployer != nil
+	return v, nil
+}
+
+// workDeploy deploys for an item whose QA stage waits for a person to.
+func (s *Server) workDeploy(w http.ResponseWriter, r *http.Request) {
+	p, item, ok := s.loadWorkItem(w, r)
+	if !ok {
+		return
+	}
+	v, err := s.qaState(r.Context(), item)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if !v.CanDeploy {
+		s.renderWorkItem(w, r, p, item, "This item doesn't wait for a deployment now.", http.StatusConflict)
+		return
+	}
+	run, _, err := s.store.ActiveWorkRun(r.Context(), item.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if _, err := s.startDeployment(r, p.ID, v.Target.Env, run.ID); err != nil {
+		if !isDeployRefusal(err) {
+			s.fail(w, err)
+			return
+		}
+		s.renderWorkItem(w, r, p, item, err.Error(), http.StatusConflict)
+		return
+	}
+	s.opts.Work.Wake()
+	http.Redirect(w, r, workItemURL(p.ID, item.ID), http.StatusSeeOther)
 }
 
 func (s *Server) renderWorkItem(w http.ResponseWriter, r *http.Request, p store.Project, item store.WorkItem, msg string, code int) {
@@ -173,9 +250,19 @@ func (s *Server) renderWorkItem(w http.ResponseWriter, r *http.Request, p store.
 		s.fail(w, err)
 		return
 	}
+	events, err := work.Allowed(ctx, item)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	allowed := map[string]bool{}
-	for _, ev := range workflow.Allowed(def, item, work.Manual(item.Stage)) {
+	for _, ev := range events {
 		allowed[ev] = true
+	}
+	qa, err := s.qaState(ctx, item)
+	if err != nil {
+		s.fail(w, err)
+		return
 	}
 	history, err := s.store.WorkTransitions(ctx, item.ID)
 	if err != nil {
@@ -189,7 +276,7 @@ func (s *Server) renderWorkItem(w http.ResponseWriter, r *http.Request, p store.
 	}
 	var rows []itemSpec
 	for _, sp := range specs {
-		row := itemSpec{Spec: sp}
+		row := itemSpec{Spec: sp, TestHTML: s.renderHTML(sp.TestMD)}
 		jobs, err := s.store.SpecJobs(ctx, p.ID, sp.ID)
 		if err != nil {
 			s.fail(w, err)
@@ -227,7 +314,7 @@ func (s *Server) renderWorkItem(w http.ResponseWriter, r *http.Request, p store.
 	s.renderStatus(w, code, "work_item", map[string]any{"Project": p, "Item": item,
 		"DescriptionHTML": s.renderHTML(item.DescriptionMD), "Stages": stages, "Allowed": allowed,
 		"Manual": work.Manual(item.Stage), "History": history, "Specs": rows, "Questions": questions,
-		"Message": msg, "Active": item.State == store.WorkRunning || item.State == store.WorkReady})
+		"Message": msg, "QA": qa, "Active": item.State == store.WorkRunning || item.State == store.WorkReady})
 }
 
 // workAction applies a person's event (form: event, version, comment).

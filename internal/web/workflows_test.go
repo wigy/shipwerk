@@ -91,3 +91,46 @@ func TestWorkflowsPage(t *testing.T) {
 		t.Error("second approval changed the item")
 	}
 }
+
+func TestProjectCheckpointSettings(t *testing.T) {
+	ctx := context.Background()
+	e := workEnv(t)
+	put := func(key, mode string) int {
+		req, _ := http.NewRequest(http.MethodPut, e.ts.URL+"/projects/1/checkpoints/"+key, strings.NewReader(url.Values{"mode": {mode}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	body := get(t, e.ts.URL+"/projects/1/settings")
+	if !strings.Contains(body, `id="cp-review"`) || !strings.Contains(body, "Global (Agent)") {
+		t.Fatal("project settings lack the checkpoints")
+	}
+	if code := put("review", "none"); code != http.StatusNoContent {
+		t.Fatalf("override: %d", code)
+	}
+	if c, _ := e.st.ProjectCheckpoint(ctx, 1, "review"); c.Mode != "none" || !c.Overridden {
+		t.Fatalf("not overridden: %+v", c)
+	}
+	if g, _ := e.st.Checkpoint(ctx, "review"); g.Mode != "agent" {
+		t.Error("the project's choice changed the global mode")
+	}
+	if body := get(t, e.ts.URL+"/projects/1/settings"); !strings.Contains(body, "set for this project by wigy") {
+		t.Error("page doesn't show the override")
+	}
+	if code := put("review", "auto"); code != http.StatusUnprocessableEntity {
+		t.Errorf("invalid mode: %d", code)
+	}
+	if code := put("nope", "human"); code != http.StatusNotFound {
+		t.Errorf("unknown checkpoint: %d", code)
+	}
+	if code := put("review", "inherit"); code != http.StatusNoContent {
+		t.Fatalf("inherit: %d", code)
+	}
+	if c, _ := e.st.ProjectCheckpoint(ctx, 1, "review"); c.Overridden || c.Mode != "agent" {
+		t.Fatalf("still overridden: %+v", c)
+	}
+}

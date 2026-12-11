@@ -1,0 +1,129 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/wigy/shipwerk/internal/deploy"
+	"github.com/wigy/shipwerk/internal/store"
+	"github.com/wigy/shipwerk/internal/workflow"
+)
+
+// deployEnv has a repository whose agent checkout has a bare origin, and a
+// deployer whose ssh is a script that succeeds.
+func deployEnv(t *testing.T) (*testEnv, *deploy.Deployer, int64) {
+	t.Helper()
+	ctx := context.Background()
+	dir := t.TempDir()
+	origin, local := filepath.Join(dir, "origin.git"), filepath.Join(dir, "local")
+	for _, args := range [][]string{
+		{"git", "init", "--quiet", "--bare", "-b", "main", origin},
+		{"git", "clone", "--quiet", origin, local},
+		{"git", "-C", local, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "--allow-empty", "-m", "one"},
+		{"git", "-C", local, "push", "--quiet", "origin", "HEAD:main"},
+	} {
+		if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	ssh := filepath.Join(dir, "ssh")
+	os.WriteFile(ssh, []byte("#!/bin/sh\ncat >/dev/null\necho 'Started app'\n"), 0o755)
+	e := workEnv(t)
+	d := &deploy.Deployer{Store: e.st, SSH: ssh}
+	e.srv.opts.Deployer = d
+	repoID, err := e.st.AddRepository(ctx, store.Repository{ProjectID: 1, Name: "app", URL: "https://github.com/o/app",
+		DefaultBranch: "main", LocalPath: local}, e.actor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e, d, repoID
+}
+
+func TestDeploySettings(t *testing.T) {
+	ctx := context.Background()
+	e, d, repoID := deployEnv(t)
+	form := url.Values{"repository": {strconv.FormatInt(repoID, 10)}, "host": {"deploy@qa"}, "port": {"22"},
+		"dir": {"~/app"}, "container": {"Bad Name"}, "action": {"save"}}
+	res, body := e.post(t, "/projects/1/deploy/qa", form)
+	if res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "container: use lower-case") || !strings.Contains(body, `value="deploy@qa"`) {
+		t.Fatalf("invalid target: %d", res.StatusCode)
+	}
+	form.Set("container", "app")
+	if res, _ := e.post(t, "/projects/1/deploy/qa", form); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("save: %d", res.StatusCode)
+	}
+	if tg, err := e.st.TestTarget(ctx, 1); err != nil || tg.Env != store.EnvQA || tg.Container != "app" {
+		t.Fatalf("%+v %v", tg, err)
+	}
+	if body := get(t, e.ts.URL+"/projects/1/settings"); !strings.Contains(body, `id="deploy-qa"`) || !strings.Contains(body, "Deploy now") {
+		t.Error("settings lack the QA target")
+	}
+	res, _ = e.post(t, "/projects/1/deploy/qa/run", url.Values{})
+	if res.StatusCode != http.StatusSeeOther || !strings.HasPrefix(res.Header.Get("Location"), "/projects/1/deployments/") {
+		t.Fatalf("deploy now: %d %s", res.StatusCode, res.Header.Get("Location"))
+	}
+	d.Wait()
+	if body := get(t, e.ts.URL+res.Header.Get("Location")); !strings.Contains(body, "Started app") || !strings.Contains(body, "pill-deploy-done") {
+		t.Errorf("deployment page:\n%s", body)
+	}
+	if res, _ := e.post(t, "/projects/1/deploy/qa", url.Values{"action": {"remove"}}); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("remove: %d", res.StatusCode)
+	}
+	if _, err := e.st.TestTarget(ctx, 1); err != store.ErrNotFound {
+		t.Errorf("QA target kept: %v", err)
+	}
+	if res, _ := e.post(t, "/projects/1/deploy/dev", form); res.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown env: %d", res.StatusCode)
+	}
+}
+
+func TestWorkItemDeploy(t *testing.T) {
+	ctx := context.Background()
+	e, d, repoID := deployEnv(t)
+	work := workflow.New(e.st)
+	work.Register(workflow.StageQA, workflow.QAStage{Store: e.st, Deploy: d})
+	e.srv.opts.Work = work
+	if err := e.st.SetDeployTarget(ctx, store.DeployTarget{ProjectID: 1, Env: store.EnvProduction, RepositoryID: repoID,
+		Host: "h", Dir: "/srv/app", Container: "app"}, e.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	id, err := work.Create(ctx, store.WorkItem{ProjectID: 1, Type: store.WorkBug, Title: "Crash"}, true, e.actor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := e.item(t, id)
+	if _, err := e.st.AddFollowUpSpec(ctx, w, store.Spec{Title: "Fix", BodyMD: "b", TestMD: "1. Open **/x**"}, e.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	work.Tick(ctx)
+	e.act(t, id, workflow.EvSucceed, "") // specs
+	work.Tick(ctx)
+	e.act(t, id, workflow.EvSucceed, "") // coding
+	work.Tick(ctx)
+	path := "/projects/1/work/" + strconv.FormatInt(id, 10)
+	body := get(t, e.ts.URL+path)
+	for _, want := range []string{"Manual testing", "Production (h)", "Deploy to Production (h)", "Open <strong>/x</strong>", "Report qa done"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("item page lacks %q", want)
+		}
+	}
+	if res, _ := e.post(t, path+"/deploy", url.Values{}); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("deploy: %d", res.StatusCode)
+	}
+	d.Wait()
+	work.Tick(ctx)
+	work.Tick(ctx)
+	if w := e.item(t, id); !strings.Contains(w.Message, "Deployed") {
+		t.Fatalf("%s %q", w.State, w.Message)
+	}
+	if res, body := e.post(t, path+"/deploy", url.Values{}); res.StatusCode != http.StatusConflict || !strings.Contains(body, "wait for a deployment now") {
+		t.Errorf("second deploy: %d", res.StatusCode)
+	}
+}

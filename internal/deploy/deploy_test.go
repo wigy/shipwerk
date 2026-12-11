@@ -1,0 +1,161 @@
+package deploy
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/wigy/shipwerk/internal/store"
+)
+
+func run(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// env is a store with project 1, a repository whose agent checkout has a
+// bare origin, and a fake ssh that saves the script and runs fakeBody.
+type env struct {
+	st     *store.Store
+	d      *Deployer
+	head   string
+	script string // where the fake ssh saves its stdin
+	repoID int64
+}
+
+func setup(t *testing.T, fakeBody string) *env {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := store.Open(ctx, filepath.Join(dir, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	origin, local := filepath.Join(dir, "origin.git"), filepath.Join(dir, "local")
+	run(t, dir, "git", "init", "--quiet", "--bare", "-b", "main", origin)
+	run(t, dir, "git", "clone", "--quiet", origin, local)
+	run(t, local, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "--allow-empty", "-m", "one")
+	run(t, local, "git", "push", "--quiet", "origin", "HEAD:main")
+	head := run(t, local, "git", "rev-parse", "HEAD")
+	repoID, err := st.AddRepository(ctx, store.Repository{ProjectID: 1, Name: "app", URL: "https://github.com/org/app",
+		DefaultBranch: "main", LocalPath: local}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "script")
+	ssh := filepath.Join(dir, "ssh")
+	os.WriteFile(ssh, []byte("#!/bin/sh\necho \"$@\" > "+script+".args\ncat > "+script+"\n"+fakeBody+"\n"), 0o755)
+	return &env{st: st, d: &Deployer{Store: st, SSH: ssh, HealthEvery: 10 * time.Millisecond, HealthTimeout: time.Second},
+		head: head, script: script, repoID: repoID}
+}
+
+func (e *env) target(t *testing.T, env, url string) {
+	t.Helper()
+	if err := e.st.SetDeployTarget(context.Background(), store.DeployTarget{ProjectID: 1, Env: env, RepositoryID: e.repoID,
+		Host: "deploy@qa.example.com", Port: 2222, Dir: "~/apps/app", Container: "app", RunArgs: "-p 8080:8080", URL: url}, 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeploy(t *testing.T) {
+	ctx := context.Background()
+	answered := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if answered++; answered < 3 {
+			w.WriteHeader(http.StatusBadGateway) // still starting
+		}
+	}))
+	defer srv.Close()
+	e := setup(t, `echo "Started app"`)
+	if _, err := e.d.Start(ctx, 1, store.EnvQA, 0, 1); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("no target: %v", err)
+	}
+	e.target(t, store.EnvQA, srv.URL)
+	id, err := e.d.Start(ctx, 1, store.EnvQA, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.d.Wait()
+	dep, err := e.st.Deployment(ctx, 1, id)
+	if err != nil || dep.Status != store.DeployDone || dep.Commit != e.head || dep.Error != "" {
+		t.Fatalf("%+v %v", dep, err)
+	}
+	if !strings.Contains(dep.Log, "Started app") || !strings.Contains(dep.Log, "answers") {
+		t.Errorf("log:\n%s", dep.Log)
+	}
+	script, _ := os.ReadFile(e.script)
+	for _, want := range []string{`dir="$HOME"/'apps/app'`, "git checkout --quiet --force --detach " + e.head,
+		"git clone --quiet 'https://github.com/org/app'", "docker run -d --name app --restart unless-stopped -p 8080:8080 app:" + e.head[:12]} {
+		if !strings.Contains(string(script), want) {
+			t.Errorf("script lacks %q:\n%s", want, script)
+		}
+	}
+	if args, _ := os.ReadFile(e.script + ".args"); !strings.Contains(string(args), "-p 2222 -- deploy@qa.example.com bash -s") {
+		t.Errorf("ssh args: %s", args)
+	}
+}
+
+func TestDeployFailures(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, `echo "docker: no such image" >&2; exit 3`)
+	e.target(t, store.EnvProduction, "")
+	id, err := e.d.Start(ctx, 1, store.EnvProduction, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.d.Wait()
+	dep, _ := e.st.Deployment(ctx, 1, id)
+	if dep.Status != store.DeployFailed || !strings.Contains(dep.Error, "script failed") || !strings.Contains(dep.Log, "no such image") {
+		t.Fatalf("%+v", dep)
+	}
+
+	// One deployment per environment at a time.
+	slow := setup(t, "exec sleep 5")
+	slow.target(t, store.EnvQA, "")
+	if _, err := slow.d.Start(ctx, 1, store.EnvQA, 0, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := slow.d.Start(ctx, 1, store.EnvQA, 0, 1); !errors.Is(err, store.ErrDeployRunning) {
+		t.Errorf("second deployment: %v", err)
+	}
+	slow.d.Shutdown()
+	deps, _ := slow.st.Deployments(ctx, 1, 5)
+	if len(deps) != 1 || deps[0].Status != store.DeployFailed || deps[0].Error != "stopped" {
+		t.Fatalf("after shutdown: %+v", deps)
+	}
+}
+
+func TestTargetValidation(t *testing.T) {
+	good := store.DeployTarget{Env: store.EnvQA, RepositoryID: 1, Host: "me@host", Dir: "/srv/app", Container: "app"}
+	if err := good.Validate(); err != nil || good.Port != 22 {
+		t.Fatalf("%v %d", err, good.Port)
+	}
+	for name, change := range map[string]func(*store.DeployTarget){
+		"option host":  func(t *store.DeployTarget) { t.Host = "-oProxyCommand=x" },
+		"spaces":       func(t *store.DeployTarget) { t.Host = "a b" },
+		"quote in dir": func(t *store.DeployTarget) { t.Dir = "/srv/'x" },
+		"container":    func(t *store.DeployTarget) { t.Container = "App;rm" },
+		"url":          func(t *store.DeployTarget) { t.URL = "ftp://x" },
+		"args newline": func(t *store.DeployTarget) { t.RunArgs = "-p 1:1\nrm -rf /" },
+		"env":          func(t *store.DeployTarget) { t.Env = "dev" },
+	} {
+		tg := good
+		change(&tg)
+		if err := tg.Validate(); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

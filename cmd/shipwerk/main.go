@@ -14,8 +14,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/deploy"
 	"github.com/wigy/shipwerk/internal/llm/localdev"
 	"github.com/wigy/shipwerk/internal/orchestrator"
+	"github.com/wigy/shipwerk/internal/qa"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
 	"github.com/wigy/shipwerk/internal/web"
@@ -41,6 +43,9 @@ func main() {
 	if err := st.FailStaleRuns(ctx); err != nil {
 		log.Fatal(err)
 	}
+	if err := st.FailStaleDeployments(ctx); err != nil {
+		log.Fatal(err)
+	}
 	engine, err := st.ActorByName(ctx, "shipwerk")
 	if err != nil {
 		log.Fatal(err)
@@ -59,6 +64,7 @@ func main() {
 	runs := runctl.New(st)
 	orch := orchestrator.New(st, runs, root)
 	work := workflow.New(st)
+	deployer := &deploy.Deployer{Store: st}
 	actor, err := st.ActorByName(ctx, *actorName)
 	if err != nil {
 		log.Fatalf("actor %q: %v", *actorName, err)
@@ -74,13 +80,16 @@ func main() {
 		Orchestrator:    orch,
 		Runs:            runs,
 		Work:            work,
+		Deployer:        deployer,
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
-	// QA and release stay manual: a person reports their outcome.
+	// Release stays manual: a person reports its outcome.
 	work.Register(workflow.StageSpecs, workflow.SpecsStage{Store: st, Writer: srv.SpecLauncher()})
 	work.Register(workflow.StageCoding, workflow.CodingStage{Store: st, Coding: workflow.Jobs{Store: st, Orchestrator: orch}})
+	work.Register(workflow.StageQA, workflow.QAStage{Store: st, Deploy: deployer,
+		Tester: &qa.Tester{Store: st, Runs: runs, Runner: orch}})
 	hs := &http.Server{Addr: *addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	stopped := make(chan struct{})
 	go func() {
@@ -91,6 +100,7 @@ func main() {
 		hs.Shutdown(shutdown)
 		work.Shutdown(shutdown)
 		orch.Shutdown(shutdown)
+		deployer.Shutdown()
 	}()
 	orch.Start(ctx, 5*time.Second) // also resumes jobs of the previous process
 	work.Start(ctx, 5*time.Second) // and work items' active runs

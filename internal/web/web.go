@@ -19,6 +19,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 
+	"github.com/wigy/shipwerk/internal/deploy"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/planner"
 	"github.com/wigy/shipwerk/internal/runctl"
@@ -48,6 +49,8 @@ type Options struct {
 	Runs *runctl.Controller
 	// Work carries work items through their workflows; nil disables them.
 	Work *workflow.Service
+	// Deployer deploys to projects' servers; nil disables deploying.
+	Deployer *deploy.Deployer
 }
 
 type Server struct {
@@ -91,7 +94,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"mul":  func(a, b any) float64 { return num(a) * num(b) },
 		"half": func(a any) float64 { return num(a) / 2 },
 	}
-	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows"} {
+	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/"+page+".html")
 		if err != nil {
@@ -134,11 +137,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /projects/{id}/work", s.createWork)
 	mux.HandleFunc("GET /projects/{id}/work/{item}", s.workItemPage)
 	mux.HandleFunc("POST /projects/{id}/work/{item}/actions", s.workAction)
+	mux.HandleFunc("POST /projects/{id}/work/{item}/deploy", s.workDeploy)
 	s.itemRoutes(mux)
 	mux.HandleFunc("GET /projects/{id}/settings", s.projectSettings)
 	mux.HandleFunc("POST /projects/{id}/repositories", s.addRepository)
 	mux.HandleFunc("PUT /projects/{id}/repositories/{repo}", s.saveRepository)
 	mux.HandleFunc("POST /projects/{id}/repositories/{repo}/delete", s.deleteRepository)
+	mux.HandleFunc("POST /projects/{id}/deploy/{env}", s.saveDeployTarget)
+	mux.HandleFunc("POST /projects/{id}/deploy/{env}/run", s.deployNow)
+	mux.HandleFunc("GET /projects/{id}/deployments/{dep}", s.deploymentPage)
 	mux.HandleFunc("GET /overview", s.overview)
 	mux.HandleFunc("GET /overview/live", s.overviewLive)
 	mux.HandleFunc("POST /agents/{key}/stop", s.stopAgent)
@@ -147,6 +154,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /settings", s.settings)
 	mux.HandleFunc("GET /settings/checkpoints", s.checkpointsPage)
 	mux.HandleFunc("PUT /settings/checkpoints/{key}", s.saveCheckpoint)
+	mux.HandleFunc("PUT /projects/{id}/checkpoints/{key}", s.saveProjectCheckpoint)
 	mux.HandleFunc("POST /settings/agents/{key}", s.saveAgent)
 	mux.HandleFunc("POST /settings/agents/{key}/test", s.testAgent)
 	if s.opts.LocalLLM != nil {
@@ -412,7 +420,7 @@ func pageTab(page string, data map[string]any) string {
 		if k, ok := data["Kind"].(store.ItemKind); ok {
 			return k.Key
 		}
-	case "project_settings":
+	case "project_settings", "deployment":
 		return "settings"
 	}
 	return page

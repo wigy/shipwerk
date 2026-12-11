@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/wigy/shipwerk/internal/checkpoint"
 	"github.com/wigy/shipwerk/internal/specwriter"
 	"github.com/wigy/shipwerk/internal/store"
 )
@@ -289,8 +290,8 @@ func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
 
 // specForm is what the user submitted, kept when a save is refused.
 type specForm struct {
-	Title, Summary, Body string
-	Version              int
+	Title, Summary, Body, Test string
+	Version                    int
 }
 
 // renderSpec shows a spec. form holds refused input to show instead of the
@@ -336,15 +337,20 @@ func (s *Server) renderSpec(w http.ResponseWriter, r *http.Request, p store.Proj
 		s.fail(w, err)
 		return
 	}
+	testing, err := s.store.ProjectCheckpoint(ctx, p.ID, "manual_testing")
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	if form == nil {
-		form = &specForm{Title: sp.Title, Summary: sp.Summary, Body: sp.BodyMD, Version: sp.Version}
+		form = &specForm{Title: sp.Title, Summary: sp.Summary, Body: sp.BodyMD, Test: sp.TestMD, Version: sp.Version}
 	}
 	actions := map[string]bool{}
 	for _, a := range sp.Actions() {
 		actions[a] = true
 	}
 	s.renderStatus(w, code, "spec", map[string]any{"Project": p, "Spec": sp, "HTML": s.renderHTML(sp.BodyMD),
-		"Jobs": jobs, "ModuleJob": moduleJob, "Repos": usable, "AutoStart": startCoding.IsAuto(),
+		"TestHTML": s.renderHTML(sp.TestMD), "Testing": testing.Mode != checkpoint.TestNone, "Jobs": jobs, "ModuleJob": moduleJob, "Repos": usable, "AutoStart": startCoding.IsAuto(),
 		"CanStart": s.opts.Orchestrator != nil, "OpenQuestions": len(open),
 		"Form": form, "Message": msg, "Actions": actions, "Editing": r.URL.Query().Has("edit") || code != http.StatusOK})
 }
@@ -399,9 +405,10 @@ func (s *Server) editSpec(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
-	form := &specForm{Title: r.PostFormValue("title"), Summary: r.PostFormValue("summary"), Body: r.PostFormValue("body")}
+	form := &specForm{Title: r.PostFormValue("title"), Summary: r.PostFormValue("summary"), Body: r.PostFormValue("body"),
+		Test: r.PostFormValue("test")}
 	form.Version, _ = strconv.Atoi(r.PostFormValue("version"))
-	_, err := s.store.EditSpec(r.Context(), p.ID, sp.ID, form.Title, form.Summary, form.Body, form.Version, s.actor.ID)
+	_, err := s.store.EditSpec(r.Context(), p.ID, sp.ID, form.Title, form.Summary, form.Body, form.Test, form.Version, s.actor.ID)
 	if isUserError(err) {
 		code := http.StatusUnprocessableEntity
 		if errors.Is(err, store.ErrSpecStale) {

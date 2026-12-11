@@ -866,7 +866,7 @@ func TestSpecSnapshot(t *testing.T) {
 	sp := e.approvedSpec(t, "store", "One")
 	id := e.createJob(t, sp)
 	cur, _ := e.st.Spec(ctx, 1, sp.ID)
-	if _, err := e.st.EditSpec(ctx, 1, sp.ID, "Changed", "", "Other plan", cur.Version, e.wigy.ID); err != nil {
+	if _, err := e.st.EditSpec(ctx, 1, sp.ID, "Changed", "", "Other plan", "", cur.Version, e.wigy.ID); err != nil {
 		t.Fatal(err)
 	}
 	if j := e.job(t, id); j.SpecTitle != "One" || j.SpecBody != "Do it." {

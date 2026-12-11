@@ -45,12 +45,12 @@
       {{range $i, $st := .Stages}}
       <li class="flow-stage">
         <strong>{{.Label}}</strong>
-        <span class="muted small">{{if index $.Manual .Key}}reported by a person{{else}}run by an agent{{end}}</span>
+        <span class="muted small">{{if index $.Manual .Key}}reported by a person{{else if eq .Key "qa"}}deployed, then tested as <a href="/projects/{{$id}}/settings#cp-manual_testing">set</a>{{else}}run by an agent{{end}}</span>
       </li>
       {{if .Configurable}}
       <li class="flow-gate{{if .ApprovalAfter}} on{{end}}">
         <label><input type="checkbox" name="approval" value="{{.Key}}"{{if .ApprovalAfter}} checked{{end}}> Human approval</label>
-        <span class="muted small">{{if eq .Source "project"}}set by {{.UpdatedBy}}{{else if eq .Source "checkpoint"}}off: <a href="/settings/checkpoints">spec approval</a> is automatic{{else}}default{{end}}</span>
+        <span class="muted small">{{if eq .Source "project"}}set by {{.UpdatedBy}}{{else if eq .Source "checkpoint"}}off: <a href="/projects/{{$id}}/settings#cp-spec_approval">spec approval</a> is automatic{{else}}default{{end}}</span>
       </li>
       {{end}}
       {{end}}

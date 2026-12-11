@@ -1,0 +1,224 @@
+package workflow
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/wigy/shipwerk/internal/store"
+)
+
+type fakeDeployer struct {
+	st     *store.Store
+	starts []string // env per Start
+}
+
+func (f *fakeDeployer) Start(ctx context.Context, projectID int64, env string, workRunID, actorID int64) (int64, error) {
+	f.starts = append(f.starts, env)
+	return f.st.StartDeployment(ctx, store.Deployment{ProjectID: projectID, Env: env, WorkRunID: workRunID,
+		Repository: "app", Commit: strings.Repeat("ab", 20), Host: "h", URL: "http://qa.example.com"}, actorID)
+}
+
+type fakeTester struct {
+	st    *store.Store
+	specs []store.Spec
+	runs  []int64
+}
+
+func (f *fakeTester) Test(ctx context.Context, w store.WorkItem, dep store.Deployment, specs []store.Spec, actorID int64) (int64, error) {
+	agent, err := f.st.Agent(ctx, "tester")
+	if err != nil {
+		return 0, err
+	}
+	id, err := f.st.StartRun(ctx, w.ProjectID, agent, 0, actorID, "test")
+	f.specs, f.runs = specs, append(f.runs, id)
+	return id, err
+}
+
+func (f *fakeTester) Stop(ctx context.Context, runID, actorID int64) error { return nil }
+
+type qaEnv struct {
+	env
+	d      *fakeDeployer
+	tester *fakeTester
+	repoID int64
+}
+
+// qaSetup is a workflow whose only handler is QA, with testing mode.
+func qaSetup(t *testing.T, mode string) qaEnv {
+	ctx := context.Background()
+	e := setup(t)
+	if err := e.st.SetCheckpoint(ctx, "manual_testing", mode, e.wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	q := qaEnv{env: e, d: &fakeDeployer{st: e.st}, tester: &fakeTester{st: e.st}}
+	e.svc.Register(StageQA, QAStage{Store: e.st, Deploy: q.d, Tester: q.tester})
+	var err error
+	if q.repoID, err = e.st.AddRepository(ctx, store.Repository{ProjectID: 1, Name: "app", URL: "https://github.com/o/app", DefaultBranch: "main"}, e.wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	return q
+}
+
+func (q qaEnv) target(t *testing.T, env string) {
+	t.Helper()
+	if err := q.st.SetDeployTarget(context.Background(), store.DeployTarget{ProjectID: 1, Env: env, RepositoryID: q.repoID,
+		Host: "h", Dir: "/srv/app", Container: "app", URL: "http://qa.example.com"}, q.wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// toQA takes a new bug with specs through the manual specs and coding
+// stages to running in QA.
+func (q qaEnv) toQA(t *testing.T, specs ...store.Spec) int64 {
+	t.Helper()
+	ctx := context.Background()
+	id := q.create(t, store.WorkBug, true)
+	w := q.item(t, id)
+	for _, sp := range specs {
+		if _, err := q.st.AddFollowUpSpec(ctx, w, sp, q.wigy.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q.tick(1)
+	q.apply(t, id, EvSucceed, "") // specs
+	q.tick(1)
+	q.apply(t, id, EvSucceed, "") // coding
+	q.tick(2)
+	return id
+}
+
+func (q qaEnv) allowed(t *testing.T, id int64) []string {
+	t.Helper()
+	a, err := q.svc.Allowed(context.Background(), q.item(t, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestQASkipped(t *testing.T) {
+	q := qaSetup(t, "none")
+	id := q.toQA(t)
+	q.tick(2)
+	w := q.item(t, id)
+	is(t, w, StageQA, store.WorkApproval) // a bug waits for approval after QA
+	if len(q.d.starts) != 0 {
+		t.Error("deployed with testing off")
+	}
+}
+
+func TestQANoServer(t *testing.T) {
+	q := qaSetup(t, "human")
+	id := q.toQA(t)
+	w := q.item(t, id)
+	is(t, w, StageQA, store.WorkFailed)
+	if !strings.Contains(w.Message, "No server to test on") {
+		t.Errorf("%q", w.Message)
+	}
+}
+
+func TestQAHuman(t *testing.T) {
+	ctx := context.Background()
+	q := qaSetup(t, "human")
+	q.target(t, store.EnvQA)
+	id := q.toQA(t, store.Spec{Title: "Fix", BodyMD: "b", TestMD: "1. Open /x"})
+	if !slices.Equal(q.d.starts, []string{store.EnvQA}) {
+		t.Fatalf("deployments %v", q.d.starts)
+	}
+	q.tick(1)
+	if w := q.item(t, id); !strings.Contains(w.Message, "Deploying abababababab to QA") {
+		t.Fatalf("%q", w.Message)
+	}
+	if slices.Contains(q.allowed(t, id), EvSucceed) {
+		t.Error("a person can report while deploying")
+	}
+	deps, _ := q.st.Deployments(ctx, 1, 1)
+	q.st.FinishDeployment(ctx, deps[0].ID, "")
+	q.tick(1)
+	w := q.item(t, id)
+	is(t, w, StageQA, store.WorkRunning)
+	if !strings.Contains(w.Message, "Follow each spec's manual testing section") || !strings.Contains(w.Message, "http://qa.example.com") {
+		t.Fatalf("%q", w.Message)
+	}
+	if a := q.allowed(t, id); !slices.Contains(a, EvSucceed) || !slices.Contains(a, EvReturn) {
+		t.Fatalf("allowed %v", a)
+	}
+	q.apply(t, id, EvSucceed, "")
+	is(t, q.item(t, id), StageQA, store.WorkApproval)
+	if len(q.tester.runs) != 0 {
+		t.Error("the QA agent ran in human mode")
+	}
+}
+
+func TestQAAgentReturnsFailures(t *testing.T) {
+	ctx := context.Background()
+	q := qaSetup(t, "agent")
+	q.target(t, store.EnvQA)
+	id := q.toQA(t, store.Spec{Title: "Login", BodyMD: "b", TestMD: "1. Log in"},
+		store.Spec{Title: "Internal", BodyMD: "b"}) // no testing section: not given to the agent
+	deps, _ := q.st.Deployments(ctx, 1, 1)
+	q.st.FinishDeployment(ctx, deps[0].ID, "")
+	q.tick(1)
+	if len(q.tester.runs) != 1 || len(q.tester.specs) != 1 || q.tester.specs[0].Title != "Login" {
+		t.Fatalf("tester got %d runs, specs %+v", len(q.tester.runs), q.tester.specs)
+	}
+	if slices.Contains(q.allowed(t, id), EvSucceed) {
+		t.Error("a person can report while the agent tests")
+	}
+	spec := strconv.FormatInt(q.tester.specs[0].ID, 10)
+	q.st.CompleteRun(ctx, q.tester.runs[0], "I tried.\n{\"results\":[{\"spec\":"+spec+",\"passed\":false,\"notes\":\"step 1: got 500\"}],\"summary\":\"Login is broken.\"}", 1, 1)
+	q.tick(1)
+	w := q.item(t, id)
+	is(t, w, StageCoding, store.WorkReady)
+	hist, _ := q.st.WorkTransitions(ctx, id)
+	last := hist[len(hist)-1]
+	if last.Event != EvReturn || last.Actor != "tester" || !strings.Contains(last.Comment, "Spec "+spec+" (Login): step 1: got 500") {
+		t.Fatalf("return %+v", last)
+	}
+}
+
+func TestQAAgentPasses(t *testing.T) {
+	ctx := context.Background()
+	q := qaSetup(t, "agent")
+	q.target(t, store.EnvQA)
+	id := q.toQA(t, store.Spec{Title: "Login", BodyMD: "b", TestMD: "1. Log in"})
+	deps, _ := q.st.Deployments(ctx, 1, 1)
+	q.st.FinishDeployment(ctx, deps[0].ID, "")
+	q.tick(1)
+	spec := strconv.FormatInt(q.tester.specs[0].ID, 10)
+	q.st.CompleteRun(ctx, q.tester.runs[0], `{"results":[{"spec":`+spec+`,"passed":true,"notes":"ok"}],"summary":"Fine."}`, 1, 1)
+	q.tick(1)
+	w := q.item(t, id)
+	is(t, w, StageQA, store.WorkApproval)
+}
+
+func TestQAProductionWaitsForDeploy(t *testing.T) {
+	ctx := context.Background()
+	q := qaSetup(t, "human")
+	q.target(t, store.EnvProduction)
+	id := q.toQA(t)
+	w := q.item(t, id)
+	if len(q.d.starts) != 0 || !strings.Contains(w.Message, "Waiting for a person to deploy to Production") {
+		t.Fatalf("starts %v, %q", q.d.starts, w.Message)
+	}
+	if !slices.Contains(q.allowed(t, id), EvSucceed) {
+		t.Error("a person can't report without deploying")
+	}
+	run, _, _ := q.st.ActiveWorkRun(ctx, id)
+	if _, err := q.d.Start(ctx, 1, store.EnvProduction, run.ID, q.wigy.ID); err != nil { // the Deploy button
+		t.Fatal(err)
+	}
+	q.tick(1)
+	if w := q.item(t, id); !strings.Contains(w.Message, "Deploying abababababab to Production") {
+		t.Fatalf("%q", w.Message)
+	}
+	deps, _ := q.st.Deployments(ctx, 1, 1)
+	q.st.FinishDeployment(ctx, deps[0].ID, "connection refused")
+	q.tick(1)
+	if w := q.item(t, id); w.State != store.WorkFailed || !strings.Contains(w.Message, "connection refused") {
+		t.Fatalf("%s %q", w.State, w.Message)
+	}
+}

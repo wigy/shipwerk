@@ -69,6 +69,36 @@
   {{else}}<p class="muted">No specs yet: the specs stage writes them.</p>{{end}}
 </section>
 
+{{if or (ne .QA.Mode "none") (eq .Item.Stage "qa")}}
+<section class="card qa" id="qa">
+  <div class="bar"><h2>Manual testing</h2>
+    <span class="pill pill-review-{{.QA.Mode}}">{{if eq .QA.Mode "agent"}}QA agent{{else if eq .QA.Mode "human"}}by a person{{else}}off{{end}}</span>
+    <a href="/projects/{{.Project.ID}}/settings#cp-manual_testing" class="edit-link">Change</a></div>
+  {{if eq .QA.Mode "none"}}
+    <p class="muted small">This project does no manual testing: the QA stage passes without deploying.</p>
+  {{else}}
+    {{with .QA.Target}}<p class="small">Tested on <strong>{{.Label}}</strong>{{if .URL}} at <a href="{{.URL}}">{{.URL}}</a>{{end}}.</p>
+    {{else}}<p class="err small">No server to test on. Add a QA or production deployment in the <a href="/projects/{{.Project.ID}}/settings#deployment">project settings</a>.</p>{{end}}
+    {{with .QA.Deployment}}<p class="small"><a href="/projects/{{$.Project.ID}}/deployments/{{.ID}}">Deployment {{.ID}}</a>
+      <span class="pill pill-deploy-{{.Status}}">{{.Status}}</span> <code>{{slice .Commit 0 12}}</code>{{if .Error}} · <span class="err">{{.Error}}</span>{{end}}</p>{{end}}
+    {{if .QA.CanDeploy}}
+    <form method="post" action="/projects/{{.Project.ID}}/work/{{.Item.ID}}/deploy"
+      {{if eq .QA.Target.Env "production"}}data-confirm="Deploy the default branch to production for testing?"{{end}}>
+      <button type="submit" class="approve">Deploy to {{.QA.Target.Label}}</button>
+    </form>
+    {{end}}
+    {{$tested := false}}
+    {{range .Specs}}{{if and .TestMD (eq .Status "approved")}}{{$tested = true}}
+    <details class="test-spec"{{if eq $.Item.Stage "qa"}} open{{end}}>
+      <summary>{{.Title}}</summary>
+      <div class="md">{{.TestHTML}}</div>
+    </details>
+    {{end}}{{end}}
+    {{if not $tested}}<p class="muted small">No approved spec has a manual testing section yet.</p>{{end}}
+  {{end}}
+</section>
+{{end}}
+
 {{if .Questions}}
 <section>
   <h2>Questions from the spec writer</h2>

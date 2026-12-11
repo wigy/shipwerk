@@ -1,0 +1,17 @@
+{{define "title"}}Deployment {{.Deployment.ID}} · {{.Project.Name}} · Shipwerk{{end}}
+{{define "head"}}{{if eq .Deployment.Status "running"}}<meta http-equiv="refresh" content="5">{{end}}{{end}}
+{{define "content"}}
+<nav class="crumbs"><a href="/projects/{{.Project.ID}}/settings#deployment">Settings</a> / Deployment {{.Deployment.ID}}</nav>
+<div class="bar"><h1>Deployment {{.Deployment.ID}}</h1><span class="pill pill-deploy-{{.Deployment.Status}}">{{.Deployment.Status}}</span></div>
+{{if .Deployment.Error}}<p class="err">{{.Deployment.Error}}</p>{{end}}
+<table class="facts">
+  <tr><th>Environment</th><td>{{.EnvLabel}} ({{.Deployment.Host}})</td></tr>
+  <tr><th>Commit</th><td>{{.Deployment.Repository}} <code>{{.Deployment.Commit}}</code></td></tr>
+  {{if .Deployment.URL}}<tr><th>URL</th><td><a href="{{.Deployment.URL}}">{{.Deployment.URL}}</a></td></tr>{{end}}
+  <tr><th>Started</th><td>{{.Deployment.StartedAt}} by {{.Deployment.StartedBy}}</td></tr>
+  {{if .Deployment.FinishedAt}}<tr><th>Finished</th><td>{{.Deployment.FinishedAt}}</td></tr>{{end}}
+  {{if .Deployment.WorkRunID}}<tr><th>For</th><td>a work item's QA stage</td></tr>{{end}}
+</table>
+<h2>Log</h2>
+<pre class="log">{{if .Deployment.Log}}{{.Deployment.Log}}{{else}}No output yet.{{end}}</pre>
+{{end}}

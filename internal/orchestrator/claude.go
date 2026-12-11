@@ -168,3 +168,13 @@ func clip(s string, n int) string {
 	}
 	return string(r[:n]) + "…"
 }
+
+// AgentResult is what a workspace agent run returned.
+type AgentResult = cliResult
+
+// RunAgent runs a workspace agent through the Claude Code CLI in dir, with
+// Claude Code's own system prompt plus system and only the given tools.
+// Other packages use it for workspace agents outside the job pipeline.
+func (o *Orchestrator) RunAgent(ctx context.Context, agent store.Agent, dir, system, tools, prompt string, logf func(string, ...any)) (AgentResult, error) {
+	return o.claude(ctx, agent, dir, system, tools, prompt, logf)
+}

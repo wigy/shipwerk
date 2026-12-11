@@ -391,10 +391,10 @@ func (s *Store) AddFollowUpSpec(ctx context.Context, w WorkItem, sp Spec, actorI
 		return 0, err
 	}
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO specs (project_id, module_id, module_key, module_title, work_item_id, title, summary, body_md,
+		INSERT INTO specs (project_id, module_id, module_key, module_title, work_item_id, title, summary, body_md, test_md,
 		                   status, decision_note, decided_by, decided_at, created_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?, `+isoNow+`, ?)`,
-		w.ProjectID, nullID(w.ModuleID), w.SpecModuleKey(), workSpecTitle(w), w.ID, sp.Title, sp.Summary, sp.BodyMD,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?, `+isoNow+`, ?)`,
+		w.ProjectID, nullID(w.ModuleID), w.SpecModuleKey(), workSpecTitle(w), w.ID, sp.Title, sp.Summary, sp.BodyMD, sp.TestMD,
 		sp.DecisionNote, actorID, actorID)
 	if err != nil {
 		return 0, err

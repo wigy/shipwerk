@@ -1,0 +1,163 @@
+package web
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/wigy/shipwerk/internal/store"
+)
+
+// Deployment: each project has a production target and optionally a QA
+// target, edited on the project settings page; deployments are listed there
+// and each has a page with its log.
+
+// envView is one environment's section on the settings page.
+type envView struct {
+	Env, Label, Hint string
+	Target           store.DeployTarget
+	Configured       bool
+	Error            string
+}
+
+func (s *Server) deployViews(r *http.Request, projectID int64, draft *store.DeployTarget, msg string) ([]envView, error) {
+	targets, err := s.store.DeployTargets(r.Context(), projectID)
+	if err != nil {
+		return nil, err
+	}
+	hints := map[string]string{
+		store.EnvQA:         "Manual testing happens here. Without a QA server, testing uses production.",
+		store.EnvProduction: "The live server. Used for testing only when there is no QA server, and then only when a person presses Deploy.",
+	}
+	var out []envView
+	for _, env := range store.Envs {
+		t, ok := targets[env]
+		v := envView{Env: env, Label: store.EnvLabel(env), Hint: hints[env], Target: t, Configured: ok}
+		if !ok {
+			v.Target = store.DeployTarget{Env: env, Port: 22}
+		}
+		if draft != nil && draft.Env == env {
+			v.Target, v.Error = *draft, msg
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func (s *Server) loadEnv(w http.ResponseWriter, r *http.Request) (store.Project, string, bool) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return p, "", false
+	}
+	env := r.PathValue("env")
+	if env != store.EnvQA && env != store.EnvProduction {
+		http.NotFound(w, r)
+		return p, "", false
+	}
+	return p, env, true
+}
+
+// saveDeployTarget saves (action=save) or removes (action=remove) an
+// environment's target.
+func (s *Server) saveDeployTarget(w http.ResponseWriter, r *http.Request) {
+	p, env, ok := s.loadEnv(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	if r.PostFormValue("action") == "remove" {
+		if err := s.store.DeleteDeployTarget(r.Context(), p.ID, env); err != nil {
+			s.fail(w, err)
+			return
+		}
+		http.Redirect(w, r, projectSettingsURL(p.ID)+"#deploy-"+env, http.StatusSeeOther)
+		return
+	}
+	t := store.DeployTarget{ProjectID: p.ID, Env: env, Host: r.PostFormValue("host"), Dir: r.PostFormValue("dir"),
+		Container: r.PostFormValue("container"), RunArgs: r.PostFormValue("run_args"), URL: r.PostFormValue("url")}
+	t.RepositoryID, _ = strconv.ParseInt(r.PostFormValue("repository"), 10, 64)
+	if port := r.PostFormValue("port"); port != "" {
+		var err error
+		if t.Port, err = strconv.Atoi(port); err != nil {
+			t.Port = -1
+		}
+	}
+	if err := s.store.SetDeployTarget(r.Context(), t, s.actor.ID); err != nil {
+		if !isUserError(err) {
+			s.fail(w, err)
+			return
+		}
+		s.renderProjectSettingsWith(w, r, p, store.Repository{DefaultBranch: "main"}, "", &t, err.Error())
+		return
+	}
+	http.Redirect(w, r, projectSettingsURL(p.ID)+"#deploy-"+env, http.StatusSeeOther)
+}
+
+// deployNow starts a deployment of an environment outside any work item.
+func (s *Server) deployNow(w http.ResponseWriter, r *http.Request) {
+	p, env, ok := s.loadEnv(w, r)
+	if !ok {
+		return
+	}
+	id, err := s.startDeployment(r, p.ID, env, 0)
+	if err != nil {
+		if !isDeployRefusal(err) {
+			s.fail(w, err)
+			return
+		}
+		t, _ := s.store.DeployTarget(r.Context(), p.ID, env)
+		t.Env = env
+		s.renderProjectSettingsWith(w, r, p, store.Repository{DefaultBranch: "main"}, "", &t, err.Error())
+		return
+	}
+	http.Redirect(w, r, deploymentURL(p.ID, id), http.StatusSeeOther)
+}
+
+func deploymentURL(projectID, id int64) string {
+	return "/projects/" + strconv.FormatInt(projectID, 10) + "/deployments/" + strconv.FormatInt(id, 10)
+}
+
+// errNoDeployer refuses deployments when the server runs without one.
+var errNoDeployer = store.ValidationError("deployments are not available in this server")
+
+func (s *Server) startDeployment(r *http.Request, projectID int64, env string, workRunID int64) (int64, error) {
+	if s.opts.Deployer == nil {
+		return 0, errNoDeployer
+	}
+	id, err := s.opts.Deployer.Start(r.Context(), projectID, env, workRunID, s.actor.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return 0, store.ValidationError(store.EnvLabel(env) + " has no deployment configured")
+	}
+	return id, err
+}
+
+func isDeployRefusal(err error) bool {
+	return isUserError(err) || errors.Is(err, store.ErrDeployRunning)
+}
+
+// deploymentPage shows one deployment and its log.
+func (s *Server) deploymentPage(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("dep"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	d, err := s.store.Deployment(r.Context(), p.ID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "deployment", map[string]any{"Project": p, "Deployment": d, "EnvLabel": store.EnvLabel(d.Env)})
+}
