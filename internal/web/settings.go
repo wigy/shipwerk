@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wigy/shipwerk/internal/llm"
+	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -53,6 +54,11 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, test *te
 		}
 		projects = append(projects, projectRepos{p, repos})
 	}
+	review, err := s.store.Checkpoint(r.Context(), "review")
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	s.render(w, "settings", map[string]any{
 		"Projects": projects,
 		"Agents":   agents,
@@ -61,6 +67,8 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, test *te
 			store.AgentWorkspace: llm.ProvidersFor(store.AgentWorkspace),
 		},
 		"MaxParallel": store.MaxParallelLimit,
+		"MaxRounds":   store.MaxReviewRounds,
+		"Review":      review,
 		"Section":     "agents",
 		"Saved":       r.URL.Query().Get("saved"),
 		"Test":        test,
@@ -101,6 +109,14 @@ func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = s.store.UpdateAgent(r.Context(), key, provider, model, prompt, maxParallel, s.actor.ID)
+	if err == nil && key == orchestrator.ReviewerKey {
+		rounds, convErr := strconv.Atoi(strings.TrimSpace(r.PostFormValue("review_rounds")))
+		if convErr != nil {
+			s.renderSettings(w, r, nil, agent.Name+": review rounds must be a number.")
+			return
+		}
+		err = s.store.SetReviewRounds(r.Context(), key, rounds, s.actor.ID)
+	}
 	if isUserError(err) {
 		s.renderSettings(w, r, nil, agent.Name+": "+err.Error())
 		return

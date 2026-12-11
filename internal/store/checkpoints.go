@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 
 	"github.com/wigy/shipwerk/internal/checkpoint"
 )
@@ -67,11 +68,16 @@ func (s *Store) SetCheckpoint(ctx context.Context, key, mode string, actorID int
 // validateCheckpointMode checks a mode chosen for a checkpoint, globally or
 // for one project.
 func validateCheckpointMode(key, mode string) error {
-	if _, ok := checkpoint.ByKey(key); !ok {
+	c, ok := checkpoint.ByKey(key)
+	if !ok {
 		return ErrNotFound
 	}
-	if mode != checkpoint.Human && mode != checkpoint.Auto {
-		return ValidationError("mode must be human or auto")
+	if !c.Allows(mode) {
+		var names []string
+		for _, o := range c.Modes() {
+			names = append(names, o.Value)
+		}
+		return ValidationError("mode must be one of " + strings.Join(names, ", "))
 	}
 	return nil
 }

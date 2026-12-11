@@ -26,7 +26,8 @@
     <span class="muted">{{if .UpdatedBy}}updated {{.UpdatedAt}} by {{.UpdatedBy}}{{else}}default settings{{end}}</span>
     {{if eq $.Saved .Key}}<span class="ok">Saved</span>{{end}}
   </div>
-  <p class="muted">{{.Description}}.{{if eq .Key "reviewer"}} Not started by anything yet.{{end}}</p>
+  <p class="muted">{{.Description}}.</p>
+  {{if eq .Key "reviewer"}}<p class="small">Reviews run when the <a href="/settings/checkpoints#cp-review">Review the change</a> checkpoint is set to <strong>Agent</strong>; it is now <span class="pill pill-review-{{$.Review.Mode}}">{{range $.Review.Modes}}{{if eq .Value $.Review.Mode}}{{.Label}}{{end}}{{end}}</span>{{if ne $.Review.Mode "agent"}}, so this agent isn't used{{end}}. Projects can choose otherwise.</p>{{end}}
 
   <form method="post" action="/settings/agents/{{.Key}}" class="form">
     <div class="row">
@@ -41,6 +42,11 @@
       <label class="narrow" title="How many runs of this agent may be in progress at the same time, across all projects">Max parallel runs
         <input type="number" name="max_parallel" value="{{.MaxParallel}}" min="1" max="{{$.MaxParallel}}" required>
       </label>
+      {{if eq .Key "reviewer"}}
+      <label class="narrow" title="How many times requested changes go back to the coding agent automatically; after that a person decides. 0: every requested change waits for a person.">Review rounds
+        <input type="number" name="review_rounds" value="{{.ReviewRounds}}" min="0" max="{{$.MaxRounds}}" required>
+      </label>
+      {{end}}
     </div>
     {{range index $.Providers .Kind}}{{if eq .Key $agent.Provider}}<p class="muted note">{{.Note}}</p>{{end}}{{end}}
     <label>System prompt

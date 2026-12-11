@@ -170,9 +170,18 @@ func (s *Server) renderJob(w http.ResponseWriter, r *http.Request, p store.Proje
 	for i, k := 0, len(reviews)-1; i < k; i, k = i+1, k-1 {
 		reviews[i], reviews[k] = reviews[k], reviews[i]
 	}
-	s.renderStatus(w, code, "job", map[string]any{"Project": p, "Job": j, "SummaryHTML": s.renderHTML(j.Summary),
+	data := map[string]any{"Project": p, "Job": j, "SummaryHTML": s.renderHTML(j.Summary),
 		"Events": events, "Reviews": reviews, "Feedback": feedback, "Actions": actions, "Stages": stages,
-		"Message": msg})
+		"Message": msg}
+	if j.Stage == store.StageReview && j.Status == store.JobWaiting {
+		// A person reviews here: show the change.
+		diff, cut, err := orchestrator.Diff(ctx, j)
+		if err != nil {
+			log.Printf("job %d diff: %v", j.ID, err)
+		}
+		data["Diff"], data["DiffCut"] = diff, cut
+	}
+	s.renderStatus(w, code, "job", data)
 }
 
 func (s *Server) jobsPage(w http.ResponseWriter, r *http.Request) {

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -44,6 +45,30 @@ func TestCheckpoints(t *testing.T) {
 	}
 }
 
+// The review checkpoint has its own modes; others keep human and auto.
+func TestReviewCheckpointModes(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if c, _ := s.Checkpoint(ctx, "review"); c.Mode != checkpoint.ReviewAgent {
+		t.Fatalf("default review mode %q", c.Mode)
+	}
+	for _, mode := range []string{checkpoint.ReviewHuman, checkpoint.ReviewNone, checkpoint.ReviewAgent} {
+		if err := s.SetCheckpoint(ctx, "review", mode, 1); err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		if err := s.SetProjectCheckpoint(ctx, 1, "review", mode, 1); err != nil {
+			t.Fatalf("project %s: %v", mode, err)
+		}
+	}
+	var invalid ValidationError
+	if err := s.SetCheckpoint(ctx, "review", checkpoint.Auto, 1); !errors.As(err, &invalid) {
+		t.Errorf("auto accepted for review: %v", err)
+	}
+	if err := s.SetCheckpoint(ctx, "merge_pr", checkpoint.ReviewNone, 1); !errors.As(err, &invalid) {
+		t.Errorf("none accepted for merge: %v", err)
+	}
+}
+
 func TestCheckpointKeysUnique(t *testing.T) {
 	seen := map[string]bool{}
 	stages := map[string]bool{}
@@ -51,7 +76,7 @@ func TestCheckpointKeysUnique(t *testing.T) {
 		stages[s] = true
 	}
 	for _, c := range checkpoint.All {
-		if seen[c.Key] || !stages[c.Stage] || (c.Default != checkpoint.Human && c.Default != checkpoint.Auto) {
+		if seen[c.Key] || !stages[c.Stage] || !c.Allows(c.Default) || !c.Allows(c.WarnMode()) && c.Warning != "" {
 			t.Errorf("bad checkpoint %+v", c)
 		}
 		seen[c.Key] = true

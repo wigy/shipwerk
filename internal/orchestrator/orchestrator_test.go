@@ -455,7 +455,7 @@ func TestReviewRoundsAndLimit(t *testing.T) {
 	e.agentModes(t, "reviewer", "changes", "changes", "changes")
 	id := e.createJob(t, sp)
 	j := e.settle(t, id, time.Minute)
-	if j.Status != store.JobWaiting || j.Stage != store.StageReview || j.ReviewRounds != MaxReviewRounds {
+	if j.Status != store.JobWaiting || j.Stage != store.StageReview || j.ReviewRounds != 2 { // the review agent's default
 		t.Fatalf("after review rounds: %s %s rounds %d\n%s", j.Stage, j.Status, j.ReviewRounds, e.events(id))
 	}
 	if !strings.Contains(e.prompt("coder"), "a.go:3: no test") {
@@ -483,6 +483,40 @@ func TestReviewRoundsAndLimit(t *testing.T) {
 	}
 }
 
+// No review: the change goes to the pull request without the agent. A
+// review agent with no rounds leaves requested changes to a person.
+func TestReviewModes(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	e.setCheckpoint(t, "review", checkpoint.ReviewNone)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "changes")
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, time.Minute)
+	if j.Stage != store.StageCI || j.ReviewedHead != j.HeadCommit || e.gh.called("create") != 1 {
+		t.Fatalf("no review: %s %s %s", j.Stage, j.Status, j.Reason)
+	}
+	if reviews, _ := e.st.JobReviews(ctx, id); len(reviews) != 0 || !strings.Contains(e.events(id), "No review") {
+		t.Errorf("no review mode ran a review:\n%s", e.events(id))
+	}
+
+	e2 := setup(t)
+	if err := e2.st.SetReviewRounds(ctx, "reviewer", 0, e2.wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	sp2 := e2.approvedSpec(t, "store", "One")
+	e2.agentModes(t, "coder", "commit")
+	e2.agentModes(t, "reviewer", "changes")
+	id2 := e2.createJob(t, sp2)
+	if j := e2.settle(t, id2, time.Minute); j.Stage != store.StageReview || j.Status != store.JobWaiting || j.ReviewRounds != 0 {
+		t.Fatalf("zero rounds: %s %s rounds %d %s", j.Stage, j.Status, j.ReviewRounds, j.Reason)
+	}
+	if err := e2.st.SetReviewRounds(ctx, "reviewer", 11, e2.wigy.ID); err == nil {
+		t.Error("11 review rounds accepted")
+	}
+}
+
 func TestInvalidReviewNeverApproves(t *testing.T) {
 	for _, mode := range []string{"garbage", "modify"} {
 		t.Run(mode, func(t *testing.T) {
@@ -504,23 +538,34 @@ func TestInvalidReviewNeverApproves(t *testing.T) {
 
 func TestHumanCheckpoints(t *testing.T) {
 	e := setup(t)
-	e.setCheckpoint(t, "review_verdict", checkpoint.Human)
+	e.setCheckpoint(t, "review", checkpoint.ReviewHuman)
 	e.setCheckpoint(t, "open_pr", checkpoint.Human)
 	sp := e.approvedSpec(t, "store", "One")
 	e.agentModes(t, "coder", "commit")
 	e.agentModes(t, "reviewer", "approve")
 	id := e.createJob(t, sp)
-	if j := e.settle(t, id, time.Minute); j.Stage != store.StageReview || j.Status != store.JobWaiting {
-		t.Fatalf("review checkpoint: %s %s", j.Stage, j.Status)
+	j := e.settle(t, id, time.Minute)
+	if j.Stage != store.StageReview || j.Status != store.JobWaiting || !strings.Contains(j.Reason, "Waiting for a person to review") {
+		t.Fatalf("review checkpoint: %s %s %s", j.Stage, j.Status, j.Reason)
+	}
+	// A person reviews: the agent doesn't run, and the change is shown.
+	if reviews, _ := e.st.JobReviews(context.Background(), id); len(reviews) != 0 {
+		t.Error("the review agent ran in human review mode")
+	}
+	if diff, cut, err := Diff(context.Background(), j); err != nil || cut || !strings.Contains(diff, "+++ b/f-") {
+		t.Errorf("diff for the person: %v %v %q", err, cut, diff)
 	}
 	e.act(t, id, ActAcceptReview, "")
 	if j := e.settle(t, id, time.Minute); j.Stage != store.StagePublish || j.Status != store.JobWaiting || e.gh.called("create") != 0 {
 		t.Fatalf("publish checkpoint: %s %s", j.Stage, j.Status)
 	}
+	if !strings.Contains(e.events(id), "Reviewed and accepted the change.") {
+		t.Errorf("person's review not recorded:\n%s", e.events(id))
+	}
 	e.act(t, id, ActConfirmPublish, "")
 	e.settle(t, id, time.Minute)
 	e.passCI(t, id)
-	j := e.settle(t, id, time.Minute)
+	j = e.settle(t, id, time.Minute)
 	if j.Stage != store.StageMerge || j.Status != store.JobWaiting || e.gh.called("merge") != 0 {
 		t.Fatalf("merge checkpoint (default human): %s %s %s", j.Stage, j.Status, j.Reason)
 	}
@@ -536,10 +581,12 @@ func TestHumanCheckpoints(t *testing.T) {
 func TestProjectOverridesCheckpoints(t *testing.T) {
 	e := setup(t)
 	// The project's overrides win over opposite global modes.
-	for _, key := range []string{"review_verdict", "open_pr", "merge_pr"} {
+	for _, key := range []string{"open_pr", "merge_pr"} {
 		e.setCheckpoint(t, key, checkpoint.Auto)
 		e.overrideCheckpoint(t, key, checkpoint.Human)
 	}
+	e.setCheckpoint(t, "review", checkpoint.ReviewAgent)
+	e.overrideCheckpoint(t, "review", checkpoint.ReviewHuman)
 	sp := e.approvedSpec(t, "store", "One")
 	e.agentModes(t, "coder", "commit")
 	e.agentModes(t, "reviewer", "approve")

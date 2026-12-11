@@ -9,6 +9,22 @@ const (
 	Auto  = "auto"  // continue automatically
 )
 
+// Review modes: who reviews a change before its pull request.
+const (
+	ReviewHuman = "human" // a person reviews; the review agent doesn't run
+	ReviewAgent = "agent" // the review agent reviews and its verdict applies
+	ReviewNone  = "none"  // no review
+)
+
+// Option is one mode a checkpoint can be set to.
+type Option struct {
+	Value string
+	Label string
+}
+
+// binary are the modes of most checkpoints.
+var binary = []Option{{Human, "Human check"}, {Auto, "Automatic"}}
+
 // Checkpoint is one decision point in the pipeline.
 type Checkpoint struct {
 	Key         string
@@ -19,8 +35,38 @@ type Checkpoint struct {
 	// InUse is false for checkpoints of parts that aren't built yet; their
 	// setting takes effect once those parts exist.
 	InUse bool
-	// Warning is shown when the checkpoint is set to Auto.
+	// Warning is shown when the checkpoint is set to WarnOn (Auto unless
+	// set).
 	Warning string
+	WarnOn  string
+	// Options lists the modes; empty means Human and Auto.
+	Options []Option
+}
+
+// Modes returns the modes the checkpoint can be set to.
+func (c Checkpoint) Modes() []Option {
+	if len(c.Options) > 0 {
+		return c.Options
+	}
+	return binary
+}
+
+// Allows reports whether mode is one of the checkpoint's modes.
+func (c Checkpoint) Allows(mode string) bool {
+	for _, o := range c.Modes() {
+		if o.Value == mode {
+			return true
+		}
+	}
+	return false
+}
+
+// WarnMode is the mode that shows the warning.
+func (c Checkpoint) WarnMode() string {
+	if c.WarnOn != "" {
+		return c.WarnOn
+	}
+	return Auto
 }
 
 // Stages in pipeline order.
@@ -41,9 +87,11 @@ var All = []Checkpoint{
 	{Key: "start_coding", Stage: "Coding", Name: "Start coding",
 		Description: "Human: an approved spec starts when a person presses Start coding. Automatic: when a spec is approved, the module's next approved spec is queued for a coding agent (one job per module at a time).",
 		Default:     Human, InUse: true},
-	{Key: "review_verdict", Stage: "Review", Name: "Act on the review",
-		Description: "Automatic: an approving review lets the change continue to a pull request, and requested changes go back to the coding agent (at most twice). Human: a person reads every review and accepts it or sends the work back.",
-		Default:     Auto, InUse: true},
+	{Key: "review", Stage: "Review", Name: "Review the change",
+		Description: "Agent: the review agent reviews every change; an approval continues to the pull request and requested changes go back to the coding agent (up to the review agent's round limit). Human: the review agent doesn't run; a person reads the change on the job page and accepts it or sends it back. No review: the change goes straight to the pull request; merging still follows the merge checkpoint.",
+		Default:     ReviewAgent, InUse: true,
+		Options: []Option{{ReviewHuman, "Human"}, {ReviewAgent, "Agent"}, {ReviewNone, "No review"}},
+		Warning: "Code written by an agent goes to a pull request without anyone reviewing it.", WarnOn: ReviewNone},
 	{Key: "open_pr", Stage: "Delivery", Name: "Open pull request",
 		Description: "Automatic: after review the branch is pushed and a pull request is opened on GitHub. Human: a person confirms first.",
 		Default:     Auto, InUse: true},

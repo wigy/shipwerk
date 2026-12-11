@@ -41,7 +41,6 @@ const ReviewTools = "Read,Glob,Grep,Bash(git diff:*),Bash(git log:*),Bash(git sh
 
 // Pipeline limits.
 const (
-	MaxReviewRounds   = 2                // automatic review rounds that send work back
 	MaxTransient      = 10               // transient failures (e.g. GitHub 5xx) before waiting for a person
 	MaxReviewDiff     = 400 << 10        // bytes of diff the review agent may get
 	CIPollInterval    = 30 * time.Second // between CI checks
@@ -337,10 +336,9 @@ func Actions(j store.Job, hasReview bool) []string {
 		case store.StageImplement:
 			out = append(out, ActSendBack)
 		case store.StageReview:
-			if hasReview {
-				out = append(out, ActAcceptReview)
-			}
-			out = append(out, ActSendBack)
+			// A person may accept the change whatever the review said, also
+			// when they review it themselves or the agent couldn't.
+			out = append(out, ActAcceptReview, ActSendBack)
 		case store.StagePublish:
 			if !j.PublishConfirmed && j.PRNumber == 0 {
 				out = append(out, ActConfirmPublish)
@@ -392,7 +390,9 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 	case ActAcceptReview:
 		stage, f["reviewed_head"] = store.StagePublish, j.HeadCommit
 		msg = "Accepted the review."
-		if review.Verdict == store.VerdictChanges {
+		if !hasReview {
+			msg = "Reviewed and accepted the change."
+		} else if review.Verdict == store.VerdictChanges {
 			msg = "Accepted the change despite the review's findings."
 		}
 	case ActSendBack:

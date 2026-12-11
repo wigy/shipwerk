@@ -135,7 +135,11 @@
 
   // Checkpoint cards reflect their mode (color, warning) as soon as it changes.
   document.querySelectorAll("form.cp-mode").forEach((f) =>
-    f.addEventListener("change", () => { f.closest(".checkpoint").dataset.mode = f.elements.mode.value; }));
+    f.addEventListener("change", () => {
+      const card = f.closest(".checkpoint");
+      card.dataset.mode = f.elements.mode.value;
+      if (card.dataset.warnOn) card.dataset.warn = card.dataset.mode === card.dataset.warnOn ? "on" : "";
+    }));
 
   // Highlight the diagram box whose details are open (#m-<key>).
   const mark = () => {

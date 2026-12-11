@@ -22,7 +22,13 @@ type Agent struct {
 	Stopped      bool   // a stopped agent starts no runs, in any project
 	StoppedBy    string // who last stopped or started it, empty if never
 	StoppedAt    string
+	// ReviewRounds is the review agent's own setting: how many times its
+	// requested changes go back to the coding agent before a person decides.
+	ReviewRounds int
 }
+
+// MaxReviewRounds bounds the review agent's review_rounds setting.
+const MaxReviewRounds = 10
 
 // AgentStoppedError means a run was refused because its agent is stopped.
 type AgentStoppedError struct{ Agent string }
@@ -42,14 +48,14 @@ const MaxParallelLimit = 16
 
 const agentColumns = `g.id, g.key, g.name, g.description, g.actor_id, g.provider, g.model,
 	g.system_prompt, g.kind, g.max_parallel, COALESCE(a.name, ''), g.updated_at,
-	g.stopped, COALESCE(sa.name, ''), COALESCE(g.stopped_at, '')
+	g.stopped, COALESCE(sa.name, ''), COALESCE(g.stopped_at, ''), g.review_rounds
 	FROM agents g LEFT JOIN actors a ON a.id = g.updated_by LEFT JOIN actors sa ON sa.id = g.stopped_by`
 
 func scanAgent(row interface{ Scan(...any) error }) (Agent, error) {
 	var g Agent
 	err := row.Scan(&g.ID, &g.Key, &g.Name, &g.Description, &g.ActorID, &g.Provider,
 		&g.Model, &g.SystemPrompt, &g.Kind, &g.MaxParallel, &g.UpdatedBy, &g.UpdatedAt,
-		&g.Stopped, &g.StoppedBy, &g.StoppedAt)
+		&g.Stopped, &g.StoppedBy, &g.StoppedAt, &g.ReviewRounds)
 	return g, err
 }
 
@@ -95,6 +101,17 @@ func (s *Store) UpdateAgent(ctx context.Context, key, provider, model, systemPro
 		return ErrNotFound
 	}
 	return nil
+}
+
+// SetReviewRounds sets the review agent's round limit (0 sends nothing back
+// automatically: every requested change waits for a person).
+func (s *Store) SetReviewRounds(ctx context.Context, key string, rounds int, actorID int64) error {
+	if rounds < 0 || rounds > MaxReviewRounds {
+		return ValidationError(fmt.Sprintf("review rounds must be between 0 and %d", MaxReviewRounds))
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE agents SET review_rounds = ?, updated_by = ?, updated_at = `+isoNow+`
+		WHERE key = ? AND review_rounds != ?`, rounds, actorID, key, rounds)
+	return err
 }
 
 // SetAgentStopped stops or starts an agent, recording the actor and an

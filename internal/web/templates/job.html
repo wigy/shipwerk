@@ -28,13 +28,21 @@
     <div class="actions">
       {{if .Actions.confirm_publish}}<button type="submit" name="action" value="confirm_publish" class="approve">Push and open pull request</button>{{end}}
       {{if .Actions.confirm_merge}}<button type="submit" name="action" value="confirm_merge" class="approve">Merge pull request</button>{{end}}
-      {{if .Actions.accept_review}}<button type="submit" name="action" value="accept_review" class="approve">Accept review and continue</button>{{end}}
+      {{if .Actions.accept_review}}<button type="submit" name="action" value="accept_review" class="approve">{{if .Reviews}}Accept review and continue{{else}}Accept the change{{end}}</button>{{end}}
       {{if .Actions.send_back}}<button type="submit" name="action" value="send_back">Send back to coding agent</button>{{end}}
       {{if .Actions.skip_ci}}<button type="submit" name="action" value="skip_ci" class="secondary">Continue without CI</button>{{end}}
       {{if .Actions.retry}}<button type="submit" name="action" value="retry" class="secondary">Retry {{.Job.Stage}}</button>{{end}}
     </div>
   </form>
 </section>
+{{end}}
+
+{{if .Diff}}
+<details class="diff" open>
+  <summary>Changes to review ({{.Job.Commits}} commit(s), <code>{{printf "%.12s" .Job.BaseCommit}}</code> → <code>{{printf "%.12s" .Job.HeadCommit}}</code>)</summary>
+  {{if .DiffCut}}<p class="warn small">The change is long; only the beginning is shown. See the whole branch <code>{{.Job.Branch}}</code> in <code>{{.Job.Worktree}}</code>.</p>{{end}}
+  <pre class="log">{{.Diff}}</pre>
+</details>
 {{end}}
 
 <table class="facts">

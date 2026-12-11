@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
 	"github.com/wigy/shipwerk/internal/agentkit"
+	"github.com/wigy/shipwerk/internal/checkpoint"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -241,13 +243,29 @@ func reviewFeedback(r store.JobReview) string {
 	return b.String()
 }
 
-// review has the review agent check the change against the spec. A head
-// that was reviewed already isn't reviewed again: its verdict is applied.
+// review follows the project's review checkpoint. With the agent, the
+// review agent checks the change against the spec; a head that was reviewed
+// already isn't reviewed again: its verdict is applied. With a human, the
+// job waits for a person to accept the change or send it back. With no
+// review, the change continues to the pull request.
 func (o *Orchestrator) review(ctx context.Context, s *step) outcome {
+	j := s.j
+	cp, err := o.store.ProjectCheckpoint(ctx, j.ProjectID, "review")
+	if err != nil {
+		return fail(j, err.Error())
+	}
+	switch cp.Mode {
+	case checkpoint.ReviewNone:
+		if err := s.update(ctx, store.JobFields{"reviewed_head": j.HeadCommit}); err != nil {
+			return fail(j, err.Error())
+		}
+		return advance(j, "No review: the review checkpoint is set to no review.")
+	case checkpoint.ReviewHuman:
+		return wait(j, "Waiting for a person to review "+short(j.HeadCommit)+": read the changes below, then accept them or send the work back with a note.")
+	}
 	if err := s.worktree(ctx); err != nil {
 		return fail(s.j, err.Error())
 	}
-	j := s.j
 	reviews, err := o.store.JobReviews(ctx, j.ID)
 	if err != nil {
 		return fail(j, err.Error())
@@ -314,12 +332,12 @@ Changed files:
 	return out
 }
 
-// applyReview acts on a review: with the review_verdict checkpoint set to
-// human a person decides; otherwise an approval continues, and requested
-// changes go back to the coding agent at most MaxReviewRounds times.
+// applyReview acts on the review agent's review: an approval continues,
+// and requested changes go back to the coding agent at most the review
+// agent's ReviewRounds times; after that a person decides.
 func (o *Orchestrator) applyReview(ctx context.Context, s *step, r store.JobReview) outcome {
 	j := s.j
-	cp, err := o.store.ProjectCheckpoint(ctx, j.ProjectID, "review_verdict")
+	reviewer, err := o.store.Agent(ctx, ReviewerKey)
 	if err != nil {
 		return fail(j, err.Error())
 	}
@@ -327,16 +345,16 @@ func (o *Orchestrator) applyReview(ctx context.Context, s *step, r store.JobRevi
 	if r.Verdict == store.VerdictChanges {
 		verdict = fmt.Sprintf("requested changes (%d finding(s))", len(r.Findings))
 	}
-	if !cp.IsAuto() {
-		return wait(j, "The review agent "+verdict+". Read the review, then accept it or send the work back.")
-	}
 	if r.Verdict == store.VerdictApprove {
 		if err := s.update(ctx, store.JobFields{"reviewed_head": j.HeadCommit}); err != nil {
 			return fail(j, err.Error())
 		}
 		return advance(j, "The review agent approved "+short(j.HeadCommit)+".")
 	}
-	if j.ReviewRounds >= MaxReviewRounds {
+	if j.ReviewRounds >= reviewer.ReviewRounds {
+		if reviewer.ReviewRounds == 0 {
+			return wait(j, "The review agent "+verdict+". Read the review, then accept the change or send it back.")
+		}
 		return wait(j, fmt.Sprintf("The review agent requested changes again after %d rounds. Accept the change despite the findings, or send it back once more.", j.ReviewRounds))
 	}
 	if err := o.store.AddFeedback(context.WithoutCancel(ctx), j.ID, "review", reviewFeedback(r)); err != nil {
@@ -346,4 +364,20 @@ func (o *Orchestrator) applyReview(ctx context.Context, s *step, r store.JobRevi
 		return fail(j, err.Error())
 	}
 	return back(store.StageImplement, "The review agent "+verdict+"; back to the coding agent.")
+}
+
+// Diff returns the job's change (base to head) for a person to review, cut
+// at MaxReviewDiff. It is empty when the job has no commits or worktree.
+func Diff(ctx context.Context, j store.Job) (diff string, cut bool, err error) {
+	if j.Worktree == "" || j.BaseCommit == "" || j.HeadCommit == "" {
+		return "", false, nil
+	}
+	if _, err := os.Stat(j.Worktree); err != nil {
+		return "", false, nil
+	}
+	diff, err = git(ctx, j.Worktree, "diff", j.BaseCommit, j.HeadCommit)
+	if len(diff) > MaxReviewDiff {
+		diff, cut = diff[:MaxReviewDiff], true
+	}
+	return diff, cut, err
 }
