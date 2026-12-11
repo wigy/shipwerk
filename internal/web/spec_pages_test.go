@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/planner"
+	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -159,6 +161,56 @@ func TestSpecPageSafety(t *testing.T) {
 	}
 	if cur, _ := e.st.Spec(context.Background(), 1, sp.ID); cur.Status != store.SpecWaiting {
 		t.Error("GET changed the spec")
+	}
+}
+
+// Both starting jobs on approval and the spec page follow the project's
+// start_coding override.
+func TestStartCodingFollowsProjectOverride(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		global, override string
+		jobs             int
+	}{
+		{"human", "auto", 1},
+		{"auto", "human", 0},
+	} {
+		e := newEnv(t, Options{})
+		o := orchestrator.New(e.st, runctl.New(e.st), t.TempDir())
+		o.Shutdown(ctx) // queue jobs without running them
+		e.srv.opts.Orchestrator = o
+		repos, _ := e.st.Repositories(ctx, 1)
+		repos[0].LocalPath = t.TempDir()
+		if err := e.st.UpdateRepository(ctx, repos[0], e.actor.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.st.SetCheckpoint(ctx, "start_coding", tc.global, e.actor.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.st.SetProjectCheckpoint(ctx, 1, "start_coding", tc.override, e.actor.ID); err != nil {
+			t.Fatal(err)
+		}
+		e.plan(t, "m")
+		sp := e.specs(t, "m", "One")[0]
+		path := "/projects/1/specs/" + strconv.FormatInt(sp.ID, 10)
+		res, _ := e.post(t, path+"/decision", url.Values{"action": {"approve"}, "version": {strconv.Itoa(sp.Version)}})
+		if res.StatusCode != 303 {
+			t.Fatalf("approve: %s", res.Status)
+		}
+		jobs, err := e.st.SpecJobs(ctx, 1, sp.ID)
+		if err != nil || len(jobs) != tc.jobs {
+			t.Fatalf("override %s: %d jobs, %v", tc.override, len(jobs), err)
+		}
+		// The note shows next to the start button, once no job is active.
+		for _, j := range jobs {
+			if _, err := o.Cancel(ctx, 1, j.ID, e.actor.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		page := get(t, e.ts.URL+path)
+		if got := strings.Contains(page, "start coding checkpoint is automatic"); got != (tc.override == "auto") {
+			t.Errorf("override %s: automatic note shown: %v", tc.override, got)
+		}
 	}
 }
 

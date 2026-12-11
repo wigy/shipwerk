@@ -44,7 +44,7 @@ func (o *Orchestrator) publish(ctx context.Context, s *step) outcome {
 		return out
 	}
 	if j.PRNumber == 0 && !j.PublishConfirmed {
-		cp, err := o.store.Checkpoint(ctx, "open_pr")
+		cp, err := o.store.ProjectCheckpoint(ctx, j.ProjectID, "open_pr")
 		if err != nil {
 			return fail(j, err.Error())
 		}
@@ -266,7 +266,7 @@ func (o *Orchestrator) merge(ctx context.Context, s *step) outcome {
 		}
 		return back(store.StageReview, fmt.Sprintf("The pull request's branch changed on GitHub (now %s); reviewing it again.", short(pr.HeadSHA)))
 	}
-	cp, err := o.store.Checkpoint(ctx, "merge_pr")
+	cp, err := o.store.ProjectCheckpoint(ctx, j.ProjectID, "merge_pr")
 	if err != nil {
 		return fail(j, err.Error())
 	}

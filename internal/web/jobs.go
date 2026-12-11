@@ -53,7 +53,7 @@ func (s *Server) autoStart(ctx context.Context, projectID int64, moduleKey strin
 	if s.opts.Orchestrator == nil {
 		return
 	}
-	cp, err := s.store.Checkpoint(ctx, "start_coding")
+	cp, err := s.store.ProjectCheckpoint(ctx, projectID, "start_coding")
 	if err != nil || !cp.IsAuto() {
 		return
 	}

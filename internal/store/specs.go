@@ -62,7 +62,7 @@ func (sp Spec) Validate() error {
 // progress (never backwards, and only if there are specs). Only Title, Summary
 // and BodyMD of specs, and Question and Reason of questions, are used.
 func (s *Store) ApplySpecs(ctx context.Context, projectID, runID, actorID int64, m Module, specs []Spec, questions []Question, response string, in, out int) error {
-	approval, err := s.Checkpoint(ctx, "spec_approval")
+	approval, err := s.ProjectCheckpoint(ctx, projectID, "spec_approval")
 	if err != nil {
 		return err
 	}
@@ -97,7 +97,7 @@ type specBatch struct {
 
 func (s *Store) applySpecs(ctx context.Context, b specBatch, response string, in, out int) error {
 	// Read checkpoints before the transaction: the pool has one connection.
-	progress, err := s.Checkpoint(ctx, "module_in_progress")
+	progress, err := s.ProjectCheckpoint(ctx, b.projectID, "module_in_progress")
 	if err != nil {
 		return err
 	}

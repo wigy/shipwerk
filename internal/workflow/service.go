@@ -90,7 +90,7 @@ func (s *Service) Definition(ctx context.Context, w store.WorkItem) (Definition,
 	if !ok {
 		return d, fmt.Errorf("no workflow for %q", w.Type)
 	}
-	cp, err := s.st.Checkpoint(ctx, "spec_approval")
+	cp, err := s.st.ProjectCheckpoint(ctx, w.ProjectID, "spec_approval")
 	if err != nil {
 		return d, err
 	}
