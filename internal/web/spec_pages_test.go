@@ -204,3 +204,42 @@ func TestSpecReviewHandlers(t *testing.T) {
 		t.Fatalf("after edit: %+v", cur)
 	}
 }
+
+// A complete module offers no Implement or Write specs, and refuses one
+// posted anyway; implemented specs say so.
+func TestCompleteModuleAndImplementedSpecs(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, Options{})
+	e.plan(t, "done")
+	sps := e.specs(t, "done", "Finished")
+	mods, _ := e.st.Modules(ctx, 1)
+	if err := e.st.SetModuleStatus(ctx, 1, mods[0].ID, "complete", e.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(t, e.ts.URL+"/projects/1/planning"); strings.Contains(body, "/modules/"+strconv.FormatInt(mods[0].ID, 10)+"/implement") {
+		t.Error("planning offers Implement for a complete module")
+	}
+	if body := get(t, e.ts.URL+"/projects/1/specs/modules/done"); strings.Contains(body, "Write specs</button>") || !strings.Contains(body, "This module is complete") {
+		t.Error("module specs page offers Write specs for a complete module")
+	}
+	before, _ := e.st.Runs(ctx, 1, 100)
+	if res, body := e.post(t, "/projects/1/modules/"+strconv.FormatInt(mods[0].ID, 10)+"/implement", nil); res.StatusCode != http.StatusOK || !strings.Contains(body, "is complete") {
+		t.Errorf("implement on a complete module: %s", res.Status)
+	}
+	if after, _ := e.st.Runs(ctx, 1, 100); len(after) != len(before) {
+		t.Error("a spec run started for a complete module")
+	}
+
+	id := strconv.FormatInt(sps[0].ID, 10)
+	if err := e.st.DecideSpec(ctx, 1, sps[0].ID, store.SpecApprove, "", 0, e.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	sp, _ := e.st.Spec(ctx, 1, sps[0].ID)
+	if res, _ := e.post(t, "/projects/1/specs/"+id+"/decision", url.Values{"action": {"implemented"}, "version": {strconv.Itoa(sp.Version)}}); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("mark implemented: %s", res.Status)
+	}
+	body := get(t, e.ts.URL+"/projects/1/specs/"+id)
+	if !strings.Contains(body, `pill-implemented`) || !strings.Contains(body, "marked by wigy") || strings.Contains(body, "?edit") {
+		t.Error("spec page doesn't show the spec as implemented")
+	}
+}

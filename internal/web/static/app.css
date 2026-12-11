@@ -161,6 +161,7 @@ form.inline { display:inline; margin-left:.5rem; }
 .pill-waiting_approval, .pill-job-waiting, .pill-work-waiting_approval, .pill-run-interrupted { background:var(--amber-bg); color:var(--amber); }
 .pill-rejected, .pill-stopped, .pill-run-stopped, .pill-run-failed, .pill-job-failed, .pill-work-failed,
 .pill-verdict-changes_requested, .pill-type-bug { background:var(--red-bg); color:var(--red); }
+.pill-implemented { background:#079455; color:#fff; }
 .pill-superseded { color:#98a2b3; text-decoration:line-through; }
 .pill-job-cancelled, .pill-work-cancelled, .pill-paused, .pill-job-queued, .pill-work-new, .pill-work-ready { background:var(--gray-bg); color:#475467; }
 .pill-type-feature { background:var(--violet-bg); color:var(--violet); }
@@ -270,12 +271,12 @@ details.answered > summary { cursor:pointer; color:var(--muted); font-size:.9rem
 .counts th { font-size:.74rem; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); font-weight:650; background:var(--sunken); }
 .counts tbody tr:hover td { background:var(--sunken); }
 .counts .pill { min-width:0; }
-.spec-page { display:grid; grid-template-columns:minmax(0,1fr) 22rem; grid-auto-flow:dense; gap:0 1.25rem; align-items:start; }
+.spec-page { display:grid; grid-template-columns:minmax(0,1fr) 22rem; grid-template-rows:auto 1fr; grid-auto-flow:dense; gap:0 1.25rem; align-items:start; }
 .spec-page > article { grid-row:span 2; max-width:none; }
 .spec-page > aside { max-width:none; }
 .spec-page h1 { margin:0; font-size:1.45rem; flex:1 1 auto; min-width:0; }
 .spec-page .bar .edit-link { margin-left:auto; }
-.decision { position:sticky; top:calc(var(--top) + 1rem); }
+.decision { position:static; }
 .decision h2, .implementation h2 { margin-top:0; font-size:1rem; }
 .decision label { display:block; font-weight:600; font-size:.88rem; margin-bottom:.3rem; }
 .decision textarea { width:100%; resize:vertical; }
@@ -355,3 +356,6 @@ details.feedback summary { cursor:pointer; }
 .questions { max-width:52rem; }
 .questions .card { max-width:none; }
 a.button .count-badge { margin-left:.15rem; }
+.implemented-note { margin-top:0; }
+.mark-implemented { margin-top:1rem; padding-top:.75rem; border-top:1px solid var(--line); }
+.complete-note { margin:0 0 .25rem; }

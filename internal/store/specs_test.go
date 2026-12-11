@@ -175,6 +175,42 @@ func TestApprovedSpecs(t *testing.T) {
 	}
 }
 
+func TestImplementedSpecs(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	must(t, writeSpecs(t, s, "a", Spec{Title: "A1", BodyMD: "x"}, Spec{Title: "A2", BodyMD: "x"}))
+	all, _ := s.Specs(ctx, 1)
+	a1, a2 := all[0], all[1]
+	if err := s.DecideSpec(ctx, 1, a1.ID, SpecImplemented, "", 0, 1); err == nil {
+		t.Fatal("a waiting spec was marked implemented")
+	}
+	must(t, s.DecideSpec(ctx, 1, a1.ID, SpecApprove, "", 0, 1))
+	must(t, s.DecideSpec(ctx, 1, a2.ID, SpecApprove, "", 0, 1))
+	must(t, s.DecideSpec(ctx, 1, a1.ID, SpecImplemented, "", 0, 1))
+	a1, _ = s.Spec(ctx, 1, a1.ID)
+	if !a1.Implemented() || a1.Label() != "implemented" || a1.ImplementedBy != "wigy" || a1.ImplementedJob != 0 {
+		t.Fatalf("marked: %+v", a1)
+	}
+	if got, _ := s.ApprovedSpecs(ctx, 1); len(got) != 1 || got[0].ID != a2.ID {
+		t.Fatalf("approved specs include implemented ones: %v", got)
+	}
+	for _, action := range []string{SpecReopen, SpecImplemented} {
+		if err := s.DecideSpec(ctx, 1, a1.ID, action, "", 0, 1); err == nil {
+			t.Errorf("%s allowed on an implemented spec", action)
+		}
+	}
+	if _, err := s.EditSpec(ctx, 1, a1.ID, "New", "", "y", a1.Version, 1); err == nil {
+		t.Error("implemented spec edited")
+	}
+	if _, err := s.CreateJob(ctx, 1, a1.ID, 1, 1); err == nil {
+		t.Error("job created for an implemented spec")
+	}
+	must(t, s.DecideSpec(ctx, 1, a1.ID, SpecUnimplement, "", a1.Version, 1))
+	if a1, _ = s.Spec(ctx, 1, a1.ID); a1.Implemented() || a1.Label() != SpecApproved {
+		t.Fatalf("unmarked: %+v", a1)
+	}
+}
+
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {

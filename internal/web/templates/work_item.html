@@ -59,7 +59,7 @@
     {{range .Specs}}
     <li>
       <a href="/projects/{{$.Project.ID}}/specs/{{.ID}}"><strong>{{.Title}}</strong></a>
-      <span class="pill pill-{{.Status}}">{{label .Status}}</span>
+      <span class="pill pill-{{.Label}}">{{label .Label}}</span>
       {{with .Job}}· <a href="/projects/{{$.Project.ID}}/jobs/{{.ID}}">job {{.ID}}</a> <span class="pill pill-job-{{.Status}}">{{.Status}}</span> <span class="muted small">{{label .Stage}}</span>{{if .PRURL}} · <a href="{{.PRURL}}">PR #{{.PRNumber}}</a>{{end}}{{end}}
       {{if .Summary}}<div class="muted small">{{.Summary}}</div>{{end}}
       {{if and (eq .Status "rejected") .DecisionNote}}<div class="small">Rejected: {{.DecisionNote}}</div>{{end}}

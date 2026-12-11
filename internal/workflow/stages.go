@@ -203,6 +203,9 @@ func (h CodingStage) Poll(ctx context.Context, run Run, ref string) (Outcome, er
 		}
 		n++
 		jobID, linked := links[sp.ID]
+		if !linked && sp.Implemented() {
+			continue // implemented by an earlier run or marked by a person
+		}
 		if !linked {
 			jobs, err := h.Coding.SpecJobs(ctx, w.ProjectID, sp.ID)
 			if err != nil {

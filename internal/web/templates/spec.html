@@ -19,8 +19,8 @@
       </div>
     </form>
     {{else}}
-    <div class="bar"><h1>{{.Spec.Title}}</h1><span class="pill pill-{{.Spec.Status}}">{{label .Spec.Status}}</span>
-      {{if ne .Spec.Status "rejected"}}<a href="/projects/{{.Project.ID}}/specs/{{.Spec.ID}}?edit" class="edit-link">Edit</a>{{end}}</div>
+    <div class="bar"><h1>{{.Spec.Title}}</h1><span class="pill pill-{{.Spec.Label}}">{{label .Spec.Label}}</span>
+      {{if and (ne .Spec.Status "rejected") (not .Spec.Implemented)}}<a href="/projects/{{.Project.ID}}/specs/{{.Spec.ID}}?edit" class="edit-link">Edit</a>{{end}}</div>
     <p class="muted">
       Module {{if .Spec.ModuleID}}<a href="/projects/{{.Project.ID}}/planning#m-{{.Spec.ModuleKey}}">{{.Spec.ModuleTitle}}</a>{{else}}{{.Spec.ModuleTitle}} (no longer in the plan){{end}}
       · written by {{.Spec.CreatedBy}} {{.Spec.CreatedAt}}
@@ -62,7 +62,12 @@
       <p><a href="/projects/{{$.Project.ID}}/jobs/{{.ID}}">Job {{.ID}}</a> <span class="pill pill-job-{{.Status}}">{{.Status}}</span>
       <span class="muted small">{{if .Commits}}{{.Commits}} commit(s) on <code>{{.Branch}}</code>{{else if .Error}}{{.Error}}{{end}}</span></p>
     {{end}}
-    {{if ne .Spec.Status "approved"}}
+    {{if .Spec.Implemented}}
+      <p class="implemented-note"><span class="pill pill-implemented">implemented</span>
+        {{if .Spec.ImplementedJob}}by <a href="/projects/{{.Project.ID}}/jobs/{{.Spec.ImplementedJob}}">job {{.Spec.ImplementedJob}}</a>, merged{{else}}marked by {{.Spec.ImplementedBy}}{{end}} {{.Spec.ImplementedAt}}</p>
+      <p class="muted small">Implemented specs can't be edited or reopened; write a new spec for further changes.</p>
+      {{if .Actions.not_implemented}}{{template "implemented-form" (dict "Project" .Project "Spec" .Spec "Action" "not_implemented" "Label" "Not implemented after all" "Class" "secondary")}}{{end}}
+    {{else if ne .Spec.Status "approved"}}
       <p class="muted small">A coding agent can implement this spec once it is approved.</p>
     {{else if .ModuleJob.ID}}
       <p class="muted small">Module {{.Spec.ModuleTitle}} already has
@@ -80,6 +85,19 @@
       </form>
       {{if .AutoStart}}<p class="muted small">The start coding checkpoint is automatic: approved specs start on their own.</p>{{end}}
     {{end}}
+    {{if .Actions.implemented}}
+    <div class="mark-implemented">
+      <p class="muted small">Already done outside Shipwerk? Mark it implemented so coding skips it.</p>
+      {{template "implemented-form" (dict "Project" .Project "Spec" .Spec "Action" "implemented" "Label" "Mark implemented" "Class" "secondary")}}
+    </div>
+    {{end}}
   </aside>
 </div>
+{{end}}
+
+{{define "implemented-form"}}
+<form method="post" action="/projects/{{.Project.ID}}/specs/{{.Spec.ID}}/decision">
+  <input type="hidden" name="version" value="{{.Spec.Version}}">
+  <button type="submit" name="action" value="{{.Action}}" class="{{.Class}}">{{.Label}}</button>
+</form>
 {{end}}

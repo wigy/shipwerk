@@ -145,13 +145,16 @@ func (s *Store) CreateJob(ctx context.Context, projectID, specID, repoID, actorI
 		return 0, err
 	}
 	defer tx.Rollback()
-	var status, moduleKey, title, body string
-	if err := tx.QueryRowContext(ctx, `SELECT status, module_key, title, body_md FROM specs WHERE id = ? AND project_id = ?`,
-		specID, projectID).Scan(&status, &moduleKey, &title, &body); err != nil {
+	var status, moduleKey, title, body, implemented string
+	if err := tx.QueryRowContext(ctx, `SELECT status, module_key, title, body_md, COALESCE(implemented_at, '') FROM specs WHERE id = ? AND project_id = ?`,
+		specID, projectID).Scan(&status, &moduleKey, &title, &body, &implemented); err != nil {
 		return 0, notFound(err)
 	}
 	if status != SpecApproved {
 		return 0, ValidationError("only approved specs can be implemented")
+	}
+	if implemented != "" {
+		return 0, ValidationError("this spec is already implemented")
 	}
 	var n int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM repositories WHERE id = ? AND project_id = ?`,
@@ -291,6 +294,14 @@ func (s *Store) EndStep(ctx context.Context, id, actorID int64, e StepEnd) (bool
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return false, nil
+	}
+	if e.Status == JobDone {
+		// A merged job implements its spec.
+		if _, err := tx.ExecContext(ctx, `UPDATE specs SET implemented_job = ?, implemented_by = ?, implemented_at = `+isoNow+`
+			WHERE id = (SELECT spec_id FROM jobs WHERE id = ? AND merge_commit != '') AND implemented_at IS NULL`,
+			id, actorID, id); err != nil {
+			return false, err
+		}
 	}
 	if e.Message != "" {
 		if err := addJobEvent(ctx, tx, id, actorID, from, e.Kind, e.Message); err != nil {

@@ -16,6 +16,10 @@ const (
 // SpecStatuses in display order.
 var SpecStatuses = []string{SpecWaiting, SpecApproved, SpecRejected}
 
+// SpecLabels are the values of Spec.Label in display order: approved specs
+// split into those still to implement and implemented ones.
+var SpecLabels = []string{SpecWaiting, SpecApproved, "implemented", SpecRejected}
+
 // Spec is an implementation plan for (part of) a module.
 type Spec struct {
 	ID           int64
@@ -37,6 +41,36 @@ type Spec struct {
 	Version      int    // incremented by every write
 	UpdatedBy    string // empty if never edited
 	UpdatedAt    string
+	// Set once the spec is implemented: by a merged job (ImplementedJob),
+	// or by a person (ImplementedJob 0).
+	ImplementedBy  string
+	ImplementedAt  string
+	ImplementedJob int64
+}
+
+// Implemented reports whether the spec's code is done.
+func (sp Spec) Implemented() bool { return sp.ImplementedAt != "" }
+
+// Label is the status to show: implemented specs are approved specs that
+// are done.
+func (sp Spec) Label() string {
+	if sp.Implemented() {
+		return "implemented"
+	}
+	return sp.Status
+}
+
+// Actions lists the actions DecideSpec allows for the spec.
+func (sp Spec) Actions() []string {
+	switch {
+	case sp.Implemented() && sp.ImplementedJob == 0:
+		return []string{SpecUnimplement}
+	case sp.Implemented():
+		return nil
+	case sp.Status == SpecApproved:
+		return []string{SpecImplemented, SpecReopen}
+	}
+	return SpecActions(sp.Status)
 }
 
 // Errors of spec writes.
@@ -154,11 +188,13 @@ func (s *Store) RunSpecCount(ctx context.Context, runID int64) (int, error) {
 const specColumns = `
 	s.id, s.project_id, COALESCE(s.module_id, 0), s.module_key, s.module_title, COALESCE(s.work_item_id, 0), COALESCE(s.run_id, 0),
 	s.title, s.summary, s.body_md, s.status, s.decision_note, COALESCE(d.name, ''),
-	COALESCE(s.decided_at, ''), c.name, s.created_at, s.version, COALESCE(u.name, ''), COALESCE(s.updated_at, '')
+	COALESCE(s.decided_at, ''), c.name, s.created_at, s.version, COALESCE(u.name, ''), COALESCE(s.updated_at, ''),
+	COALESCE(i.name, ''), COALESCE(s.implemented_at, ''), COALESCE(s.implemented_job, 0)
 	FROM specs s
 	JOIN actors c ON c.id = s.created_by
 	LEFT JOIN actors d ON d.id = s.decided_by
-	LEFT JOIN actors u ON u.id = s.updated_by`
+	LEFT JOIN actors u ON u.id = s.updated_by
+	LEFT JOIN actors i ON i.id = s.implemented_by`
 
 func (s *Store) querySpecs(ctx context.Context, where string, args ...any) ([]Spec, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+specColumns+` `+where, args...)
@@ -171,7 +207,8 @@ func (s *Store) querySpecs(ctx context.Context, where string, args ...any) ([]Sp
 		var sp Spec
 		if err := rows.Scan(&sp.ID, &sp.ProjectID, &sp.ModuleID, &sp.ModuleKey, &sp.ModuleTitle, &sp.WorkItemID, &sp.RunID,
 			&sp.Title, &sp.Summary, &sp.BodyMD, &sp.Status, &sp.DecisionNote, &sp.DecidedBy,
-			&sp.DecidedAt, &sp.CreatedBy, &sp.CreatedAt, &sp.Version, &sp.UpdatedBy, &sp.UpdatedAt); err != nil {
+			&sp.DecidedAt, &sp.CreatedBy, &sp.CreatedAt, &sp.Version, &sp.UpdatedBy, &sp.UpdatedAt,
+			&sp.ImplementedBy, &sp.ImplementedAt, &sp.ImplementedJob); err != nil {
 			return nil, err
 		}
 		out = append(out, sp)
@@ -211,10 +248,11 @@ func (s *Store) CountSpecs(ctx context.Context, projectID int64, status string) 
 	return n, err
 }
 
-// ApprovedSpecs returns a project's approved specs, by module and then in
-// writing order. This is what coding may implement.
+// ApprovedSpecs returns a project's approved specs that aren't implemented
+// yet, by module and then in writing order. This is what coding may
+// implement.
 func (s *Store) ApprovedSpecs(ctx context.Context, projectID int64) ([]Spec, error) {
-	return s.querySpecs(ctx, `WHERE s.project_id = ? AND s.status = 'approved'
+	return s.querySpecs(ctx, `WHERE s.project_id = ? AND s.status = 'approved' AND s.implemented_at IS NULL
 		ORDER BY s.module_key, s.run_id, s.position, s.id`, projectID)
 }
 
@@ -223,6 +261,11 @@ const (
 	SpecApprove = "approve"
 	SpecReject  = "reject"
 	SpecReopen  = "reopen"
+	// SpecImplemented marks an approved spec as implemented by hand, e.g.
+	// when its code was written outside Shipwerk; SpecUnimplement undoes
+	// such a mark. A merged job marks its spec by itself.
+	SpecImplemented = "implemented"
+	SpecUnimplement = "not_implemented"
 )
 
 // SpecActions lists the actions allowed for a spec in the given status.
@@ -241,6 +284,10 @@ func SpecActions(status string) []string {
 //   - approve: waiting → approved
 //   - reject: waiting → rejected; note is required
 //   - reopen: approved or rejected → waiting
+//   - implemented: approved → implemented by a person
+//   - not_implemented: undoes a person's implemented mark
+//
+// Implemented specs can't be reopened.
 //
 // Approve and reject record who decided and when; reopen clears that but
 // keeps the note visible until the next decision. Other actions are refused.
@@ -251,21 +298,21 @@ func (s *Store) DecideSpec(ctx context.Context, projectID, id int64, action, not
 		return err
 	}
 	defer tx.Rollback()
-	var status string
-	var current int
-	if err := tx.QueryRowContext(ctx, `SELECT status, version FROM specs WHERE project_id = ? AND id = ?`,
-		projectID, id).Scan(&status, &current); err != nil {
+	var cur Spec
+	if err := tx.QueryRowContext(ctx, `SELECT status, version, COALESCE(implemented_at, ''), COALESCE(implemented_job, 0)
+		FROM specs WHERE project_id = ? AND id = ?`,
+		projectID, id).Scan(&cur.Status, &cur.Version, &cur.ImplementedAt, &cur.ImplementedJob); err != nil {
 		return notFound(err)
 	}
-	if version != 0 && version != current {
+	if version != 0 && version != cur.Version {
 		return ErrSpecStale
 	}
 	allowed := false
-	for _, a := range SpecActions(status) {
+	for _, a := range cur.Actions() {
 		allowed = allowed || a == action
 	}
 	if !allowed {
-		return ValidationError("a spec that is " + strings.ReplaceAll(status, "_", " ") + " can't be given the action " + action)
+		return ValidationError("a spec that is " + strings.ReplaceAll(cur.Label(), "_", " ") + " can't be given the action " + strings.ReplaceAll(action, "_", " "))
 	}
 	var q string
 	var args []any
@@ -279,6 +326,10 @@ func (s *Store) DecideSpec(ctx context.Context, projectID, id int64, action, not
 		q, args = `status = 'rejected', decision_note = ?, decided_by = ?, decided_at = `+isoNow, []any{note, actorID}
 	case SpecReopen:
 		q = `status = 'waiting_approval', decided_by = NULL, decided_at = NULL`
+	case SpecImplemented:
+		q, args = `implemented_by = ?, implemented_at = `+isoNow, []any{actorID}
+	case SpecUnimplement:
+		q = `implemented_by = NULL, implemented_at = NULL`
 	}
 	args = append(args, actorID, projectID, id)
 	if _, err := tx.ExecContext(ctx, `UPDATE specs SET `+q+`, version = version + 1, updated_by = ?, updated_at = `+isoNow+`
@@ -304,12 +355,15 @@ func (s *Store) EditSpec(ctx context.Context, projectID, id int64, title, summar
 	}
 	defer tx.Rollback()
 	var cur Spec
-	if err := tx.QueryRowContext(ctx, `SELECT status, version, title, summary, body_md FROM specs
-		WHERE project_id = ? AND id = ?`, projectID, id).Scan(&cur.Status, &cur.Version, &cur.Title, &cur.Summary, &cur.BodyMD); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT status, version, title, summary, body_md, COALESCE(implemented_at, '') FROM specs
+		WHERE project_id = ? AND id = ?`, projectID, id).Scan(&cur.Status, &cur.Version, &cur.Title, &cur.Summary, &cur.BodyMD, &cur.ImplementedAt); err != nil {
 		return false, notFound(err)
 	}
 	if cur.Version != version {
 		return false, ErrSpecStale
+	}
+	if cur.Implemented() {
+		return false, ValidationError("this spec is implemented; write a new spec for further changes")
 	}
 	if cur.Status == SpecRejected {
 		return false, ValidationError("reopen the spec before editing it")

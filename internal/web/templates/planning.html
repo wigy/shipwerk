@@ -86,15 +86,19 @@
         <span id="ms-{{.ID}}" class="muted small" aria-live="polite"></span>
       </form>
       <div class="implement">
+        {{if eq .Status "complete"}}
+        <p class="complete-note small"><span class="pill pill-complete">complete</span> No more specs are written for a complete module.</p>
+        {{else}}
         <form method="post" action="/projects/{{$.Project.ID}}/modules/{{.ID}}/implement">
           <button type="submit" {{if .Specifying}}disabled{{end}}
                   title="The spec writer agent writes one or more implementation specs for this module">
             {{if .Specifying}}Spec writer working…{{else}}Implement{{end}}
           </button>
         </form>
+        {{end}}
         {{if .Specs}}
         <ul class="spec-list">
-          {{range .Specs}}<li><span class="pill pill-{{.Status}}">{{label .Status}}</span> <a href="/projects/{{$.Project.ID}}/specs/{{.ID}}">{{.Title}}</a></li>{{end}}
+          {{range .Specs}}<li><span class="pill pill-{{.Label}}">{{label .Label}}</span> <a href="/projects/{{$.Project.ID}}/specs/{{.ID}}">{{.Title}}</a></li>{{end}}
         </ul>
         {{else if not .Specifying}}<p class="muted small">No specs yet.</p>{{end}}
         <p class="small"><a href="/projects/{{$.Project.ID}}/specs/modules/{{.Key}}">Specs and questions of this module</a></p>

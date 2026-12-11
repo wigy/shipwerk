@@ -73,7 +73,7 @@ func (s *Server) autoStart(ctx context.Context, projectID int64, moduleKey strin
 		return
 	}
 	for _, sp := range specs {
-		if sp.Status != store.SpecApproved {
+		if sp.Status != store.SpecApproved || sp.Implemented() {
 			continue
 		}
 		if jobs, err := s.store.SpecJobs(ctx, projectID, sp.ID); err != nil || len(jobs) > 0 {

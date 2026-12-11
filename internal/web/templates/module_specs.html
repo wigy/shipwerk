@@ -5,7 +5,9 @@
   <h1>{{.Title}}</h1>
   <p class="muted">{{if .InPlan}}Specs and questions for this <a href="/projects/{{.Project.ID}}/planning#m-{{.Key}}">module</a>.{{else}}This module is no longer in the plan.{{end}}</p>
 
-  {{if .InPlan}}
+  {{if and .InPlan .Complete}}
+  <p class="complete-note"><span class="pill pill-complete">complete</span> This module is complete, so no more specs are written for it. Set its status on the <a href="/projects/{{.Project.ID}}/planning#m-{{.Key}}">planning</a> page to change that.</p>
+  {{else if .InPlan}}
   <section class="card write-specs">
     {{if .AgentProblem}}
       <p class="err">The {{.Agent.Name}} agent can't run: {{.AgentProblem}}. Check its provider in <a href="/settings#agent-{{.Agent.Key}}">Settings</a>.</p>
@@ -41,7 +43,7 @@
   <ul class="list">
     {{range .Specs}}
     <li>
-      <span class="pill pill-{{.Status}}">{{label .Status}}</span>
+      <span class="pill pill-{{.Label}}">{{label .Label}}</span>
       <a href="/projects/{{.ProjectID}}/specs/{{.ID}}"><strong>{{.Title}}</strong></a>
       {{if .Summary}}<div class="muted small">{{.Summary}}</div>{{end}}
     </li>

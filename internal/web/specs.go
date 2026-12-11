@@ -49,6 +49,10 @@ func (s *Server) implementModule(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("back") == "specs" {
 		back = specsURL(p.ID) + "/modules/" + url.PathEscape(m.Key)
 	}
+	if m.Status == "complete" {
+		s.renderPlanning(w, r, p, m.Title+" is complete: set it back to in progress to have more specs written.")
+		return
+	}
 
 	_, err = s.specs.Module(ctx, p.ID, m, s.actor.ID)
 	var perr specwriter.ProviderError
@@ -127,7 +131,7 @@ func (s *Server) specsPage(w http.ResponseWriter, r *http.Request) {
 			items = append(items, row)
 		}
 		row := get(sp.ModuleKey, sp.ModuleTitle)
-		row.Counts[sp.Status]++
+		row.Counts[sp.Label()]++
 		row.Total++
 		if sp.Status == store.SpecWaiting {
 			waiting = append(waiting, sp)
@@ -137,7 +141,7 @@ func (s *Server) specsPage(w http.ResponseWriter, r *http.Request) {
 		get(q.Key, q.Title).Open = q.Open
 	}
 	s.render(w, "specs", map[string]any{"Project": p, "Waiting": waiting, "Modules": inPlan,
-		"Removed": removed, "Items": items, "Statuses": store.SpecStatuses, "Total": len(specs)})
+		"Removed": removed, "Items": items, "Statuses": store.SpecLabels, "Total": len(specs)})
 }
 
 // questionSource is a module the spec writer has asked about.
@@ -229,6 +233,7 @@ func (s *Server) moduleSpecsPage(w http.ResponseWriter, r *http.Request) {
 		for _, m := range mods {
 			if m.Key == key {
 				moduleID = m.ID
+				data["Complete"] = m.Status == "complete"
 			}
 		}
 		agent, err := s.store.Agent(ctx, specwriter.AgentKey)
@@ -335,7 +340,7 @@ func (s *Server) renderSpec(w http.ResponseWriter, r *http.Request, p store.Proj
 		form = &specForm{Title: sp.Title, Summary: sp.Summary, Body: sp.BodyMD, Version: sp.Version}
 	}
 	actions := map[string]bool{}
-	for _, a := range store.SpecActions(sp.Status) {
+	for _, a := range sp.Actions() {
 		actions[a] = true
 	}
 	s.renderStatus(w, code, "spec", map[string]any{"Project": p, "Spec": sp, "HTML": s.renderHTML(sp.BodyMD),

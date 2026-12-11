@@ -410,6 +410,9 @@ func TestPipelineToMerge(t *testing.T) {
 	if j.CostUSD != 0.5 {
 		t.Errorf("cost %v", j.CostUSD)
 	}
+	if done, _ := e.st.Spec(context.Background(), 1, sp.ID); !done.Implemented() || done.ImplementedJob != id || done.ImplementedBy != "shipwerk" {
+		t.Errorf("merged spec not implemented: %+v", done)
+	}
 }
 
 func TestNoChangesWaitsAndSendBack(t *testing.T) {
