@@ -54,6 +54,7 @@ type Request struct {
 	ProjectID int64
 	Env       string
 	WorkRunID int64  // the work item run it is for, if any
+	JobID     int64  // the job whose head it deploys for testing, if any
 	Commit    string // empty: the head of the default branch
 	Version   string // empty: named by Deployer.Version
 	ActorID   int64
@@ -97,7 +98,7 @@ func (d *Deployer) Deploy(ctx context.Context, req Request) (int64, error) {
 	if ver != "" && !version.MatchString(ver) {
 		return 0, store.ValidationError("not a version: " + ver)
 	}
-	id, err := d.Store.StartDeployment(ctx, store.Deployment{ProjectID: projectID, Env: env, WorkRunID: req.WorkRunID,
+	id, err := d.Store.StartDeployment(ctx, store.Deployment{ProjectID: projectID, Env: env, WorkRunID: req.WorkRunID, JobID: req.JobID,
 		Repository: t.RepoName, Commit: commit, Version: ver, Host: t.Where(), URL: t.URL}, req.ActorID)
 	if err != nil {
 		return 0, err

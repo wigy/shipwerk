@@ -68,6 +68,8 @@ func main() {
 	deployer := &deploy.Deployer{Store: st}
 	releaser := &release.Releaser{Store: st, Deploy: deployer}
 	deployer.Version = releaser.BuildVersion // builds are named vX.Y.Z or vX.Y.Z-rc.N+commit
+	tester := &qa.Tester{Store: st, Runs: runs, Runner: orch}
+	orch.QA = qa.JobQA{Tester: tester, Deployer: deployer} // jobs are tested before they merge
 	actor, err := st.ActorByName(ctx, *actorName)
 	if err != nil {
 		log.Fatalf("actor %q: %v", *actorName, err)
@@ -91,8 +93,7 @@ func main() {
 	}
 	work.Register(workflow.StageSpecs, workflow.SpecsStage{Store: st, Writer: srv.SpecLauncher()})
 	work.Register(workflow.StageCoding, workflow.CodingStage{Store: st, Coding: workflow.Jobs{Store: st, Orchestrator: orch}})
-	work.Register(workflow.StageQA, workflow.QAStage{Store: st, Deploy: deployer,
-		Tester: &qa.Tester{Store: st, Runs: runs, Runner: orch}})
+	work.Register(workflow.StageQA, workflow.QAStage{Store: st, Deploy: deployer, Tester: tester})
 	work.Register(workflow.StageRelease, workflow.ReleaseStage{Store: st, Releaser: releaser})
 	hs := &http.Server{Addr: *addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	stopped := make(chan struct{})

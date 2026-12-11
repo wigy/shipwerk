@@ -240,6 +240,7 @@ type Deployment struct {
 	ProjectID  int64
 	Env        string
 	WorkRunID  int64
+	JobID      int64 // the job whose head it deploys for testing, if any
 	Repository string
 	Commit     string
 	Version    string // release version, or a release candidate's
@@ -260,9 +261,9 @@ var ErrDeployRunning = errors.New("another deployment to this environment is run
 // StartDeployment records a running deployment and returns its id.
 func (s *Store) StartDeployment(ctx context.Context, d Deployment, actorID int64) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO deployments (project_id, env, work_run_id, repository, commit_sha, version, host, url, started_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.ProjectID, d.Env, nullID(d.WorkRunID), d.Repository, d.Commit, d.Version, d.Host, d.URL, actorID)
+		INSERT INTO deployments (project_id, env, work_run_id, job_id, repository, commit_sha, version, host, url, started_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ProjectID, d.Env, nullID(d.WorkRunID), nullID(d.JobID), d.Repository, d.Commit, d.Version, d.Host, d.URL, actorID)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return 0, ErrDeployRunning
@@ -297,7 +298,7 @@ func (s *Store) FailStaleDeployments(ctx context.Context) error {
 	return err
 }
 
-const deploymentColumns = `d.id, d.project_id, d.env, COALESCE(d.work_run_id, 0), d.repository, d.commit_sha, d.version, d.host, d.url,
+const deploymentColumns = `d.id, d.project_id, d.env, COALESCE(d.work_run_id, 0), COALESCE(d.job_id, 0), d.repository, d.commit_sha, d.version, d.host, d.url,
 	d.status, d.log, d.error, a.name, d.started_at, COALESCE(d.finished_at, '')
 	FROM deployments d JOIN actors a ON a.id = d.started_by`
 
@@ -310,7 +311,7 @@ func (s *Store) queryDeployments(ctx context.Context, where string, args ...any)
 	var out []Deployment
 	for rows.Next() {
 		var d Deployment
-		if err := rows.Scan(&d.ID, &d.ProjectID, &d.Env, &d.WorkRunID, &d.Repository, &d.Commit, &d.Version, &d.Host, &d.URL,
+		if err := rows.Scan(&d.ID, &d.ProjectID, &d.Env, &d.WorkRunID, &d.JobID, &d.Repository, &d.Commit, &d.Version, &d.Host, &d.URL,
 			&d.Status, &d.Log, &d.Error, &d.StartedBy, &d.StartedAt, &d.FinishedAt); err != nil {
 			return nil, err
 		}
@@ -334,6 +335,18 @@ func (s *Store) Deployment(ctx context.Context, projectID, id int64) (Deployment
 // Deployments returns a project's latest deployments, newest first.
 func (s *Store) Deployments(ctx context.Context, projectID int64, limit int) ([]Deployment, error) {
 	return s.queryDeployments(ctx, `WHERE d.project_id = ? ORDER BY d.id DESC LIMIT ?`, projectID, limit)
+}
+
+// LatestDeployment returns the newest deployment to env, or ErrNotFound.
+func (s *Store) LatestDeployment(ctx context.Context, projectID int64, env string) (Deployment, error) {
+	ds, err := s.queryDeployments(ctx, `WHERE d.project_id = ? AND d.env = ? ORDER BY d.id DESC LIMIT 1`, projectID, env)
+	if err != nil {
+		return Deployment{}, err
+	}
+	if len(ds) == 0 {
+		return Deployment{}, ErrNotFound
+	}
+	return ds[0], nil
 }
 
 // RunDeployment returns the latest deployment made for a work item run, or

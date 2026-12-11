@@ -244,6 +244,9 @@ func (o *Orchestrator) merge(ctx context.Context, s *step) outcome {
 	if j.CIHead != j.HeadCommit || (j.CIStatus != "passed" && j.CIStatus != "skipped") {
 		return back(store.StageCI, "CI hasn't passed on "+short(j.HeadCommit)+" yet.")
 	}
+	if !j.Tested() {
+		return back(store.StageQA, "Commit "+short(j.HeadCommit)+" isn't tested yet.")
+	}
 	gr, out, ok := s.ghRepo()
 	if !ok {
 		return out

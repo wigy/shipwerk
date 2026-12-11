@@ -1,0 +1,70 @@
+{{define "title"}}Test: {{.Job.SpecTitle}} · {{.Project.Name}} · Shipwerk{{end}}
+{{define "head"}}{{if .Active}}<meta http-equiv="refresh" content="5">{{end}}{{end}}
+{{define "content"}}{{$id := .Project.ID}}{{$j := .Job}}
+<nav class="crumbs"><a href="/projects/{{$id}}/testing">Testing</a> / {{$j.SpecTitle}}</nav>
+<div class="bar">
+  <h1>{{$j.SpecTitle}}</h1>
+  {{if .InQA}}<span class="pill pill-test-{{$j.State}}">{{$j.StateLabel}}</span>
+  {{else if $j.Tested}}<span class="pill pill-tested-passed">{{if eq $j.TestStatus "skipped"}}not tested{{else}}tested{{end}}</span>
+  {{else}}<span class="pill">{{$j.Stage}}</span>{{end}}
+</div>
+{{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}
+{{if not .InQA}}<p class="muted">This change isn't waiting for testing now{{if eq $j.Stage "done"}}: it was merged{{else}}: <a href="/projects/{{$id}}/jobs/{{$j.ID}}">job {{$j.ID}}</a> is in its {{$j.Stage}} stage ({{$j.Status}}){{end}}.</p>
+{{else if $j.Reason}}<p class="{{if eq $j.Status "waiting"}}warn{{else}}muted{{end}}">{{$j.Reason}}</p>{{end}}
+
+<section class="card test-steps">
+  <div class="bar"><h2>How to test</h2>
+    {{if .Testing.HasTarget}}<span class="small">on {{.Testing.Target.Label}}{{with .Testing.Target.URL}}: <a href="{{.}}" target="_blank" rel="noopener">{{.}}</a>{{end}}</span>{{end}}</div>
+  {{if .InQA}}
+  <p class="small server-state">
+    {{if $j.OnServer}}<span class="pill pill-deploy-done">running</span> The server runs this change (<code>{{printf "%.12s" $j.HeadCommit}}</code>{{with $j.Deployment.Version}}, {{.}}{{end}}).
+    {{else if eq $j.Deployment.Status "running"}}<span class="pill pill-deploy-running">deploying</span> <a href="/projects/{{$id}}/deployments/{{$j.Deployment.ID}}">Deployment {{$j.Deployment.ID}}</a> is putting this change on the server.
+    {{else if eq $j.Deployment.Status "failed"}}<span class="pill pill-deploy-failed">failed</span> <a href="/projects/{{$id}}/deployments/{{$j.Deployment.ID}}">Deployment {{$j.Deployment.ID}}</a> failed: {{$j.Deployment.Error}}
+    {{else if .Testing.HasRunning}}<span class="pill">other change</span> The server runs <code>{{printf "%.12s" .Testing.Running.Commit}}</code>{{if .Testing.Running.JobID}} (job {{.Testing.Running.JobID}}){{end}}, not this change. Deploy it before testing.
+    {{else}}<span class="pill">not deployed</span> Deploy this change before testing.{{end}}
+  </p>
+  {{end}}
+  <div class="md">{{.TestHTML}}</div>
+</section>
+
+{{if and .InQA (or .Actions.deploy_test .Actions.accept_test .Actions.skip_test .Actions.retry)}}
+<section class="card test-actions">
+  <h2>Result</h2>
+  <form method="post" action="/projects/{{$id}}/testing/{{$j.ID}}">
+    {{if .Actions.decline_test}}
+    <label for="note">Comment <span class="muted">(required to decline: what you did and what went wrong; the coding agent gets it)</span></label>
+    <textarea id="note" name="note" rows="4" placeholder="Step 3: saving shows “internal error” instead of the new name."></textarea>
+    {{end}}
+    <div class="actions">
+      {{if and .Actions.accept_test $j.OnServer}}<button type="submit" name="action" value="accept_test" class="approve">Accept</button>{{end}}
+      {{if .Actions.decline_test}}<button type="submit" name="action" value="decline_test" class="reject">Decline</button>{{end}}
+      {{if .Actions.deploy_test}}<button type="submit" name="action" value="deploy_test" class="secondary"
+        {{if and .Testing.HasRunning .Testing.Running.JobID (ne .Testing.Running.JobID $j.ID)}}data-confirm="The server runs job {{.Testing.Running.JobID}}'s change, which may be under test. Replace it with this one?"{{end}}>{{if $j.OnServer}}Deploy again{{else}}Deploy for testing{{end}}</button>{{end}}
+      {{if and .Actions.retry (not $j.OnServer)}}<button type="submit" name="action" value="retry" class="secondary">Retry</button>{{end}}
+      {{if .Actions.skip_test}}<button type="submit" name="action" value="skip_test" class="secondary" formnovalidate
+        data-confirm="Merge this change without testing it?">Continue without testing</button>{{end}}
+    </div>
+  </form>
+</section>
+{{end}}
+
+{{if .Tests}}
+<section class="card">
+  <h2>Earlier results</h2>
+  <ul class="list compact">
+    {{range .Tests}}
+    <li><span class="pill pill-tested-{{if .Passed}}passed{{else}}failed{{end}}">{{if .Passed}}accepted{{else}}declined{{end}}</span>
+      <span class="muted small"><code>{{printf "%.12s" .Head}}</code> · {{.Actor}}{{if eq .ActorKind "agent"}} (agent){{end}} · {{.CreatedAt}}{{if .DeploymentID}} · <a href="/projects/{{$id}}/deployments/{{.DeploymentID}}">deployment {{.DeploymentID}}</a>{{end}}</span>
+      {{if .Comment}}<div class="small pre-wrap">{{.Comment}}</div>{{end}}</li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
+
+<section class="card">
+  <div class="bar"><h2>Spec</h2>
+    <span class="small"><a href="/projects/{{$id}}/specs/{{$j.SpecID}}">spec page</a> · <a href="/projects/{{$id}}/jobs/{{$j.ID}}">job {{$j.ID}}</a>{{if $j.PRURL}} · <a href="{{$j.PRURL}}">PR #{{$j.PRNumber}}</a>{{end}}</span></div>
+  <p class="small muted">Module {{$j.ModuleKey}} · {{$j.RepoName}} · branch <code>{{$j.Branch}}</code> · {{$j.Commits}} commit(s)</p>
+  <div class="md">{{.PlanHTML}}</div>
+</section>
+{{end}}

@@ -60,23 +60,55 @@ func (s *Store) migrate(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("%s: %w", names[i], err)
-		}
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
-			tx.Rollback()
-			return err
-		}
-		if err := tx.Commit(); err != nil {
+		if err := s.apply(ctx, names[i], string(body), i+1); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// fkOffMarker marks a migration that rebuilds a table other tables
+// reference. SQLite's procedure for that: foreign keys off (it can't change
+// inside a transaction), rebuild, foreign_key_check, commit, foreign keys on.
+// Without it, dropping the old table would cascade to the rows that
+// reference it.
+const fkOffMarker = "-- shipwerk:foreign-keys-off"
+
+func (s *Store) apply(ctx context.Context, name, body string, version int) (err error) {
+	fkOff := strings.Contains(body, fkOffMarker)
+	if fkOff {
+		if _, err := s.db.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+			return err
+		}
+		defer func() {
+			if _, e := s.db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); e != nil && err == nil {
+				err = e
+			}
+		}()
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, body); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if fkOff {
+		rows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check")
+		if err != nil {
+			return err
+		}
+		bad := rows.Next()
+		rows.Close()
+		if bad {
+			return fmt.Errorf("%s: leaves foreign key violations", name)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 type Actor struct {

@@ -40,7 +40,10 @@ type PersonStep interface {
 // manual testing section (failures return the item to coding) or a person
 // does and reports the outcome.
 //
-// The run's ref tells where it is: "skip", "deploy-wait", "deploy:<id>",
+// When every spec of the item with a testing section was already tested in
+// its job, before the change merged, the stage passes at once.
+//
+// The run's ref tells where it is: "skip", "tested", "deploy-wait", "deploy:<id>",
 // "await:<deployment id>" (a person tests) or "test:<agent run id>".
 type QAStage struct {
 	Store  *store.Store
@@ -53,6 +56,7 @@ const QADeployWait = qaDeployWait
 
 const (
 	qaSkip       = "skip"
+	qaTested     = "tested"
 	qaDeployWait = "deploy-wait"
 	qaDeploy     = "deploy:"
 	qaAwait      = "await:"
@@ -80,6 +84,11 @@ func (h QAStage) Start(ctx context.Context, run Run) (string, error) {
 	}
 	if mode == checkpoint.TestNone {
 		return qaSkip, nil
+	}
+	if tested, err := h.Store.ItemTestedInJobs(ctx, run.Item.ID); err != nil {
+		return "", err
+	} else if tested {
+		return qaTested, nil
 	}
 	target, err := h.Store.TestTarget(ctx, run.Item.ProjectID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -141,6 +150,8 @@ func (h QAStage) Poll(ctx context.Context, run Run, ref string) (Outcome, error)
 	switch kind {
 	case qaSkip:
 		return Outcome{Status: Succeeded, Message: "Manual testing is off for this project."}, nil
+	case qaTested:
+		return Outcome{Status: Succeeded, Message: "Each spec was tested before its change merged."}, nil
 	case qaDeployWait:
 		dep, err := h.Store.RunDeployment(ctx, run.ID)
 		if errors.Is(err, store.ErrNotFound) {

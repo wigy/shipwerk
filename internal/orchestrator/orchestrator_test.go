@@ -259,6 +259,12 @@ func (e env) overrideCheckpoint(t *testing.T, key, mode string) {
 
 func (e env) approvedSpec(t *testing.T, key, title string) store.Spec {
 	t.Helper()
+	return e.testedSpec(t, key, title, "")
+}
+
+// testedSpec is an approved spec with a manual testing section.
+func (e env) testedSpec(t *testing.T, key, title, test string) store.Spec {
+	t.Helper()
 	ctx := context.Background()
 	writer, _ := e.st.Agent(ctx, "module_to_specs")
 	planner, _ := e.st.Agent(ctx, "vision_to_plan")
@@ -289,7 +295,7 @@ func (e env) approvedSpec(t *testing.T, key, title string) store.Spec {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.st.ApplySpecs(ctx, 1, run, writer.ActorID, m, []store.Spec{{Title: title, BodyMD: "Do it."}}, nil, "", 0, 0); err != nil {
+	if err := e.st.ApplySpecs(ctx, 1, run, writer.ActorID, m, []store.Spec{{Title: title, BodyMD: "Do it.", TestMD: test}}, nil, "", 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	specs, _ := e.st.ModuleSpecs(ctx, 1, key)

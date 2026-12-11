@@ -43,9 +43,11 @@ func (d *Deployer) local(ctx context.Context, t store.DeployTarget, commit, ver 
 			return err
 		}
 	}
-	// The agent checkout has the commit under origin/<branch>; tags make
-	// builds that read their version from Git see release tags.
-	if _, err := git(ctx, src, "fetch", "--quiet", "--tags", "--force", t.LocalPath, "+refs/remotes/origin/*:refs/remotes/origin/*"); err != nil {
+	// The agent checkout has the commit under origin/<branch>, or for a
+	// job not merged yet on its branch; tags make builds that read their
+	// version from Git see release tags.
+	if _, err := git(ctx, src, "fetch", "--quiet", "--tags", "--force", t.LocalPath,
+		"+refs/remotes/origin/*:refs/remotes/origin/*", "+refs/heads/*:refs/remotes/checkout/*"); err != nil {
 		return err
 	}
 	if _, err := git(ctx, src, "checkout", "--quiet", "--force", "--detach", commit); err != nil {

@@ -97,7 +97,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"mul":  func(a, b any) float64 { return num(a) * num(b) },
 		"half": func(a any) float64 { return num(a) / 2 },
 	}
-	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases"} {
+	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/"+page+".html")
 		if err != nil {
@@ -149,6 +149,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /projects/{id}/deploy/{env}", s.saveDeployTarget)
 	mux.HandleFunc("POST /projects/{id}/deploy/{env}/run", s.deployNow)
 	mux.HandleFunc("GET /projects/{id}/deployments/{dep}", s.deploymentPage)
+	mux.HandleFunc("GET /projects/{id}/testing", s.testingPage)
+	mux.HandleFunc("GET /projects/{id}/testing/{job}", s.testingJobPage)
+	mux.HandleFunc("POST /projects/{id}/testing/{job}", s.testingAction)
 	mux.HandleFunc("GET /projects/{id}/releases", s.releasesPage)
 	mux.HandleFunc("POST /projects/{id}/releases", s.createRelease)
 	mux.HandleFunc("POST /projects/{id}/releases/{rel}/retry", s.retryRelease)
@@ -425,6 +428,8 @@ func pageTab(page string, data map[string]any) string {
 		return "work"
 	case "job":
 		return "jobs"
+	case "testing_job":
+		return "testing"
 	case "item", "items":
 		if k, ok := data["Kind"].(store.ItemKind); ok {
 			return k.Key

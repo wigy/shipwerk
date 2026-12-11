@@ -402,3 +402,20 @@ form.inline { display:inline; }
 .deploy-form .wide { grid-column:1 / -1; }
 .deploy-form fieldset.kind label { white-space:nowrap; flex-direction:row; }
 .deploy-form fieldset.kind input { width:auto; margin:0; }
+
+/* Testing */
+.pill-test-ready, .pill-tested-passed { background:var(--green-bg); color:var(--green); }
+.pill-test-deploying, .pill-test-agent { background:var(--blue-bg); color:var(--blue); }
+.pill-test-deploy { background:var(--amber-bg); color:var(--amber); }
+.pill-test-failed, .pill-tested-failed { background:var(--red-bg); color:var(--red); }
+.pill-test-queued { background:var(--gray-bg); color:#475467; }
+.testing-list li.test-ready { border-left:3px solid var(--green); }
+.testing-list li.test-deploy { border-left:3px solid var(--amber); }
+.card.test-steps { border:1px solid var(--amber-line); background:linear-gradient(var(--amber-bg), var(--surface) 7rem); box-shadow:0 0 0 3px var(--amber-bg), var(--shadow); }
+.card.test-steps h2::before { content:"▶ "; color:var(--amber); }
+.card.test-steps .md { font-size:1rem; }
+.server-state { display:flex; gap:.5rem; align-items:baseline; flex-wrap:wrap; }
+.test-actions textarea { width:100%; }
+.pre-wrap { white-space:pre-wrap; }
+.clamp { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-wrap; }
+p.ok[role=status] { background:var(--green-bg); border:1px solid var(--green); padding:.55rem .8rem; border-radius:var(--radius-sm); }

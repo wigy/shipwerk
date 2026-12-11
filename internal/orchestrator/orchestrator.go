@@ -2,7 +2,7 @@
 // deterministic Go rather than as an agent. A job implements one approved
 // spec and moves through stages:
 //
-//	implement → review → publish → ci → merge → done
+//	implement → review → publish → ci → qa → merge → done
 //
 // Each stage is a handler that does one step and returns an outcome:
 // advance to the next stage, go back to an earlier one (with feedback for
@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,6 +59,9 @@ type Orchestrator struct {
 	runs  *runctl.Controller
 	// GitHub opens pull requests, reads CI and merges.
 	GitHub github.Client
+	// QA deploys heads for testing and runs the QA agent (nil: the qa
+	// stage waits for a person).
+	QA QA
 	// WorktreeRoot holds the job worktrees: <root>/p<project>-<repo>/job-<id>.
 	WorktreeRoot string
 	// Claude is the Claude Code CLI binary.
@@ -242,6 +246,8 @@ func (o *Orchestrator) handler(stage string) func(context.Context, *step) outcom
 		return o.publish
 	case store.StageCI:
 		return o.ci
+	case store.StageQA:
+		return o.qa
 	case store.StageMerge:
 		return o.merge
 	}
@@ -326,6 +332,10 @@ const (
 	ActConfirmPublish = "confirm_publish" // push and open the pull request
 	ActSkipCI         = "skip_ci"         // continue without CI
 	ActConfirmMerge   = "confirm_merge"   // merge the pull request
+	ActDeployTest     = "deploy_test"     // deploy the head to the test server
+	ActAcceptTest     = "accept_test"     // a person tested the deployed head: it works
+	ActDeclineTest    = "decline_test"    // it doesn't: back to the coding agent with a comment
+	ActSkipTest       = "skip_test"       // continue without testing
 )
 
 // Actions lists what a person may do with the job now, besides Cancel.
@@ -345,11 +355,21 @@ func Actions(j store.Job, hasReview bool) []string {
 			}
 		case store.StageCI:
 			out = append(out, ActSkipCI)
+		case store.StageQA:
+			out = append(out, ActDeployTest)
+			if j.QADeployment != 0 {
+				out = append(out, ActAcceptTest, ActDeclineTest)
+			}
+			out = append(out, ActSkipTest)
 		case store.StageMerge:
 			if j.MergeConfirmedHead != j.HeadCommit {
 				out = append(out, ActConfirmMerge)
 			}
 		}
+	}
+	if j.Status == store.JobQueued && j.Stage == store.StageQA && j.QADeployHead != j.HeadCommit {
+		// Waiting for its turn on the test server: a person may take it.
+		out = append(out, ActDeployTest)
 	}
 	if j.CanRetry() {
 		out = append(out, ActRetry)
@@ -380,6 +400,13 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 	switch action {
 	case ActRetry:
 		msg = "Retry."
+		if j.Stage == store.StageQA {
+			f["qa_run"] = nil // the QA agent tests again
+			if dep, err := o.store.Deployment(ctx, projectID, j.QADeployment); err == nil && dep.Status == store.DeployFailed {
+				f["qa_deploy_head"], f["qa_deployment"] = j.HeadCommit, nil
+				msg = "Retry: deploy again."
+			}
+		}
 		if j.Stage == store.StageCI {
 			f["ci_since"] = isoTime(o.Now()) // wait for CI afresh
 			if j.FixAttempts >= j.FixLimit {
@@ -414,8 +441,49 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 		f["publish_confirmed"] = 1
 		msg = "Confirmed: push the branch and open a pull request."
 	case ActSkipCI:
-		stage, f["ci_head"], f["ci_status"] = store.StageMerge, j.HeadCommit, "skipped"
+		stage, f["ci_head"], f["ci_status"] = store.StageQA, j.HeadCommit, "skipped"
 		msg = "Continue without CI."
+	case ActDeployTest:
+		f["qa_deploy_head"], f["qa_deployment"], f["qa_run"] = j.HeadCommit, nil, nil
+		msg = "Deploy " + short(j.HeadCommit) + " for testing."
+	case ActAcceptTest, ActDeclineTest:
+		dep, err := o.store.Deployment(ctx, projectID, j.QADeployment)
+		if err != nil {
+			return err
+		}
+		if action == ActAcceptTest {
+			latest, err := o.store.LatestDeployment(ctx, projectID, dep.Env)
+			if err != nil {
+				return err
+			}
+			if dep.Commit != j.HeadCommit || dep.Status != store.DeployDone || latest.ID != dep.ID {
+				return store.ValidationError("the test server doesn't run this change now: deploy it, test it, then accept it")
+			}
+			stage, f["tested_head"], f["test_status"] = store.StageMerge, j.HeadCommit, store.TestPassed
+			msg = "Tested " + short(j.HeadCommit) + ": accepted."
+		} else {
+			if strings.TrimSpace(note) == "" {
+				return store.ValidationError("say what failed, for the coding agent")
+			}
+			if err := o.store.AddFeedback(ctx, j.ID, "qa", declineFeedback(j, dep, note)); err != nil {
+				return err
+			}
+			stage, msg = store.StageImplement, "Tested "+short(j.HeadCommit)+": declined."
+			f["qa_deployment"] = nil
+		}
+		if note != "" {
+			msg += " " + strings.TrimSpace(note)
+		}
+		if err := o.store.AddJobTest(ctx, store.JobTest{JobID: j.ID, Head: j.HeadCommit, Passed: action == ActAcceptTest,
+			Comment: strings.TrimSpace(note), DeploymentID: dep.ID}, actorID); err != nil {
+			return err
+		}
+	case ActSkipTest:
+		stage, f["tested_head"], f["test_status"] = store.StageMerge, j.HeadCommit, store.TestSkipped
+		msg = "Continue without testing."
+		if note != "" {
+			msg += " Note: " + note
+		}
 	case ActConfirmMerge:
 		f["merge_confirmed_head"] = j.HeadCommit
 		msg = "Confirmed the merge."

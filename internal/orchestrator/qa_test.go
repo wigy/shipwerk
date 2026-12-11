@@ -1,0 +1,240 @@
+package orchestrator
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/wigy/shipwerk/internal/checkpoint"
+	"github.com/wigy/shipwerk/internal/store"
+)
+
+// fakeQA deploys at once and answers QA agent runs from a queue of
+// replies ("PASS …" or "FAIL …").
+type fakeQA struct {
+	st      *store.Store
+	mu      sync.Mutex
+	replies []string
+	deploys int
+	fail    bool // deployments fail
+}
+
+func (f *fakeQA) DeployJob(ctx context.Context, j store.Job, env string, actorID int64) (int64, error) {
+	f.mu.Lock()
+	f.deploys++
+	f.mu.Unlock()
+	id, err := f.st.StartDeployment(ctx, store.Deployment{ProjectID: j.ProjectID, Env: env, JobID: j.ID,
+		Repository: "shipwerk", Commit: j.HeadCommit, Host: "this machine", URL: "http://127.0.0.1:8081"}, actorID)
+	if err != nil {
+		return 0, err
+	}
+	msg := ""
+	if f.fail {
+		msg = "build failed"
+	}
+	return id, f.st.FinishDeployment(ctx, id, msg)
+}
+
+func (f *fakeQA) TestJob(ctx context.Context, j store.Job, dep store.Deployment, actorID int64) (int64, error) {
+	agent, err := f.st.Agent(ctx, "tester")
+	if err != nil {
+		return 0, err
+	}
+	id, err := f.st.StartRun(ctx, j.ProjectID, agent, 0, actorID, "test "+j.SpecTitle)
+	if err != nil {
+		return 0, err
+	}
+	f.mu.Lock()
+	reply := "PASS all good"
+	if len(f.replies) > 0 {
+		reply, f.replies = f.replies[0], f.replies[1:]
+	}
+	f.mu.Unlock()
+	return id, f.st.CompleteRun(ctx, id, reply, 1, 1)
+}
+
+func (f *fakeQA) Report(j store.Job, reply string) (bool, string, error) {
+	return strings.HasPrefix(reply, "PASS"), strings.TrimSpace(reply[4:]), nil
+}
+
+// qaSetup is a pipeline with a QA server and the given testing mode.
+func qaSetup(t *testing.T, mode string) (env, *fakeQA) {
+	t.Helper()
+	e := setup(t)
+	e.setCheckpoint(t, "merge_pr", checkpoint.Auto)
+	e.overrideCheckpoint(t, "manual_testing", mode)
+	q := &fakeQA{st: e.st}
+	e.o.QA = q
+	if err := e.st.SetDeployTarget(context.Background(), store.DeployTarget{ProjectID: 1, Env: store.EnvQA, Kind: store.TargetLocal,
+		RepositoryID: 1, Dir: filepath.Join(e.dir, "qa"), StartCmd: "./app", URL: "http://127.0.0.1:8081"}, e.wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	return e, q
+}
+
+// toQA carries a new job of a tested spec to the qa stage.
+func (e env) toQA(t *testing.T, key string) int64 {
+	t.Helper()
+	sp := e.testedSpec(t, key, "Rename "+key, "1. Open the page.\n2. Rename it.")
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	id := e.createJob(t, sp)
+	e.settle(t, id, time.Minute)
+	e.passCI(t, id)
+	j := e.settle(t, id, time.Minute)
+	if j.Stage != store.StageQA {
+		t.Fatalf("not in QA: %s %s %s\n%s", j.Stage, j.Status, j.Reason, e.events(id))
+	}
+	return id
+}
+
+func hasAction(j store.Job, a string) bool {
+	for _, x := range Actions(j, false) {
+		if x == a {
+			return true
+		}
+	}
+	return false
+}
+
+func TestHumanTesting(t *testing.T) {
+	ctx := context.Background()
+	e, q := qaSetup(t, checkpoint.TestHuman)
+	e.overrideCheckpoint(t, "deploy_qa", checkpoint.Human)
+	id := e.toQA(t, "store")
+	j := e.job(t, id)
+	// A person deploys first.
+	if j.Status != store.JobWaiting || !strings.Contains(j.Reason, "deploy") || j.SpecTest == "" ||
+		!hasAction(j, ActDeployTest) || hasAction(j, ActAcceptTest) {
+		t.Fatalf("%s %s %q %v", j.Status, j.Stage, j.Reason, Actions(j, false))
+	}
+	e.act(t, id, ActDeployTest, "")
+	j = e.settle(t, id, time.Minute)
+	if j.Status != store.JobWaiting || j.QADeployment == 0 || !strings.Contains(j.Reason, "accept it or decline it") {
+		t.Fatalf("after deploy: %s %q", j.Status, j.Reason)
+	}
+	if err := e.o.Act(ctx, 1, id, e.wigy.ID, ActDeclineTest, ""); err == nil {
+		t.Error("declined without a comment")
+	}
+	e.act(t, id, ActDeclineTest, "Step 2: the new name isn't saved.")
+	fb, _ := e.st.JobFeedback(ctx, id, true)
+	if len(fb) != 1 || fb[0].Source != "qa" || !strings.Contains(fb[0].Body, "isn't saved") || !strings.Contains(fb[0].Body, "2. Rename it.") {
+		t.Fatalf("feedback %+v", fb)
+	}
+	// Back through implement, review and CI; the new head needs deploying.
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	j = e.settle(t, id, time.Minute)
+	e.passCI(t, id)
+	j = e.settle(t, id, time.Minute)
+	if j.Stage != store.StageQA || j.Status != store.JobWaiting || hasAction(j, ActAcceptTest) {
+		t.Fatalf("second round: %s %s %q dep %d", j.Stage, j.Status, j.Reason, j.QADeployment)
+	}
+	e.act(t, id, ActDeployTest, "")
+	e.settle(t, id, time.Minute)
+	e.act(t, id, ActAcceptTest, "Works now.")
+	j = e.settle(t, id, time.Minute)
+	if j.Status != store.JobDone || j.TestStatus != store.TestPassed || !j.Tested() || q.deploys != 2 {
+		t.Fatalf("after accept: %s %s %q deploys %d\n%s", j.Status, j.TestStatus, j.Reason, q.deploys, e.events(id))
+	}
+	tests, _ := e.st.JobTests(ctx, id)
+	if len(tests) != 2 || tests[0].Passed || !tests[1].Passed || tests[1].Comment != "Works now." || tests[1].Actor != "wigy" {
+		t.Fatalf("tests %+v", tests)
+	}
+	if n, _ := e.st.TestingJobs(ctx, 1); len(n) != 0 {
+		t.Error("a merged job still waits for testing")
+	}
+}
+
+func TestAgentTesting(t *testing.T) {
+	ctx := context.Background()
+	e, q := qaSetup(t, checkpoint.TestAgent)
+	e.overrideCheckpoint(t, "deploy_qa", checkpoint.Auto)
+	q.replies = []string{"FAIL step 2 shows an error", "PASS renamed fine"}
+	sp := e.testedSpec(t, "store", "Rename", "1. Rename it.")
+	e.agentModes(t, "coder", "commit", "commit")
+	e.agentModes(t, "reviewer", "approve", "approve")
+	id := e.createJob(t, sp)
+	e.settle(t, id, time.Minute)
+	e.passCI(t, id)
+	j := e.settle(t, id, time.Minute) // deploys, tests, fails, back to implement … to CI
+	if j.Stage != store.StageCI || j.QARounds != 1 {
+		t.Fatalf("after the failure: %s %s %q rounds %d\n%s", j.Stage, j.Status, j.Reason, j.QARounds, e.events(id))
+	}
+	if !strings.Contains(e.prompt("coder"), "step 2 shows an error") {
+		t.Error("the coding agent didn't get the QA agent's findings")
+	}
+	e.passCI(t, id)
+	j = e.settle(t, id, time.Minute)
+	if j.Status != store.JobDone || j.TestStatus != store.TestPassed || q.deploys != 2 {
+		t.Fatalf("%s %q deploys %d\n%s", j.Status, j.Reason, q.deploys, e.events(id))
+	}
+	if ev := e.events(id); !strings.Contains(ev, "qa/back/tester") || !strings.Contains(ev, "qa/advance/tester") {
+		t.Errorf("events:\n%s", ev)
+	}
+	tests, _ := e.st.JobTests(ctx, id)
+	if len(tests) != 2 || tests[0].Passed || tests[0].RunID == 0 || tests[1].Comment != "renamed fine" {
+		t.Fatalf("tests %+v", tests)
+	}
+}
+
+func TestQAServerHeldByAnotherJob(t *testing.T) {
+	e, q := qaSetup(t, checkpoint.TestHuman)
+	e.overrideCheckpoint(t, "deploy_qa", checkpoint.Auto)
+	a := e.toQA(t, "store")
+	if j := e.settle(t, a, time.Minute); j.Status != store.JobWaiting || j.QADeployment == 0 {
+		t.Fatalf("a: %s %q", j.Status, j.Reason)
+	}
+	b := e.toQA(t, "web")
+	jb := e.settle(t, b, 0)
+	if jb.Status != store.JobQueued || !strings.Contains(jb.Reason, "Waiting for job") || q.deploys != 1 {
+		t.Fatalf("b: %s %q deploys %d", jb.Status, jb.Reason, q.deploys)
+	}
+	// b may still be deployed on purpose; then a's tester can't accept.
+	e.act(t, b, ActDeployTest, "")
+	e.settle(t, b, time.Minute)
+	if err := e.o.Act(context.Background(), 1, a, e.wigy.ID, ActAcceptTest, ""); err == nil || !strings.Contains(err.Error(), "doesn't run this change") {
+		t.Fatalf("accepted a change the server no longer runs: %v", err)
+	}
+	e.act(t, b, ActAcceptTest, "")
+	if j := e.settle(t, b, time.Minute); j.Status != store.JobDone {
+		t.Fatalf("b: %s %q", j.Status, j.Reason)
+	}
+}
+
+func TestTestingSkipped(t *testing.T) {
+	e, q := qaSetup(t, checkpoint.TestNone)
+	sp := e.testedSpec(t, "store", "Rename", "1. Rename it.")
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	id := e.createJob(t, sp)
+	e.settle(t, id, time.Minute)
+	e.passCI(t, id)
+	j := e.settle(t, id, time.Minute)
+	if j.Status != store.JobDone || j.TestStatus != store.TestSkipped || q.deploys != 0 ||
+		!strings.Contains(e.events(id), "qa/advance/shipwerk: No testing: manual testing is off") {
+		t.Fatalf("%s %s\n%s", j.Status, j.TestStatus, e.events(id))
+	}
+}
+
+func TestDeployFailureAndSkip(t *testing.T) {
+	e, q := qaSetup(t, checkpoint.TestHuman)
+	q.fail = true
+	id := e.toQA(t, "store")
+	j := e.job(t, id)
+	if j.Status != store.JobWaiting || !strings.Contains(j.Reason, "failed: build failed") {
+		t.Fatalf("%s %q", j.Status, j.Reason)
+	}
+	q.fail = false
+	e.act(t, id, ActRetry, "") // deploys again
+	if j = e.settle(t, id, time.Minute); q.deploys != 2 || !strings.Contains(j.Reason, "accept it") {
+		t.Fatalf("after retry: %q deploys %d", j.Reason, q.deploys)
+	}
+	e.act(t, id, ActSkipTest, "")
+	if j = e.settle(t, id, time.Minute); j.Status != store.JobDone || j.TestStatus != store.TestSkipped {
+		t.Fatalf("after skip: %s %s", j.Status, j.TestStatus)
+	}
+}

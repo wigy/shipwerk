@@ -25,12 +25,13 @@ const (
 	StageReview    = "review"    // the review agent checks the change against the spec
 	StagePublish   = "publish"   // push the branch and open a pull request
 	StageCI        = "ci"        // wait for the pull request's checks
+	StageQA        = "qa"        // deploy the head to the test server and test it
 	StageMerge     = "merge"     // merge the pull request
 	StageDone      = "done"
 )
 
 // JobStages lists the stages in order.
-var JobStages = []string{StageImplement, StageReview, StagePublish, StageCI, StageMerge, StageDone}
+var JobStages = []string{StageImplement, StageReview, StagePublish, StageCI, StageQA, StageMerge, StageDone}
 
 // NextStage is the stage after s.
 func NextStage(s string) string {
@@ -53,6 +54,7 @@ type Job struct {
 	SpecID             int64
 	SpecTitle          string // snapshot taken when the job was created
 	SpecBody           string
+	SpecTest           string // the spec's manual testing section, also a snapshot
 	ModuleKey          string
 	RepositoryID       int64
 	RepoName           string
@@ -84,6 +86,12 @@ type Job struct {
 	CISince            string
 	FixAttempts        int
 	FixLimit           int
+	QADeployment       int64  // the deployment of the head being tested
+	QADeployHead       string // head a person asked to deploy for testing
+	QARun              int64  // the QA agent's run on the head
+	QARounds           int    // QA agent failures that sent the work back
+	TestedHead         string // head the testing accepted
+	TestStatus         string // TestPassed or TestSkipped
 	MergeConfirmedHead string
 	MergeCommit        string
 	CreatedByID        int64
@@ -92,6 +100,15 @@ type Job struct {
 	StartedAt          string
 	FinishedAt         string
 }
+
+// Test statuses of a job's tested head.
+const (
+	TestPassed  = "passed"  // a person or the QA agent tested it
+	TestSkipped = "skipped" // no testing: turned off, nothing to test, or a person skipped it
+)
+
+// Tested reports whether the job's current head passed or skipped testing.
+func (j Job) Tested() bool { return j.HeadCommit != "" && j.TestedHead == j.HeadCommit }
 
 // Active reports whether the job is queued, running or waiting.
 func (j Job) Active() bool {
@@ -103,11 +120,12 @@ func (j Job) CanRetry() bool {
 	return (j.Status == JobWaiting || j.Status == JobFailed || j.Status == JobCancelled) && j.Stage != StageDone
 }
 
-const jobColumns = `j.id, j.project_id, j.spec_id, j.spec_title, j.spec_body, j.module_key, COALESCE(j.repository_id, 0),
+const jobColumns = `j.id, j.project_id, j.spec_id, j.spec_title, j.spec_body, j.spec_test, j.module_key, COALESCE(j.repository_id, 0),
 	COALESCE(r.name, ''), COALESCE(j.run_id, 0), j.status, j.stage, j.reason, COALESCE(j.next_check_at, ''), j.attempts,
 	j.branch, j.worktree, j.base_commit, j.head_commit, j.commits, j.diffstat, j.summary, j.log, j.error, j.cost_usd,
 	j.review_rounds, j.reviewed_head, j.publish_confirmed, j.pr_number, j.pr_url, j.pr_state,
 	j.ci_head, j.ci_status, j.ci_details, COALESCE(j.ci_since, ''), j.fix_attempts, j.fix_limit,
+	COALESCE(j.qa_deployment, 0), j.qa_deploy_head, COALESCE(j.qa_run, 0), j.qa_rounds, j.tested_head, j.test_status,
 	j.merge_confirmed_head, j.merge_commit,
 	j.created_by, a.name, j.created_at, COALESCE(j.started_at, ''), COALESCE(j.finished_at, '')
 	FROM jobs j JOIN actors a ON a.id = j.created_by
@@ -122,11 +140,12 @@ func (s *Store) queryJobs(ctx context.Context, where string, args ...any) ([]Job
 	var out []Job
 	for rows.Next() {
 		var j Job
-		if err := rows.Scan(&j.ID, &j.ProjectID, &j.SpecID, &j.SpecTitle, &j.SpecBody, &j.ModuleKey, &j.RepositoryID,
+		if err := rows.Scan(&j.ID, &j.ProjectID, &j.SpecID, &j.SpecTitle, &j.SpecBody, &j.SpecTest, &j.ModuleKey, &j.RepositoryID,
 			&j.RepoName, &j.RunID, &j.Status, &j.Stage, &j.Reason, &j.NextCheckAt, &j.Attempts,
 			&j.Branch, &j.Worktree, &j.BaseCommit, &j.HeadCommit, &j.Commits, &j.Diffstat, &j.Summary, &j.Log, &j.Error, &j.CostUSD,
 			&j.ReviewRounds, &j.ReviewedHead, &j.PublishConfirmed, &j.PRNumber, &j.PRURL, &j.PRState,
 			&j.CIHead, &j.CIStatus, &j.CIDetails, &j.CISince, &j.FixAttempts, &j.FixLimit,
+			&j.QADeployment, &j.QADeployHead, &j.QARun, &j.QARounds, &j.TestedHead, &j.TestStatus,
 			&j.MergeConfirmedHead, &j.MergeCommit,
 			&j.CreatedByID, &j.CreatedBy, &j.CreatedAt, &j.StartedAt, &j.FinishedAt); err != nil {
 			return nil, err
@@ -145,9 +164,9 @@ func (s *Store) CreateJob(ctx context.Context, projectID, specID, repoID, actorI
 		return 0, err
 	}
 	defer tx.Rollback()
-	var status, moduleKey, title, body, implemented string
-	if err := tx.QueryRowContext(ctx, `SELECT status, module_key, title, body_md, COALESCE(implemented_at, '') FROM specs WHERE id = ? AND project_id = ?`,
-		specID, projectID).Scan(&status, &moduleKey, &title, &body, &implemented); err != nil {
+	var status, moduleKey, title, body, test, implemented string
+	if err := tx.QueryRowContext(ctx, `SELECT status, module_key, title, body_md, test_md, COALESCE(implemented_at, '') FROM specs WHERE id = ? AND project_id = ?`,
+		specID, projectID).Scan(&status, &moduleKey, &title, &body, &test, &implemented); err != nil {
 		return 0, notFound(err)
 	}
 	if status != SpecApproved {
@@ -167,8 +186,8 @@ func (s *Store) CreateJob(ctx context.Context, projectID, specID, repoID, actorI
 	if err := moduleFree(ctx, tx, projectID, moduleKey, 0); err != nil {
 		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO jobs (project_id, spec_id, module_key, repository_id, created_by, spec_title, spec_body)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, projectID, specID, moduleKey, repoID, actorID, title, body)
+	res, err := tx.ExecContext(ctx, `INSERT INTO jobs (project_id, spec_id, module_key, repository_id, created_by, spec_title, spec_body, spec_test)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, projectID, specID, moduleKey, repoID, actorID, title, body, test)
 	if err != nil {
 		return 0, err
 	}
@@ -316,7 +335,8 @@ var jobFields = map[string]bool{"run_id": true, "branch": true, "worktree": true
 	"head_commit": true, "commits": true, "diffstat": true, "summary": true, "review_rounds": true,
 	"reviewed_head": true, "publish_confirmed": true, "pr_number": true, "pr_url": true, "pr_state": true,
 	"ci_head": true, "ci_status": true, "ci_details": true, "ci_since": true, "fix_attempts": true,
-	"fix_limit": true, "merge_confirmed_head": true, "merge_commit": true, "reason": true}
+	"fix_limit": true, "merge_confirmed_head": true, "merge_commit": true, "reason": true,
+	"qa_deployment": true, "qa_deploy_head": true, "qa_run": true, "qa_rounds": true, "tested_head": true, "test_status": true}
 
 // JobFields are column values for UpdateJob.
 type JobFields map[string]any
@@ -385,7 +405,7 @@ func (s *Store) CancelJob(ctx context.Context, projectID, id, actorID int64) (bo
 }
 
 // ResumeJob queues a waiting, failed or cancelled job again, in stage (empty:
-// its current stage), after setting fields. It refuses if another job of the
+// its current stage), after setting fields. A queued job becomes due now. It refuses if another job of the
 // module became active meanwhile. message is recorded as an action of
 // actorID.
 func (s *Store) ResumeJob(ctx context.Context, projectID, id, actorID int64, stage string, f JobFields, message string) error {
@@ -399,8 +419,8 @@ func (s *Store) ResumeJob(ctx context.Context, projectID, id, actorID int64, sta
 		projectID, id).Scan(&status, &cur, &moduleKey); err != nil {
 		return notFound(err)
 	}
-	if status != JobWaiting && status != JobFailed && status != JobCancelled {
-		return ValidationError("only a waiting, failed or cancelled job can be resumed")
+	if status != JobQueued && status != JobWaiting && status != JobFailed && status != JobCancelled {
+		return ValidationError("a running or finished job can't be resumed")
 	}
 	if stage == "" {
 		stage = cur

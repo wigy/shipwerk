@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,12 +47,27 @@ func System(agentPrompt string) string {
 
 // Prompt describes the item, where it runs and how to test each spec.
 func Prompt(w store.WorkItem, dep store.Deployment, specs []store.Spec) string {
-	var b strings.Builder
 	kind := "Feature"
 	if w.Type == store.WorkBug {
 		kind = "Bug fix"
 	}
-	fmt.Fprintf(&b, "# %s: %s\n\n%s\n", kind, w.Title, strings.TrimSpace(w.DescriptionMD))
+	return prompt(kind+": "+w.Title, w.DescriptionMD, dep, specs)
+}
+
+// JobPrompt describes one job's change, deployed before it is merged.
+func JobPrompt(j store.Job, dep store.Deployment) string {
+	return prompt("Change: "+j.SpecTitle, "A pull request implementing the spec below, deployed for testing before it is merged.",
+		dep, []store.Spec{JobSpec(j)})
+}
+
+// JobSpec is the spec a job carries, from its snapshot.
+func JobSpec(j store.Job) store.Spec {
+	return store.Spec{ID: j.SpecID, ProjectID: j.ProjectID, Title: j.SpecTitle, BodyMD: j.SpecBody, TestMD: j.SpecTest}
+}
+
+func prompt(heading, description string, dep store.Deployment, specs []store.Spec) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n\n%s\n", heading, strings.TrimSpace(description))
 	fmt.Fprintf(&b, "\n# Server\n\n%s, commit %s", store.EnvLabel(dep.Env), dep.Commit)
 	if dep.URL != "" {
 		fmt.Fprintf(&b, ", at %s. Test only there.\n", dep.URL)
@@ -163,12 +179,21 @@ type Tester struct {
 // returns the agent run id. Busy and stopped agents are refused as by
 // runctl.
 func (t *Tester) Test(ctx context.Context, w store.WorkItem, dep store.Deployment, specs []store.Spec, actorID int64) (int64, error) {
+	return t.start(ctx, w.ProjectID, "item "+strconv.FormatInt(w.ID, 10), Prompt(w, dep, specs), specs, actorID)
+}
+
+// TestJob starts the QA agent on a job's spec as deployed by dep and
+// returns the agent run id.
+func (t *Tester) TestJob(ctx context.Context, j store.Job, dep store.Deployment, actorID int64) (int64, error) {
+	return t.start(ctx, j.ProjectID, "job "+strconv.FormatInt(j.ID, 10), JobPrompt(j, dep), []store.Spec{JobSpec(j)}, actorID)
+}
+
+func (t *Tester) start(ctx context.Context, projectID int64, what, prompt string, specs []store.Spec, actorID int64) (int64, error) {
 	agent, err := t.Store.Agent(ctx, AgentKey)
 	if err != nil {
 		return 0, err
 	}
-	prompt := Prompt(w, dep, specs)
-	run, err := t.Runs.Begin(context.Background(), w.ProjectID, agent, 0, actorID, prompt)
+	run, err := t.Runs.Begin(context.Background(), projectID, agent, 0, actorID, prompt)
 	if err != nil {
 		return 0, err
 	}
@@ -181,7 +206,7 @@ func (t *Tester) Test(ctx context.Context, w store.WorkItem, dep store.Deploymen
 		ctx, cancel := context.WithTimeout(run.Context, timeout)
 		defer cancel()
 		if err := t.run(ctx, agent, run.ID, prompt, specs); err != nil {
-			log.Printf("QA run %d (item %d): %v", run.ID, w.ID, err)
+			log.Printf("QA run %d (%s): %v", run.ID, what, err)
 		}
 	}()
 	return run.ID, nil

@@ -1,0 +1,46 @@
+{{define "title"}}Testing · {{.Project.Name}} · Shipwerk{{end}}
+{{define "head"}}{{if .Active}}<meta http-equiv="refresh" content="5">{{end}}{{end}}
+{{define "content"}}{{$id := .Project.ID}}
+<div class="page-head">
+  <h1>Testing</h1>
+  <p class="lead">After CI passes, each change is deployed to the test server and tested by its spec's testing steps before it merges.
+    Testing is <a href="/projects/{{$id}}/settings#cp-manual_testing"><strong>{{.Testing.ModeLabel}}</strong></a>{{if .Testing.HasTarget}}, on
+    the <a href="/projects/{{$id}}/settings#deploy-{{.Testing.Target.Env}}">{{.Testing.Target.Label}}</a> server{{with .Testing.Target.URL}} at <a href="{{.}}">{{.}}</a>{{end}}{{end}}.</p>
+</div>
+{{if eq .Done "accepted"}}<p class="ok" role="status">Accepted: the change goes on to merge.</p>
+{{else if eq .Done "declined"}}<p class="ok" role="status">Declined: the change went back to the coding agent with your comment.</p>
+{{else if eq .Done "skipped"}}<p class="ok" role="status">The change goes on to merge without testing.</p>{{end}}
+{{if not .Testing.HasTarget}}<p class="warn">No server to test on. Add a QA server in the <a href="/projects/{{$id}}/settings#deployment">project settings</a>.</p>{{end}}
+{{if .Testing.HasRunning}}{{with .Testing.Running}}
+<p class="small muted">The {{$.Testing.Target.Label}} server runs <code>{{printf "%.12s" .Commit}}</code>{{with .Version}} ({{.}}){{end}}
+  <span class="pill pill-deploy-{{.Status}}">{{.Status}}</span> · <a href="/projects/{{$id}}/deployments/{{.ID}}">deployment {{.ID}}</a>{{if .JobID}} for <a href="/projects/{{$id}}/testing/{{.JobID}}">job {{.JobID}}</a>{{end}}</p>
+{{end}}{{end}}
+
+<h2>Not tested yet</h2>
+{{if .Jobs}}
+<ul class="list testing-list">
+  {{range .Jobs}}
+  <li class="test-{{.State}}">
+    <a href="/projects/{{$id}}/testing/{{.ID}}"><strong>{{.SpecTitle}}</strong></a>
+    <span class="pill pill-test-{{.State}}">{{.StateLabel}}</span>
+    <span class="muted small">· job {{.ID}} · module {{.ModuleKey}}{{if .PRURL}} · <a href="{{.PRURL}}">PR #{{.PRNumber}}</a>{{end}} · <code>{{printf "%.12s" .HeadCommit}}</code></span>
+    {{if .Reason}}<div class="{{if eq .Status "waiting"}}warn{{else}}muted{{end}} small">{{.Reason}}</div>{{end}}
+  </li>
+  {{end}}
+</ul>
+{{else}}<p class="muted">Nothing waits for testing. Changes appear here once their CI has passed.</p>{{end}}
+
+<h2>Recently tested</h2>
+{{if .Recent}}
+<ul class="list compact">
+  {{range .Recent}}
+  <li>
+    <span class="pill pill-tested-{{if .Passed}}passed{{else}}failed{{end}}">{{if .Passed}}accepted{{else}}declined{{end}}</span>
+    <a href="/projects/{{$id}}/testing/{{.JobID}}">{{.SpecTitle}}</a>
+    <span class="muted small">· <code>{{printf "%.12s" .Head}}</code> · {{.Actor}}{{if eq .ActorKind "agent"}} (agent){{end}} · {{.CreatedAt}}</span>
+    {{if .Comment}}<div class="small clamp">{{.Comment}}</div>{{end}}
+  </li>
+  {{end}}
+</ul>
+{{else}}<p class="muted">No test results yet.</p>{{end}}
+{{end}}

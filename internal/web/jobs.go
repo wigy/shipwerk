@@ -125,7 +125,7 @@ type stageView struct {
 }
 
 var stageLabels = map[string]string{store.StageImplement: "Implement", store.StageReview: "Review",
-	store.StagePublish: "Pull request", store.StageCI: "CI", store.StageMerge: "Merge", store.StageDone: "Done"}
+	store.StagePublish: "Pull request", store.StageCI: "CI", store.StageQA: "QA", store.StageMerge: "Merge", store.StageDone: "Done"}
 
 func (s *Server) renderJob(w http.ResponseWriter, r *http.Request, p store.Project, j store.Job, msg string, code int) {
 	ctx := r.Context()
