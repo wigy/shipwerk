@@ -43,8 +43,33 @@ func NextStage(s string) string {
 	return StageDone
 }
 
-// ErrModuleBusy means the spec's module already has an active job.
+// ErrModuleBusy means the spec's module already has an active job. The
+// error returned is a *ModuleBusyError naming that job; errors.Is matches it.
 var ErrModuleBusy = ValidationError("this module already has an active job (queued, running or waiting); one job per module at a time")
+
+// ModuleBusyError is ErrModuleBusy with the job that holds the module.
+type ModuleBusyError struct {
+	JobID     int64
+	SpecTitle string
+	Status    string // queued, running or waiting
+	Reason    string // why it waits, for a waiting job
+}
+
+func (e *ModuleBusyError) Error() string {
+	return fmt.Sprintf("job %d (%q) is %s in this module; one job per module at a time", e.JobID, e.SpecTitle, e.Status)
+}
+
+// Is makes errors.Is(err, ErrModuleBusy) hold.
+func (e *ModuleBusyError) Is(target error) bool { return target == ErrModuleBusy }
+
+// As lets it be shown as a ValidationError.
+func (e *ModuleBusyError) As(target any) bool {
+	if v, ok := target.(*ValidationError); ok {
+		*v = ValidationError(e.Error())
+		return true
+	}
+	return false
+}
 
 // Job is a coding agent implementing one spec, carried through review, a
 // pull request, CI and merge.
@@ -204,15 +229,17 @@ func (s *Store) CreateJob(ctx context.Context, projectID, specID, repoID, actorI
 // moduleFree fails with ErrModuleBusy if another job (not except) of the
 // module is active.
 func moduleFree(ctx context.Context, tx *sql.Tx, projectID int64, moduleKey string, except int64) error {
-	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE project_id = ? AND module_key = ? AND id != ?
-		AND status IN ('queued', 'running', 'waiting')`, projectID, moduleKey, except).Scan(&n); err != nil {
+	busy := &ModuleBusyError{}
+	err := tx.QueryRowContext(ctx, `SELECT id, spec_title, status, reason FROM jobs WHERE project_id = ? AND module_key = ? AND id != ?
+		AND status IN ('queued', 'running', 'waiting') ORDER BY id LIMIT 1`, projectID, moduleKey, except).
+		Scan(&busy.JobID, &busy.SpecTitle, &busy.Status, &busy.Reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	if n > 0 {
-		return ErrModuleBusy
-	}
-	return nil
+	return busy
 }
 
 // Job returns one job of a project.

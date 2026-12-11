@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -11,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/wigy/shipwerk/internal/llm"
+	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/planner"
 	"github.com/wigy/shipwerk/internal/specwriter"
 	"github.com/wigy/shipwerk/internal/store"
@@ -29,12 +28,7 @@ func TestSpecQuestions(t *testing.T) {
 	defer st.Close()
 	actor, _ := st.ActorByName(ctx, "wigy")
 
-	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(llm.Response{Type: "message", Role: "assistant",
-			Content: []llm.ContentBlock{{Type: "text", Text: `{"questions":[{"question":"Which format?"}]}`}}})
-	}))
-	defer model.Close()
-	srv, err := New(st, actor, Options{LocalLLM: model.Config.Handler, LocalLLMBaseURL: model.URL})
+	srv, err := New(st, actor, Options{SpecRunner: specAgent(`{"questions":[{"question":"Which format?"}]}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,4 +113,13 @@ func TestSpecQuestions(t *testing.T) {
 	if err != nil || res.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown module: %v %v", res, err)
 	}
+}
+
+// specAgent is a spec writer that always replies with reply.
+type specAgent string
+
+func (a specAgent) RunAgent(ctx context.Context, agent store.Agent, dir, system, tools, prompt string, logf func(string, ...any)) (orchestrator.AgentResult, error) {
+	var res orchestrator.AgentResult
+	res.Result = string(a)
+	return res, nil
 }

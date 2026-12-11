@@ -46,6 +46,8 @@ type Options struct {
 	LocalLLMBaseURL string
 	// Orchestrator runs coding jobs; nil disables starting them.
 	Orchestrator *orchestrator.Orchestrator
+	// SpecRunner runs the spec writer; nil means the Orchestrator.
+	SpecRunner specwriter.Runner
 	// Runs starts and stops agent runs; New makes one if nil.
 	Runs *runctl.Controller
 	// Work carries work items through their workflows; nil disables them.
@@ -85,7 +87,11 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		// Raw HTML in Markdown is escaped (goldmark's default, no WithUnsafe).
 		md: goldmark.New(goldmark.WithExtensions(extension.GFM)),
 	}
-	srv.specs = &specwriter.Launcher{Store: s, Runs: opts.Runs, Client: srv.client, Timeout: runTimeout, After: srv.autoStart}
+	runner := opts.SpecRunner
+	if runner == nil && opts.Orchestrator != nil {
+		runner = opts.Orchestrator
+	}
+	srv.specs = &specwriter.Launcher{Store: s, Runs: opts.Runs, Runner: runner, Timeout: runTimeout, After: srv.autoStart}
 	funcs := template.FuncMap{
 		"markdown": srv.renderHTML,
 		"label":    func(status string) string { return strings.ReplaceAll(status, "_", " ") },

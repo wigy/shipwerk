@@ -197,6 +197,27 @@ func (h CodingStage) followUp(ctx context.Context, run Run) error {
 	return err
 }
 
+// busyMessage says which job holds the spec's module, and what it waits for.
+func busyMessage(err error, sp store.Spec) string {
+	var busy *store.ModuleBusyError
+	if !errors.As(err, &busy) {
+		return fmt.Sprintf("Waiting for another job of module %s to finish before %q.", sp.ModuleKey, sp.Title)
+	}
+	var state string
+	switch busy.Status {
+	case store.JobWaiting:
+		state = "waits for a person"
+		if r := firstLine(busy.Reason); r != "" {
+			state += ": " + strings.TrimSuffix(r, ".")
+		}
+	case store.JobRunning:
+		state = "is running"
+	default:
+		state = "is queued"
+	}
+	return fmt.Sprintf("%q starts when job %d (%q) finishes; job %d %s.", sp.Title, busy.JobID, busy.SpecTitle, busy.JobID, state)
+}
+
 func firstLine(s string) string {
 	s = strings.TrimSpace(s)
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
@@ -245,7 +266,7 @@ func (h CodingStage) Poll(ctx context.Context, run Run, ref string) (Outcome, er
 				active, err = h.Coding.Submit(ctx, w.ProjectID, sp.ID, run.ActorID)
 				var invalid store.ValidationError
 				if errors.Is(err, store.ErrModuleBusy) {
-					return Outcome{Status: Pending, Message: fmt.Sprintf("Waiting for another job of module %s to finish before %q.", sp.ModuleKey, sp.Title)}, nil
+					return Outcome{Status: Pending, Message: busyMessage(err, sp)}, nil
 				}
 				if errors.As(err, &invalid) {
 					return Outcome{Status: Failed, Message: invalid.Error()}, nil

@@ -8,23 +8,29 @@ import (
 	"time"
 
 	"github.com/wigy/shipwerk/internal/checkpoint"
-	"github.com/wigy/shipwerk/internal/llm"
+	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
-// ProviderError means the spec writer's provider can't be used.
+// ProviderError means the spec writer can't run on this server.
 type ProviderError struct{ Err error }
 
-func (e ProviderError) Error() string { return "Spec writer provider: " + e.Err.Error() }
+func (e ProviderError) Error() string { return "Spec writer: " + e.Err.Error() }
 func (e ProviderError) Unwrap() error { return e.Err }
 
+// Runner runs a workspace agent (the orchestrator does).
+type Runner interface {
+	RunAgent(ctx context.Context, agent store.Agent, dir, system, tools, prompt string, logf func(string, ...any)) (orchestrator.AgentResult, error)
+}
+
 // Launcher starts spec runs in the background: for a module of the plan, or
-// for a work item. It gathers the project context for the prompt.
+// for a work item. It gathers the project context for the prompt and a copy
+// of the code for the agent to read.
 type Launcher struct {
 	Store  *store.Store
 	Runs   *runctl.Controller
-	Client func(provider string) (*llm.Client, error)
+	Runner Runner
 	// Timeout bounds one run, retries included; default 20 minutes.
 	Timeout time.Duration
 	// After, if set, runs after a module run stored its result (e.g. to
@@ -72,23 +78,96 @@ func (l *Launcher) context(ctx context.Context, projectID int64) (Input, error) 
 	return in, err
 }
 
-func (l *Launcher) agent(ctx context.Context) (store.Agent, *llm.Client, error) {
+func (l *Launcher) agent(ctx context.Context) (store.Agent, error) {
 	agent, err := l.Store.Agent(ctx, AgentKey)
 	if err != nil {
-		return agent, nil, err
+		return agent, err
 	}
-	client, err := l.Client(agent.Provider)
+	if l.Runner == nil {
+		return agent, ProviderError{errors.New("this server can't run workspace agents")}
+	}
+	return agent, nil
+}
+
+// start records the run and runs it in the background: the agent reads a
+// fresh copy of the code, and apply stores what it wrote.
+func (l *Launcher) start(projectID, moduleID, actorID int64, agent store.Agent, in Input,
+	apply func(ctx context.Context, runID int64, out Output, text string, inTok, outTok int) error, after func(context.Context)) (int64, error) {
+	// The copy is made in the background; the recorded prompt says so.
+	rec := in
+	rec.Code = []string{"(each repository's default branch is copied when the run starts)"}
+	run, err := l.Runs.Begin(context.Background(), projectID, agent, moduleID, actorID, Prompt(rec))
 	if err != nil {
-		return agent, nil, ProviderError{err}
+		return 0, err
 	}
-	return agent, client, nil
+	go func() {
+		defer run.End()
+		ctx, cancel := context.WithTimeout(run.Context, l.timeout())
+		defer cancel()
+		if err := l.run(ctx, agent, run.ID, in, apply); err != nil {
+			logErr(run.ID, projectID, err)
+			return
+		}
+		if after != nil {
+			after(ctx)
+		}
+	}()
+	return run.ID, nil
+}
+
+// run copies the code, runs the agent in it and applies a usable reply. An
+// unusable reply is sent back once with the reason.
+func (l *Launcher) run(ctx context.Context, agent store.Agent, runID int64, in Input,
+	apply func(ctx context.Context, runID int64, out Output, text string, inTok, outTok int) error) error {
+	bg := context.WithoutCancel(ctx)
+	code, err := snapshot(ctx, in.Repositories)
+	if err != nil {
+		return l.Store.FailRun(bg, runID, "", "copying the code: "+err.Error(), 0, 0)
+	}
+	defer code.Remove()
+	in.Code = code.Notes
+	prompt, parse := Prompt(in), Parser(in.ManualTesting)
+	var text string
+	var inTok, outTok int
+	for attempt := 0; attempt < 2; attempt++ {
+		res, err := l.Runner.RunAgent(ctx, agent, code.Dir, System(agent.SystemPrompt), Tools, prompt, func(string, ...any) {})
+		text, inTok, outTok = res.Result, inTok+res.Usage.InputTokens, outTok+res.Usage.OutputTokens
+		switch {
+		case ctx.Err() != nil:
+			return errors.Join(ctx.Err(), l.Store.FailRun(bg, runID, text, "cancelled", inTok, outTok))
+		case err != nil:
+			return errors.Join(err, l.Store.FailRun(bg, runID, text, err.Error(), inTok, outTok))
+		case res.IsError:
+			return l.Store.FailRun(bg, runID, text, "the agent reported an error: "+clip(text), inTok, outTok)
+		}
+		out, perr := parse(text)
+		if perr == nil {
+			if err := apply(ctx, runID, out, text, inTok, outTok); err != nil {
+				return errors.Join(err, l.Store.FailRun(bg, runID, text, "saving result: "+err.Error(), inTok, outTok))
+			}
+			return nil
+		}
+		prompt = Prompt(in) + "\n\n# Your previous reply\n\n" + text + "\n\nIt could not be used: " + perr.Error() +
+			". Reply again with only the JSON object described in the output format."
+		if attempt == 1 {
+			return l.Store.FailRun(bg, runID, text, "unusable reply: "+err.Error(), inTok, outTok)
+		}
+	}
+	return nil
+}
+
+func clip(s string) string {
+	if len(s) > 300 {
+		return s[:300] + "…"
+	}
+	return s
 }
 
 // Module starts the spec writer on module m and returns the run id. It
 // returns store.ErrRunActive if one runs already, and the refusals of
 // runctl (busy, stopped).
 func (l *Launcher) Module(ctx context.Context, projectID int64, m store.Module, actorID int64) (int64, error) {
-	agent, client, err := l.agent(ctx)
+	agent, err := l.agent(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -103,31 +182,21 @@ func (l *Launcher) Module(ctx context.Context, projectID int64, m store.Module, 
 	if in.Questions, err = l.Store.SourceQuestions(ctx, projectID, store.TopicSpecs, store.SourceModule, m.Key); err != nil {
 		return 0, err
 	}
-	prompt := Prompt(in)
-	run, err := l.Runs.Begin(context.Background(), projectID, agent, m.ID, actorID, prompt)
-	if err != nil {
-		return 0, err
+	apply := func(ctx context.Context, runID int64, out Output, text string, inTok, outTok int) error {
+		return l.Store.ApplySpecs(ctx, projectID, runID, agent.ActorID, m, out.Specs, out.Questions, text, inTok, outTok)
 	}
-	go func() {
-		defer run.End()
-		ctx, cancel := context.WithTimeout(run.Context, l.timeout())
-		defer cancel()
-		if err := Run(ctx, l.Store, client, agent, projectID, run.ID, m, prompt, in.ManualTesting); err != nil {
-			logErr(run.ID, projectID, err)
-			return
-		}
-		if l.After != nil {
-			l.After(ctx, projectID, m.Key)
-		}
-	}()
-	return run.ID, nil
+	var after func(context.Context)
+	if l.After != nil {
+		after = func(ctx context.Context) { l.After(ctx, projectID, m.Key) }
+	}
+	return l.start(projectID, m.ID, actorID, agent, in, apply, after)
 }
 
 // WorkItem starts the spec writer on a work item and returns the run id.
 // feedback are comments on rejected earlier specs; approveNote, if set,
 // approves the new specs with that note.
 func (l *Launcher) WorkItem(ctx context.Context, w store.WorkItem, feedback []string, approveNote string, actorID int64) (int64, error) {
-	agent, client, err := l.agent(ctx)
+	agent, err := l.agent(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -147,20 +216,10 @@ func (l *Launcher) WorkItem(ctx context.Context, w store.WorkItem, feedback []st
 	if in.Questions, err = l.Store.SourceQuestions(ctx, w.ProjectID, store.TopicSpecs, store.SourceWorkItem, strconv.FormatInt(w.ID, 10)); err != nil {
 		return 0, err
 	}
-	prompt := Prompt(in)
-	run, err := l.Runs.Begin(context.Background(), w.ProjectID, agent, w.ModuleID, actorID, prompt)
-	if err != nil {
-		return 0, err
+	apply := func(ctx context.Context, runID int64, out Output, text string, inTok, outTok int) error {
+		return l.Store.ApplyWorkItemSpecs(ctx, w, runID, agent.ActorID, out.Specs, out.Questions, approveNote, text, inTok, outTok)
 	}
-	go func() {
-		defer run.End()
-		ctx, cancel := context.WithTimeout(run.Context, l.timeout())
-		defer cancel()
-		if err := RunWorkItem(ctx, l.Store, client, agent, run.ID, w, approveNote, prompt, in.ManualTesting); err != nil {
-			logErr(run.ID, w.ProjectID, err)
-		}
-	}()
-	return run.ID, nil
+	return l.start(w.ProjectID, w.ModuleID, actorID, agent, in, apply, nil)
 }
 
 // Stop stops a spec run.

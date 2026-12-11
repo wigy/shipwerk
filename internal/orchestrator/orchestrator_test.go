@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -838,14 +839,14 @@ func TestOneJobPerModule(t *testing.T) {
 	c := e.approvedSpec(t, "web", "Three")
 	e.agentModes(t, "coder", "nothing")
 	ja := e.createJob(t, a)
-	if _, err := e.st.CreateJob(ctx, 1, b.ID, 1, e.wigy.ID); err != store.ErrModuleBusy {
+	if _, err := e.st.CreateJob(ctx, 1, b.ID, 1, e.wigy.ID); !errors.Is(err, store.ErrModuleBusy) {
 		t.Fatalf("second job of a module: %v", err)
 	}
 	if j := e.settle(t, ja, time.Minute); j.Status != store.JobWaiting {
 		t.Fatalf("job a: %s", j.Status)
 	}
 	// A waiting job still holds its module.
-	if _, err := e.st.CreateJob(ctx, 1, b.ID, 1, e.wigy.ID); err != store.ErrModuleBusy {
+	if _, err := e.st.CreateJob(ctx, 1, b.ID, 1, e.wigy.ID); !errors.Is(err, store.ErrModuleBusy) {
 		t.Fatalf("waiting job doesn't hold the module: %v", err)
 	}
 	e.createJob(t, c)
@@ -854,7 +855,7 @@ func TestOneJobPerModule(t *testing.T) {
 	}
 	e.createJob(t, b)
 	// Retrying the cancelled job is refused while b holds the module.
-	if err := e.o.Act(ctx, 1, ja, e.wigy.ID, ActRetry, ""); err != store.ErrModuleBusy {
+	if err := e.o.Act(ctx, 1, ja, e.wigy.ID, ActRetry, ""); !errors.Is(err, store.ErrModuleBusy) {
 		t.Fatalf("retry while module busy: %v", err)
 	}
 }

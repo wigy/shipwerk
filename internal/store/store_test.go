@@ -160,7 +160,7 @@ func TestAgents(t *testing.T) {
 			t.Errorf("max parallel %d accepted", n)
 		}
 	}
-	for key, kind := range map[string]string{"vision_to_plan": AgentPrompt, "module_to_specs": AgentPrompt,
+	for key, kind := range map[string]string{"vision_to_plan": AgentPrompt, "module_to_specs": AgentWorkspace,
 		"coder": AgentWorkspace, "reviewer": AgentWorkspace} {
 		g, err := s.Agent(ctx, key)
 		if err != nil || g.Kind != kind || g.MaxParallel < 1 {

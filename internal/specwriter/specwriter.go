@@ -1,21 +1,30 @@
 // Package specwriter runs the module_to_specs agent: for one module of the
-// plan it writes implementation specs, which then wait for human approval, and
-// asks questions about what it needs to know.
+// plan, or a work item, it writes implementation specs, which then wait for
+// human approval, and asks questions about what it needs to know. It runs
+// through the Claude Code CLI with read-only tools in a copy of the
+// project's code, so it specifies only what is missing.
 package specwriter
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/wigy/shipwerk/internal/agentkit"
-	"github.com/wigy/shipwerk/internal/llm"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
 const AgentKey = "module_to_specs"
+
+// Tools let the spec writer read the code and nothing else.
+const Tools = "Read,Glob,Grep"
+
+// codeGuide tells the spec writer how to use the code; it is fixed, like the
+// output contract.
+const codeGuide = `## The code
+
+The working directory holds the project's code: the default branch of each repository, as listed under "Code" in the input. Read the code the work touches before you write specs: find what already exists and specify only what is missing, in terms of the actual files, functions, routes and tables. When the request is already done, or only part of it is missing, say so in the spec's summary and specify only the missing part; when nothing is missing, ask a question instead of writing a spec. You can't change files or run commands, and the copy has no Git history.`
 
 // MaxSpecs caps how many specs one run may add.
 const MaxSpecs = 12
@@ -50,6 +59,7 @@ type Input struct {
 	Decisions     []store.Item
 	Milestones    []store.Item
 	Repositories  []store.Repository
+	Code          []string // where each repository's code is, from Code.Notes
 	Module        store.Module
 	Modules       []store.Module // the whole plan, to describe neighbours
 	Relations     []store.Relation
@@ -76,7 +86,7 @@ type Output struct {
 }
 
 func System(agentPrompt string) string {
-	return strings.TrimSpace(agentPrompt) + "\n\n" + outputContract
+	return strings.TrimSpace(agentPrompt) + "\n\n" + codeGuide + "\n\n" + outputContract
 }
 
 func label(s string) string { return strings.ReplaceAll(s, "_", " ") }
@@ -104,6 +114,12 @@ func Prompt(in Input) string {
 		for _, r := range in.Repositories {
 			fmt.Fprintf(&b, "- %s: %s (default branch %s)\n", r.Name, r.URL, r.DefaultBranch)
 		}
+	}
+	b.WriteString("\n# Code\n\n")
+	if len(in.Code) == 0 {
+		b.WriteString("No code is available: the working directory is empty. Work from the plan.\n")
+	} else {
+		b.WriteString(strings.Join(in.Code, "\n") + "\n")
 	}
 
 	m := in.Module
@@ -267,21 +283,4 @@ func parse(text string, testing bool) (Output, error) {
 		return Output{}, errors.New("reply has no specs and no questions")
 	}
 	return out, nil
-}
-
-// RunWorkItem executes one spec run for a work item; approveNote, if set,
-// approves the specs it stores.
-func RunWorkItem(ctx context.Context, st *store.Store, client *llm.Client, agent store.Agent, runID int64, w store.WorkItem, approveNote, prompt string, testing bool) error {
-	out, res, err := agentkit.CallJSON(ctx, client, agent, System(agent.SystemPrompt), prompt, Parser(testing))
-	return agentkit.Finish(ctx, st, runID, res, err, func() error {
-		return st.ApplyWorkItemSpecs(ctx, w, runID, agent.ActorID, out.Specs, out.Questions, approveNote, res.Text, res.InputTokens, res.OutputTokens)
-	})
-}
-
-// Run executes one spec run that StartRun already recorded for module m.
-func Run(ctx context.Context, st *store.Store, client *llm.Client, agent store.Agent, projectID, runID int64, m store.Module, prompt string, testing bool) error {
-	out, res, err := agentkit.CallJSON(ctx, client, agent, System(agent.SystemPrompt), prompt, Parser(testing))
-	return agentkit.Finish(ctx, st, runID, res, err, func() error {
-		return st.ApplySpecs(ctx, projectID, runID, agent.ActorID, m, out.Specs, out.Questions, res.Text, res.InputTokens, res.OutputTokens)
-	})
 }

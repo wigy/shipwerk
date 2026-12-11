@@ -2,48 +2,36 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/wigy/shipwerk/internal/llm"
+	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/specwriter"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
-// model is a fake Messages API: it replies with the next queued reply and
-// records the prompts.
+// model is a fake spec writer agent: it replies with the next queued reply
+// and records the prompts.
 type model struct {
 	mu      sync.Mutex
 	replies []string
 	prompts []string
 }
 
-func (m *model) client(t *testing.T) func(string) (*llm.Client, error) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req llm.Request
-		json.NewDecoder(r.Body).Decode(&req)
-		m.mu.Lock()
-		reply := `{"specs":[],"questions":[]}`
-		if len(m.replies) > 0 {
-			reply, m.replies = m.replies[0], m.replies[1:]
-		}
-		if len(req.Messages) > 0 {
-			m.prompts = append(m.prompts, req.Messages[0].Content)
-		}
-		m.mu.Unlock()
-		json.NewEncoder(w).Encode(llm.Response{Type: "message", Role: "assistant",
-			Content: []llm.ContentBlock{{Type: "text", Text: reply}}})
-	}))
-	t.Cleanup(srv.Close)
-	return func(string) (*llm.Client, error) { return &llm.Client{BaseURL: srv.URL}, nil }
+func (m *model) RunAgent(ctx context.Context, agent store.Agent, dir, system, tools, prompt string, logf func(string, ...any)) (orchestrator.AgentResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var res orchestrator.AgentResult
+	res.Result = `{"specs":[],"questions":[]}`
+	if len(m.replies) > 0 {
+		res.Result, m.replies = m.replies[0], m.replies[1:]
+	}
+	m.prompts = append(m.prompts, prompt)
+	return res, nil
 }
 
 func (m *model) lastPrompt() string {
@@ -61,7 +49,7 @@ func specsEnv(t *testing.T, replies ...string) (env, *model) {
 	e := setup(t)
 	m := &model{replies: replies}
 	runs := runctl.New(e.st)
-	l := &specwriter.Launcher{Store: e.st, Runs: runs, Client: m.client(t)}
+	l := &specwriter.Launcher{Store: e.st, Runs: runs, Runner: m}
 	e.svc.Register(StageSpecs, SpecsStage{Store: e.st, Writer: l})
 	return e, m
 }
@@ -173,12 +161,11 @@ func TestSpecsStageQuestionsOnly(t *testing.T) {
 
 func TestSpecsStageProviderError(t *testing.T) {
 	e := setup(t)
-	l := &specwriter.Launcher{Store: e.st, Runs: runctl.New(e.st),
-		Client: func(string) (*llm.Client, error) { return nil, errors.New("no key") }}
+	l := &specwriter.Launcher{Store: e.st, Runs: runctl.New(e.st)} // no runner
 	e.svc.Register(StageSpecs, SpecsStage{Store: e.st, Writer: l})
 	id := e.create(t, store.WorkFeature, true)
 	w := e.settle(t, id)
-	if w.State != store.WorkFailed || !strings.Contains(w.Message, "no key") {
+	if w.State != store.WorkFailed || !strings.Contains(w.Message, "can't run workspace agents") {
 		t.Fatalf("%s %q", w.State, w.Message)
 	}
 }
@@ -217,15 +204,15 @@ type fakeCoding struct {
 	mu        sync.Mutex
 	jobs      map[int64]*store.Job
 	submitted []int64 // spec ids
-	busy      bool
+	busy      error   // returned by Submit
 	cancelled []int64
 }
 
 func (f *fakeCoding) Submit(ctx context.Context, projectID, specID, actorID int64) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.busy {
-		return 0, store.ErrModuleBusy
+	if f.busy != nil {
+		return 0, f.busy
 	}
 	id, err := f.add(ctx, specID, actorID)
 	if err != nil {
@@ -354,13 +341,19 @@ func TestCodingStageClosedPR(t *testing.T) {
 
 func TestCodingStageBusyAndCancel(t *testing.T) {
 	e, c, id := codingEnv(t)
-	c.busy = true
+	c.busy = store.ErrModuleBusy
 	e.runningIn(t, id, StageCoding)
 	e.tick(1)
 	if m := e.item(t, id).Message; !strings.Contains(m, "Waiting for another job") {
 		t.Fatalf("busy: %q", m)
 	}
-	c.busy = false
+	// The job holding the module is named, with what it waits for.
+	c.busy = &store.ModuleBusyError{JobID: 6, SpecTitle: "Button", Status: store.JobWaiting, Reason: "The coding agent made no changes.\nMore."}
+	e.tick(1)
+	if m := e.item(t, id).Message; !strings.Contains(m, `job 6 ("Button") finishes; job 6 waits for a person: The coding agent made no changes.`) || strings.Contains(m, "More") {
+		t.Fatalf("busy with a waiting job: %q", m)
+	}
+	c.busy = nil
 	e.tick(1)
 	e.apply(t, id, EvCancel, "")
 	if len(c.cancelled) != 1 {

@@ -2,31 +2,21 @@ package specwriter
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/wigy/shipwerk/internal/llm"
 	"github.com/wigy/shipwerk/internal/planner"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
-func fakeModel(t *testing.T, reply string) *llm.Client {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req llm.Request
-		json.NewDecoder(r.Body).Decode(&req)
-		if !strings.Contains(req.System, `"specs"`) {
-			t.Errorf("system prompt lacks the output contract")
-		}
-		json.NewEncoder(w).Encode(llm.Response{Type: "message", Role: "assistant",
-			Content: []llm.ContentBlock{{Type: "text", Text: reply}},
-			Usage:   llm.Usage{InputTokens: 7, OutputTokens: 3}})
-	}))
-	t.Cleanup(srv.Close)
-	return &llm.Client{BaseURL: srv.URL}
+// applyReply stores a reply for module m of project 1, as a run does.
+func applyReply(ctx context.Context, st *store.Store, agent store.Agent, runID int64, m store.Module, reply string) error {
+	out, err := Parse(reply)
+	if err != nil {
+		return err
+	}
+	return st.ApplySpecs(ctx, 1, runID, agent.ActorID, m, out.Specs, out.Questions, reply, 7, 3)
 }
 
 func TestParse(t *testing.T) {
@@ -152,8 +142,7 @@ func TestRunStoresSpecsForApproval(t *testing.T) {
 		t.Fatalf("second spec run for the module: %v", err)
 	}
 
-	client := fakeModel(t, `{"specs":[{"title":"Schema","summary":"Tables","plan":"# Schema"},{"title":"API","plan":"# API"}]}`)
-	if err := Run(ctx, st, client, agent, 1, runID, m, "prompt", false); err != nil {
+	if err := applyReply(ctx, st, agent, runID, m, `{"specs":[{"title":"Schema","summary":"Tables","plan":"# Schema"},{"title":"API","plan":"# API"}]}`); err != nil {
 		t.Fatal(err)
 	}
 	specs, _ := st.ModuleSpecs(ctx, 1, "store")
@@ -173,7 +162,7 @@ func TestRunStoresSpecsForApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Run(ctx, st, fakeModel(t, `{"specs":[{"title":"Extra","plan":"p"}]}`), agent, 1, run2, m, "more", false); err != nil {
+	if err := applyReply(ctx, st, agent, run2, m, `{"specs":[{"title":"Extra","plan":"p"}]}`); err != nil {
 		t.Fatal(err)
 	}
 	if mods, _ = st.Modules(ctx, 1); mods[0].Status != "complete" {
@@ -251,7 +240,7 @@ func TestCheckpointsShapeSpecRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	runID, _ := st.StartRun(ctx, 1, agent, mods[0].ID, wigy.ID, "p")
-	if err := Run(ctx, st, fakeModel(t, `{"specs":[{"title":"A","plan":"p"}]}`), agent, 1, runID, mods[0], "p", false); err != nil {
+	if err := applyReply(ctx, st, agent, runID, mods[0], `{"specs":[{"title":"A","plan":"p"}]}`); err != nil {
 		t.Fatal(err)
 	}
 	specs, _ := st.ModuleSpecs(ctx, 1, "store")
