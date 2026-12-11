@@ -319,7 +319,7 @@ Changed files:
 // changes go back to the coding agent at most MaxReviewRounds times.
 func (o *Orchestrator) applyReview(ctx context.Context, s *step, r store.JobReview) outcome {
 	j := s.j
-	cp, err := o.store.Checkpoint(ctx, "review_verdict")
+	cp, err := o.store.ProjectCheckpoint(ctx, j.ProjectID, "review_verdict")
 	if err != nil {
 		return fail(j, err.Error())
 	}

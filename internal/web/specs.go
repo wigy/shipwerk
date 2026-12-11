@@ -331,7 +331,7 @@ func (s *Server) renderSpec(w http.ResponseWriter, r *http.Request, p store.Proj
 			usable = append(usable, repo)
 		}
 	}
-	startCoding, err := s.store.Checkpoint(ctx, "start_coding")
+	startCoding, err := s.store.ProjectCheckpoint(ctx, p.ID, "start_coding")
 	if err != nil {
 		s.fail(w, err)
 		return

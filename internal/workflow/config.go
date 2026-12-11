@@ -35,7 +35,8 @@ type ProjectWorkflow struct {
 
 // projectDefinition returns the workflow items of a type follow in a
 // project. A person's choice for the project wins; otherwise the approval
-// after specs follows the spec approval checkpoint when that is automatic
+// after specs follows the project's spec approval checkpoint when that is
+// automatic
 // (the specs are then approved without asking); otherwise the definition's
 // default applies.
 func projectDefinition(ctx context.Context, st *store.Store, projectID int64, itemType string) (Definition, []StageSetting, error) {
@@ -43,7 +44,7 @@ func projectDefinition(ctx context.Context, st *store.Store, projectID int64, it
 	if !ok {
 		return d, nil, fmt.Errorf("no workflow for %q", itemType)
 	}
-	cp, err := st.Checkpoint(ctx, "spec_approval")
+	cp, err := st.ProjectCheckpoint(ctx, projectID, "spec_approval")
 	if err != nil {
 		return d, nil, err
 	}
