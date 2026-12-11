@@ -188,6 +188,33 @@ func TestSpecApprovalCheckpointRemovesGate(t *testing.T) {
 	is(t, e.item(t, id), StageCoding, store.WorkRunning)
 }
 
+func TestProjectOverrideShapesSpecApproval(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		global, override, state string
+		approved                bool
+	}{
+		{"human", "auto", store.WorkRunning, true},
+		{"auto", "human", store.WorkApproval, false},
+	} {
+		e := setup(t, StageSpecs, StageCoding)
+		e.st.SetCheckpoint(ctx, "spec_approval", tc.global, e.wigy.ID)
+		if err := e.st.SetProjectCheckpoint(ctx, 1, "spec_approval", tc.override, e.wigy.ID); err != nil {
+			t.Fatal(err)
+		}
+		id := e.create(t, store.WorkFeature, true)
+		note, err := SpecsStage{Store: e.st}.approveNote(ctx, e.item(t, id))
+		if err != nil || (note != "") != tc.approved {
+			t.Fatalf("override %s: note %q, %v", tc.override, note, err)
+		}
+		e.h[StageSpecs].then(Outcome{Status: Succeeded})
+		e.tick(2)
+		if w := e.item(t, id); w.State != tc.state {
+			t.Fatalf("override %s: item at %s/%s", tc.override, w.Stage, w.State)
+		}
+	}
+}
+
 func TestFailRetryRejectReturn(t *testing.T) {
 	e := setup(t, StageSpecs, StageCoding)
 	id := e.create(t, store.WorkFeature, true)

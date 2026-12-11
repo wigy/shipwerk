@@ -250,6 +250,13 @@ func (e env) setCheckpoint(t *testing.T, key, mode string) {
 	}
 }
 
+func (e env) overrideCheckpoint(t *testing.T, key, mode string) {
+	t.Helper()
+	if err := e.st.SetProjectCheckpoint(context.Background(), 1, key, mode, e.wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (e env) approvedSpec(t *testing.T, key, title string) store.Spec {
 	t.Helper()
 	ctx := context.Background()
@@ -520,6 +527,32 @@ func TestHumanCheckpoints(t *testing.T) {
 	}
 	if !strings.Contains(e.events(id), "merge/action/wigy: Confirmed the merge.") {
 		t.Error("confirmation not recorded")
+	}
+}
+
+func TestProjectOverridesCheckpoints(t *testing.T) {
+	e := setup(t)
+	// The project's overrides win over opposite global modes.
+	for _, key := range []string{"review_verdict", "open_pr", "merge_pr"} {
+		e.setCheckpoint(t, key, checkpoint.Auto)
+		e.overrideCheckpoint(t, key, checkpoint.Human)
+	}
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
+	id := e.createJob(t, sp)
+	if j := e.settle(t, id, time.Minute); j.Stage != store.StageReview || j.Status != store.JobWaiting {
+		t.Fatalf("review checkpoint: %s %s", j.Stage, j.Status)
+	}
+	e.act(t, id, ActAcceptReview, "")
+	if j := e.settle(t, id, time.Minute); j.Stage != store.StagePublish || j.Status != store.JobWaiting {
+		t.Fatalf("publish checkpoint: %s %s", j.Stage, j.Status)
+	}
+	e.act(t, id, ActConfirmPublish, "")
+	e.settle(t, id, time.Minute)
+	e.passCI(t, id)
+	if j := e.settle(t, id, time.Minute); j.Stage != store.StageMerge || j.Status != store.JobWaiting || e.gh.called("merge") != 0 {
+		t.Fatalf("merge checkpoint: %s %s %s", j.Stage, j.Status, j.Reason)
 	}
 }
 

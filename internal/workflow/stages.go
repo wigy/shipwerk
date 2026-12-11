@@ -30,7 +30,7 @@ func (h SpecsStage) approveNote(ctx context.Context, w store.WorkItem) (string, 
 	if w.Type == store.WorkBug {
 		return "Approved automatically: a bug's specs need no approval in its workflow.", nil
 	}
-	cp, err := h.Store.Checkpoint(ctx, "spec_approval")
+	cp, err := h.Store.ProjectCheckpoint(ctx, w.ProjectID, "spec_approval")
 	if err != nil || !cp.IsAuto() {
 		return "", err
 	}

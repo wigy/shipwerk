@@ -216,11 +216,15 @@ func TestCheckpointsShapeSpecRun(t *testing.T) {
 	}
 	mods, _ := st.Modules(ctx, 1)
 
-	// Specs approved automatically; module status left to humans.
-	if err := st.SetCheckpoint(ctx, "spec_approval", "auto", wigy.ID); err != nil {
+	// Specs approved automatically; module status left to humans. The first
+	// comes from the project's override, over an opposite global mode.
+	if err := st.SetCheckpoint(ctx, "spec_approval", "human", wigy.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetCheckpoint(ctx, "module_in_progress", "human", wigy.ID); err != nil {
+	if err := st.SetProjectCheckpoint(ctx, 1, "spec_approval", "auto", wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProjectCheckpoint(ctx, 1, "module_in_progress", "human", wigy.ID); err != nil {
 		t.Fatal(err)
 	}
 	runID, _ := st.StartRun(ctx, 1, agent, mods[0].ID, wigy.ID, "p")
