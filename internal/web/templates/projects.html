@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="page-head"><div><h1>Projects</h1>
   <p class="lead">Each project goes from a vision through a plan and specs to merged code.</p></div>
-  <a class="button" href="/projects/new">New project</a></div>
+  <div class="actions"><a class="button" href="/projects/new">New project</a> <a class="button secondary" href="/projects/import">Import project</a></div></div>
 <div class="project-grid">
 {{range .Projects}}
   <a class="card project-card" href="/projects/{{.ID}}">
@@ -9,7 +9,7 @@
     <span><strong>{{.Name}}</strong>{{if .Description}}<span class="muted small">{{.Description}}</span>{{end}}</span>
   </a>
 {{else}}
-  <p class="empty muted">No projects yet. <a href="/projects/new">Start one</a>.</p>
+  <p class="empty muted">No projects yet. <a href="/projects/new">Start one</a>, or <a href="/projects/import">import one</a> that has code.</p>
 {{end}}
 </div>
 {{end}}

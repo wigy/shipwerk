@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/agentkit"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/planner"
 	"github.com/wigy/shipwerk/internal/runctl"
@@ -159,7 +160,7 @@ func TestLauncherReadsTheCode(t *testing.T) {
 
 // Without an agent checkout the agent is told there is no code.
 func TestSnapshotWithoutCheckout(t *testing.T) {
-	c, err := snapshot(context.Background(), []store.Repository{{Name: "app", DefaultBranch: "main"}})
+	c, err := agentkit.Snapshot(context.Background(), []store.Repository{{Name: "app", DefaultBranch: "main"}})
 	if err != nil {
 		t.Fatal(err)
 	}

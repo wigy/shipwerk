@@ -8,7 +8,28 @@
   {{else}}<li class="{{if $done}}done{{end}}">{{.Name}}</li>{{end}}{{end}}
 </ol>
 
-{{if eq .Step "name"}}
+{{if and (eq .Step "name") .Import}}
+<p class="lead">Import a project that already has code. Shipwerk clones its repository, and the import agent reads it: it finds the project's vision in its documents, or sketches one, and maps the code into modules.</p>
+{{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
+<form method="post" action="/projects/import" class="stack">
+  <label for="name">Name</label>
+  <input id="name" name="name" value="{{.Name}}" required maxlength="80" autofocus>
+  <label for="description">Description <span class="muted small">(one line, optional)</span></label>
+  <input id="description" name="description" value="{{.Description}}">
+  <label for="url">Repository URL</label>
+  <input id="url" name="url" value="{{.Draft.URL}}" required placeholder="https://github.com/org/repo" spellcheck="false">
+  <label for="default_branch">Default branch</label>
+  <input id="default_branch" name="default_branch" value="{{.Draft.DefaultBranch}}" required spellcheck="false">
+  <label for="repo_name">Repository name <span class="muted small">(optional: the last part of the URL)</span></label>
+  <input id="repo_name" name="name_repo" value="{{.Draft.Name}}" spellcheck="false" placeholder="app">
+  <label for="local_path">Agent checkout <span class="muted small">(optional: an existing clone to use; otherwise Shipwerk clones the repository)</span></label>
+  <input id="local_path" name="local_path" value="{{.Draft.LocalPath}}" placeholder="~/.local/share/shipwerk/repos/app" spellcheck="false">
+  <label for="test_cmd">Test command <span class="muted small">(optional: the import agent suggests one when the code shows it)</span></label>
+  <input id="test_cmd" name="test_cmd" value="{{.Draft.TestCmd}}" placeholder="go test ./..." spellcheck="false">
+  <div class="actions"><button type="submit">Import and analyse</button> <a href="/">Cancel</a></div>
+</form>
+
+{{else if eq .Step "name"}}
 <p class="lead">Name the project. Everything else can be set up next or later.</p>
 {{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
 <form method="post" action="/projects" class="stack">
@@ -40,6 +61,47 @@
   </form>
 </section>
 <div class="actions"><a class="button" href="{{.Next}}">{{if .Repos}}Next{{else}}Skip for now{{end}}</a></div>
+
+{{else if eq .Step "analysis"}}
+{{$a := .Analysis}}
+{{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
+{{if not $a.Run}}
+<p class="lead">The import agent hasn't read the code yet.</p>
+<form method="post" action="/projects/{{.Project.ID}}/import/runs"><button type="submit">Analyse the code</button></form>
+{{else if $a.Running}}
+<div class="card" data-poll-url="/projects/{{.Project.ID}}/planning/status">
+  <p><strong>The import agent is reading the code.</strong> It clones the repository if needed, looks for the vision and maps the modules. This takes a few minutes; the page updates when it is done.</p>
+  <p class="muted small">Started {{$a.Run.StartedAt}} by {{$a.Run.StartedBy}}.</p>
+</div>
+<div class="actions"><a class="button secondary" href="{{.Next}}">Continue meanwhile</a></div>
+{{else if ne $a.Run.Status "done"}}
+<p class="err" role="alert">The analysis {{$a.Run.Outcome}}: {{$a.Run.Error}}</p>
+<form method="post" action="/projects/{{.Project.ID}}/import/runs" class="actions"><button type="submit">Try again</button> <a href="{{.Next}}">Skip</a></form>
+{{else}}
+<p class="lead">The import agent has read the code. Check what it found: everything can be changed later.</p>
+<section class="card">
+  <h2>Vision</h2>
+  {{with $a.Result}}
+    {{if eq .VisionSource "found"}}<p>Found in the repository{{if .VisionFiles}}: {{range $i, $f := .VisionFiles}}{{if $i}}, {{end}}<code>{{$f}}</code>{{end}}{{end}}.</p>
+    {{else}}<p>The repository has no vision, so the agent <strong>sketched one from the code</strong>. Correct it: planning starts from it.</p>{{end}}
+  {{end}}
+  {{if not $a.VisionSaved}}<p class="muted small">The project's vision differs from the import's: it had one already, or it has been edited since.</p>{{end}}
+  <p><a href="/projects/{{.Project.ID}}/docs/vision">Read and edit the vision</a></p>
+</section>
+<section class="card">
+  <h2>Modules</h2>
+  <p>{{len $a.Modules}} modules: {{index $a.Counts "complete"}} complete, {{index $a.Counts "in_progress"}} in progress, {{index $a.Counts "planned"}} planned. <a href="/projects/{{.Project.ID}}/planning">See the diagram</a></p>
+  <ul class="list">{{range $a.Modules}}<li><strong>{{.Title}}</strong> <span class="pill pill-{{.Status}}">{{label .Status}}</span> <span class="muted small">{{.Summary}}</span></li>{{end}}</ul>
+</section>
+<section class="card">
+  <h2>Repositories</h2>
+  {{range .Repos}}<p><strong>{{.Name}}</strong> <span class="muted small">agent checkout <code>{{.LocalPath}}</code> · {{if .TestCmd}}tests <code>{{.TestCmd}}</code>{{else}}no test command{{end}}</span></p>{{end}}
+  <p class="muted small">Change them in <a href="/projects/{{.Project.ID}}/settings#repositories">Settings</a>.</p>
+</section>
+{{if $a.Questions}}<p>The agent asked {{$a.Questions}} question{{if ne $a.Questions 1}}s{{end}}: <a href="/projects/{{.Project.ID}}/planning/questions">answer them</a> before planning.</p>{{end}}
+<div class="actions"><a class="button" href="{{.Next}}">Next</a>
+  <form method="post" action="/projects/{{.Project.ID}}/import/runs" style="display:inline" data-confirm="Analyse the code again? The plan is replaced; a vision someone wrote is kept."><button type="submit" class="secondary">Analyse again</button></form></div>
+{{end}}
 
 {{else if eq .Step "deployment"}}
 <p class="lead">Where the project runs. A QA server is where changes are tested before they merge; production is where releases go. Both are optional.</p>

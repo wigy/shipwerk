@@ -112,7 +112,7 @@ type Relation struct {
 
 // Plan is the complete set of modules and relations an agent returns.
 type Plan struct {
-	Modules   []Module // Key, Title, Summary, BodyMD are used
+	Modules   []Module // Key, Title, Summary, BodyMD are used; Status if set
 	Relations []Relation
 	Questions []Question // new questions: Question, Reason are used
 }
@@ -267,7 +267,16 @@ func (s *Store) ApplyPlan(ctx context.Context, projectID, runID, actorID int64, 
 	if err := finishRun(ctx, tx, runID, response, in, out); err != nil {
 		return err
 	}
+	if err := applyPlan(ctx, tx, projectID, runID, actorID, plan); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
+// applyPlan replaces the project's modules and relations with plan and adds
+// its questions, inside tx. A module with a Status gets it (an import knows
+// what exists); otherwise a module keeps its status.
+func applyPlan(ctx context.Context, tx *sql.Tx, projectID, runID, actorID int64, plan Plan) error {
 	ids := map[string]int64{}
 	for i, m := range plan.Modules {
 		var id int64
@@ -283,6 +292,14 @@ func (s *Store) ApplyPlan(ctx context.Context, projectID, runID, actorID int64, 
 			return err
 		}
 		ids[m.Key] = id
+		if m.Status != "" {
+			if !slices.Contains(ModuleStatuses, m.Status) {
+				return ValidationError("unknown module status " + m.Status)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE modules SET status = ? WHERE id = ?`, m.Status, id); err != nil {
+				return err
+			}
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM module_relations WHERE project_id = ?`, projectID); err != nil {
 		return err
@@ -332,7 +349,7 @@ func (s *Store) ApplyPlan(ctx context.Context, projectID, runID, actorID int64, 
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) Modules(ctx context.Context, projectID int64) ([]Module, error) {
@@ -386,6 +403,11 @@ func (s *Store) Runs(ctx context.Context, projectID int64, limit int) ([]Run, er
 func (s *Store) ModuleRuns(ctx context.Context, projectID, moduleID int64, agentKey string, limit int) ([]Run, error) {
 	return s.queryRuns(ctx, `WHERE r.project_id = ? AND r.module_id = ? AND g.key = ? ORDER BY r.id DESC LIMIT ?`,
 		projectID, moduleID, agentKey, limit)
+}
+
+// AgentRuns returns the latest runs of one agent in a project.
+func (s *Store) AgentRuns(ctx context.Context, projectID int64, agentKey string, limit int) ([]Run, error) {
+	return s.queryRuns(ctx, `WHERE r.project_id = ? AND g.key = ? ORDER BY r.id DESC LIMIT ?`, projectID, agentKey, limit)
 }
 
 // ActiveRuns returns a project's runs that are still running.

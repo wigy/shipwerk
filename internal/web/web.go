@@ -20,6 +20,7 @@ import (
 	"github.com/yuin/goldmark/extension"
 
 	"github.com/wigy/shipwerk/internal/deploy"
+	"github.com/wigy/shipwerk/internal/importer"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/planner"
 	"github.com/wigy/shipwerk/internal/release"
@@ -46,8 +47,12 @@ type Options struct {
 	LocalLLMBaseURL string
 	// Orchestrator runs coding jobs; nil disables starting them.
 	Orchestrator *orchestrator.Orchestrator
-	// SpecRunner runs the spec writer; nil means the Orchestrator.
+	// SpecRunner runs the spec writer and the import agent; nil means the
+	// Orchestrator.
 	SpecRunner specwriter.Runner
+	// ReposDir is where imports clone agent checkouts; empty means
+	// ~/.local/share/shipwerk/repos.
+	ReposDir string
 	// Runs starts and stops agent runs; New makes one if nil.
 	Runs *runctl.Controller
 	// Work carries work items through their workflows; nil disables them.
@@ -67,6 +72,8 @@ type Server struct {
 	tmpl  map[string]*template.Template
 	md    goldmark.Markdown
 	specs *specwriter.Launcher
+	// imports starts the import agent on projects that have code.
+	imports *importer.Launcher
 }
 
 // SpecLauncher starts spec runs with this server's providers.
@@ -92,6 +99,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		runner = opts.Orchestrator
 	}
 	srv.specs = &specwriter.Launcher{Store: s, Runs: opts.Runs, Runner: runner, Timeout: runTimeout, After: srv.autoStart}
+	srv.imports = &importer.Launcher{Store: s, Runs: opts.Runs, Runner: runner, Timeout: importTimeout, ReposDir: opts.ReposDir}
 	funcs := template.FuncMap{
 		"markdown": srv.renderHTML,
 		"label":    func(status string) string { return strings.ReplaceAll(status, "_", " ") },
@@ -130,6 +138,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.projects)
 	mux.HandleFunc("GET /projects/new", s.newProjectPage)
 	mux.HandleFunc("POST /projects", s.createProject)
+	mux.HandleFunc("GET /projects/import", s.importProjectPage)
+	mux.HandleFunc("POST /projects/import", s.importProject)
+	mux.HandleFunc("POST /projects/{id}/import/runs", s.startImport)
 	mux.HandleFunc("GET /projects/{id}/setup/{step}", s.setupPage)
 	mux.HandleFunc("POST /projects/{id}/setup/involvement", s.saveInvolvement)
 	mux.HandleFunc("GET /projects/{id}", s.project)

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/agentkit"
 	"github.com/wigy/shipwerk/internal/checkpoint"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/runctl"
@@ -125,7 +126,7 @@ func (l *Launcher) start(projectID, moduleID, actorID int64, agent store.Agent, 
 func (l *Launcher) run(ctx context.Context, agent store.Agent, runID int64, in Input,
 	apply func(ctx context.Context, runID int64, out Output, text string, inTok, outTok int) error) error {
 	bg := context.WithoutCancel(ctx)
-	code, err := snapshot(ctx, in.Repositories)
+	code, err := agentkit.Snapshot(ctx, in.Repositories)
 	if err != nil {
 		return l.Store.FailRun(bg, runID, "", "copying the code: "+err.Error(), 0, 0)
 	}

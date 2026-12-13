@@ -1,4 +1,4 @@
-package specwriter
+package agentkit
 
 import (
 	"archive/tar"
@@ -15,7 +15,7 @@ import (
 	"github.com/wigy/shipwerk/internal/store"
 )
 
-// Code is a read-only copy of the projects' repositories for one spec run:
+// Code is a read-only copy of a project's repositories for one agent run:
 // the default branch of each repository with an agent checkout, as
 // exported by git archive (no .git, so only what is merged).
 type Code struct {
@@ -26,12 +26,12 @@ type Code struct {
 // Remove deletes the copy.
 func (c Code) Remove() { os.RemoveAll(c.Dir) }
 
-// snapshot exports the repositories' default branches into a new temporary
+// Snapshot exports the repositories' default branches into a new temporary
 // directory: one repository goes in the directory itself (so its CLAUDE.md
 // applies), several in a folder each. A repository that can't be exported
 // is noted and skipped; the run goes on without its code.
-func snapshot(ctx context.Context, repos []store.Repository) (Code, error) {
-	dir, err := os.MkdirTemp("", "shipwerk-specs-")
+func Snapshot(ctx context.Context, repos []store.Repository) (Code, error) {
+	dir, err := os.MkdirTemp("", "shipwerk-code-")
 	if err != nil {
 		return Code{}, err
 	}
@@ -66,16 +66,16 @@ func export(ctx context.Context, r store.Repository, target string) (commit, not
 	if r.LocalPath == "" {
 		return "", "", errors.New("the repository has no agent checkout")
 	}
-	if _, err := git(ctx, r.LocalPath, "rev-parse", "--git-dir"); err != nil {
+	if _, err := Git(ctx, r.LocalPath, "rev-parse", "--git-dir"); err != nil {
 		return "", "", errors.New("the agent checkout is not a Git checkout")
 	}
 	fctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	_, ferr := git(fctx, r.LocalPath, "fetch", "--quiet", "origin")
+	_, ferr := Git(fctx, r.LocalPath, "fetch", "--quiet", "origin")
 	cancel()
 	if ferr != nil {
 		note = "fetching failed, so this is the last fetched state"
 	}
-	commit, err = git(ctx, r.LocalPath, "rev-parse", "--verify", "--quiet", "origin/"+r.DefaultBranch+"^{commit}")
+	commit, err = Git(ctx, r.LocalPath, "rev-parse", "--verify", "--quiet", "origin/"+r.DefaultBranch+"^{commit}")
 	if err != nil {
 		return "", "", fmt.Errorf("no branch origin/%s in the agent checkout", r.DefaultBranch)
 	}
@@ -142,7 +142,8 @@ func untar(r io.Reader, dir string) error {
 	}
 }
 
-func git(ctx context.Context, dir string, args ...string) (string, error) {
+// Git runs git in dir and returns its trimmed output.
+func Git(ctx context.Context, dir string, args ...string) (string, error) {
 	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))

@@ -1,11 +1,13 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/wigy/shipwerk/internal/checkpoint"
+	"github.com/wigy/shipwerk/internal/importer"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -13,9 +15,17 @@ import (
 // its deployment and how much people are involved, each of which can be
 // skipped and changed later in the project's settings.
 
+type setupStep struct{ Key, Name string }
+
 // setupSteps in order; the first is the name, on /projects/new.
-var setupSteps = []struct{ Key, Name string }{
+var setupSteps = []setupStep{
 	{"name", "Name"}, {"repository", "Repository"}, {"deployment", "Deployment"}, {"involvement", "Human involvement"},
+}
+
+// importSteps import a project that has code: its name and repository on
+// /projects/import, then the import agent's analysis of the code.
+var importSteps = []setupStep{
+	{"name", "Name and repository"}, {"analysis", "Code analysis"}, {"deployment", "Deployment"}, {"involvement", "Human involvement"},
 }
 
 func setupURL(projectID int64, step string) string {
@@ -23,13 +33,23 @@ func setupURL(projectID int64, step string) string {
 }
 
 // nextSetupURL follows step: the next step, or the vision after the last.
-func nextSetupURL(projectID int64, step string) string {
-	for i, st := range setupSteps[:len(setupSteps)-1] {
+func nextSetupURL(projectID int64, steps []setupStep, step string) string {
+	for i, st := range steps[:len(steps)-1] {
 		if st.Key == step {
-			return setupURL(projectID, setupSteps[i+1].Key)
+			return setupURL(projectID, steps[i+1].Key)
 		}
 	}
 	return fmt.Sprintf("/projects/%d/docs/vision", projectID)
+}
+
+// wizardSteps are the steps of the project's wizard: the import's when the
+// project was imported (the import agent has run on it).
+func (s *Server) wizardSteps(ctx context.Context, projectID int64) ([]setupStep, error) {
+	runs, err := s.store.AgentRuns(ctx, projectID, importer.AgentKey, 1)
+	if err != nil || len(runs) == 0 {
+		return setupSteps, err
+	}
+	return importSteps, nil
 }
 
 func (s *Server) newProjectPage(w http.ResponseWriter, r *http.Request) {
@@ -60,7 +80,7 @@ func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch step := r.PathValue("step"); step {
-	case "repository", "deployment", "involvement":
+	case "repository", "deployment", "involvement", "analysis":
 		s.renderSetup(w, r, p, step, http.StatusOK, nil)
 	default:
 		http.NotFound(w, r)
@@ -75,10 +95,24 @@ func (s *Server) renderSetup(w http.ResponseWriter, r *http.Request, p store.Pro
 		s.fail(w, err)
 		return
 	}
-	data := map[string]any{"Project": p, "Step": step, "Steps": setupSteps, "Repos": repos,
-		"Next": nextSetupURL(p.ID, step), "CanDeploy": s.opts.Deployer != nil, "Wizard": true,
+	steps := importSteps
+	if step != "analysis" {
+		if steps, err = s.wizardSteps(ctx, p.ID); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	data := map[string]any{"Project": p, "Step": step, "Steps": steps, "Repos": repos,
+		"Next": nextSetupURL(p.ID, steps, step), "CanDeploy": s.opts.Deployer != nil, "Wizard": true,
 		"Draft": store.Repository{DefaultBranch: "main"}}
 	switch step {
+	case "analysis":
+		a, err := s.analysis(ctx, p.ID)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		data["Analysis"] = a
 	case "deployment":
 		var draft *store.DeployTarget
 		msg, _ := extra["DeployError"].(string)
@@ -138,7 +172,12 @@ func (s *Server) saveInvolvement(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	http.Redirect(w, r, nextSetupURL(p.ID, "involvement"), http.StatusSeeOther)
+	steps, err := s.wizardSteps(r.Context(), p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	http.Redirect(w, r, nextSetupURL(p.ID, steps, "involvement"), http.StatusSeeOther)
 }
 
 // testHints explain the automated test levels in the wizard.
