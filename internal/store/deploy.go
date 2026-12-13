@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/wigy/shipwerk/internal/instrument"
 )
 
 // Deployment environments.
@@ -287,6 +289,14 @@ func (s *Store) FinishDeployment(ctx context.Context, id int64, errMsg string) e
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE deployments SET status = ?, error = ?, finished_at = `+isoNow+`
 		WHERE id = ? AND status = 'running'`, status, errMsg, id)
+	if err == nil && instrument.Enabled() {
+		var projectID int64
+		var env, version string
+		if s.db.QueryRowContext(ctx, `SELECT project_id, env, version FROM deployments WHERE id = ?`, id).Scan(&projectID, &env, &version) == nil {
+			event(ctx, errMsg != "", "deployment.finished", projectID, instrument.KV{Key: "deployment.id", Value: id},
+				instrument.KV{Key: "env", Value: env}, instrument.KV{Key: "version", Value: version}, instrument.KV{Key: "status", Value: status})
+		}
+	}
 	return err
 }
 

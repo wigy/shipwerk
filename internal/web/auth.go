@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/instrument"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -280,6 +281,7 @@ func (s *Server) googleCallback(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	instrument.Event(r.Context(), "user.signed_in", instrument.KV{Key: "admin", Value: a.IsAdmin(email)})
 	token := randomToken()
 	days := a.SessionDays
 	if err := s.store.CreateSession(r.Context(), token, actor.ID, a.Now().Add(time.Duration(days)*24*time.Hour)); err != nil {

@@ -28,14 +28,24 @@ const maxRequestBytes = 16 << 20
 // know.
 var ErrUnknownToken = errors.New("unknown token")
 
+// Source is the project a token belongs to and the kinds of records it
+// keeps (nil: all).
+type Source struct {
+	ProjectID int64
+	Keep      map[string]bool
+}
+
+func (s Source) keeps(kind string) bool { return s.Keep == nil || s.Keep[kind] }
+
 // Receiver serves OTLP over HTTP (protobuf or JSON, optionally gzipped) at
 // <prefix>/v1/traces, /v1/logs and /v1/metrics. Requests carry the
-// project's token as "Authorization: Bearer <token>". Metrics are accepted
-// but not stored, with a warning in the response.
+// project's token as "Authorization: Bearer <token>". Records of kinds the
+// project doesn't keep are dropped. Metrics are accepted but not stored,
+// with a warning in the response.
 type Receiver struct {
 	Collector *Collector
 	// Project finds the project a token belongs to (ErrUnknownToken).
-	Project func(ctx context.Context, token string) (int64, error)
+	Project func(ctx context.Context, token string) (Source, error)
 }
 
 func (rc *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +65,7 @@ func (rc *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		otlpError(w, mt, http.StatusUnauthorized, "send the project's telemetry token as Authorization: Bearer <token>")
 		return
 	}
-	project, err := rc.Project(r.Context(), strings.TrimSpace(token))
+	src, err := rc.Project(r.Context(), strings.TrimSpace(token))
 	if errors.Is(err, ErrUnknownToken) {
 		otlpError(w, mt, http.StatusUnauthorized, "unknown telemetry token")
 		return
@@ -65,6 +75,11 @@ func (rc *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		otlpError(w, mt, http.StatusServiceUnavailable, "try again later")
 		return
 	}
+	if !src.keeps(KindHTTP) && !src.keeps(KindDB) && !src.keeps(KindEvent) {
+		respond(w, mt, "this project keeps no telemetry")
+		return
+	}
+	project := src.ProjectID
 	body, err := readBody(r)
 	if err != nil {
 		otlpError(w, mt, http.StatusBadRequest, err.Error())
@@ -90,7 +105,13 @@ func (rc *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		respond(w, mt, "Shipwerk doesn't store metrics; it keeps traces and logs (set OTEL_METRICS_EXPORTER=none)")
 		return
 	}
-	if !rc.Collector.Submit(recs) {
+	kept := recs[:0]
+	for _, rec := range recs {
+		if src.keeps(rec.Kind) {
+			kept = append(kept, rec)
+		}
+	}
+	if !rc.Collector.Submit(kept) {
 		w.Header().Set("Retry-After", "10")
 		otlpError(w, mt, http.StatusServiceUnavailable, "Shipwerk is busy; try again later")
 		return

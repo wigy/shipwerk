@@ -39,3 +39,9 @@ func versionOf(v string) (AppVersion, bool) {
 	}
 	return AppVersion{Full: v, Short: strings.TrimSuffix(v, "+dirty")}, true
 }
+
+// BuildVersion is Shipwerk's own version as stamped (AppVersion.Full).
+func BuildVersion() (string, bool) {
+	v, ok := buildVersion()
+	return v.Full, ok
+}

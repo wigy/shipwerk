@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+
+	"github.com/wigy/shipwerk/internal/instrument"
 )
 
 // Work item types.
@@ -220,8 +222,8 @@ func (s *Store) ApplyWorkChange(ctx context.Context, c WorkChange) (version int,
 	}
 	defer tx.Rollback()
 	var from WorkItem
-	if err := tx.QueryRowContext(ctx, `SELECT stage, state, version FROM work_items WHERE id = ?`, c.ItemID).
-		Scan(&from.Stage, &from.State, &from.Version); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT stage, state, version, project_id, type FROM work_items WHERE id = ?`, c.ItemID).
+		Scan(&from.Stage, &from.State, &from.Version, &from.ProjectID, &from.Type); err != nil {
 		return 0, 0, notFound(err)
 	}
 	if from.Version != c.Version {
@@ -273,7 +275,12 @@ func (s *Store) ApplyWorkChange(ctx context.Context, c WorkChange) (version int,
 			return 0, 0, err
 		}
 	}
-	return from.Version + 1, runID, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	event(ctx, c.To.State == WorkFailed, "work_item."+c.Event, from.ProjectID, instrument.KV{Key: "work_item.id", Value: c.ItemID},
+		instrument.KV{Key: "type", Value: from.Type}, instrument.KV{Key: "stage", Value: c.To.Stage}, instrument.KV{Key: "state", Value: c.To.State})
+	return from.Version + 1, runID, nil
 }
 
 // WorkTransitions returns an item's history, oldest first.

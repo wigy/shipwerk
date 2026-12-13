@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/wigy/shipwerk/internal/instrument"
 )
 
 // Job statuses.
@@ -241,7 +243,7 @@ func (s *Store) CreateJob(ctx context.Context, projectID, specID, repoID, actorI
 	if err := addJobEvent(ctx, tx, id, actorID, StageImplement, "queued", "Queued for the coding agent."); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	return id, committed(ctx, tx, "job.created", projectID, instrument.KV{Key: "job.id", Value: id})
 }
 
 // moduleFree fails with ErrModuleBusy if another job (not except) of the
@@ -343,7 +345,8 @@ func (s *Store) EndStep(ctx context.Context, id, actorID int64, e StepEnd) (bool
 		next = isoTime(e.Next)
 	}
 	var from string
-	if err := tx.QueryRowContext(ctx, `SELECT stage FROM jobs WHERE id = ?`, id).Scan(&from); err != nil {
+	var projectID int64
+	if err := tx.QueryRowContext(ctx, `SELECT stage, project_id FROM jobs WHERE id = ?`, id).Scan(&from, &projectID); err != nil {
 		return false, notFound(err)
 	}
 	errText := ""
@@ -372,7 +375,14 @@ func (s *Store) EndStep(ctx context.Context, id, actorID int64, e StepEnd) (bool
 			return false, err
 		}
 	}
-	return true, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	if e.Kind != "" && e.Kind != "later" { // checking again later is no news
+		event(ctx, e.Status == JobFailed, "job."+e.Kind, projectID, instrument.KV{Key: "job.id", Value: id},
+			instrument.KV{Key: "stage", Value: from}, instrument.KV{Key: "next_stage", Value: e.Stage}, instrument.KV{Key: "status", Value: e.Status})
+	}
+	return true, nil
 }
 
 // jobFields are the columns stage steps may set with UpdateJob.

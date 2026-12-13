@@ -200,6 +200,27 @@ func TestVersionedDeploy(t *testing.T) {
 			t.Errorf("script lacks %q:\n%s", s, script)
 		}
 	}
+	// Without business events the app exports no logs; keeping nothing, it
+	// gets no telemetry settings.
+	deployScript := func() (string, store.Deployment) {
+		t.Helper()
+		id, err := e.d.Start(ctx, 1, store.EnvQA, 0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.d.Wait()
+		dep, _ := e.st.Deployment(ctx, 1, id)
+		b, _ := os.ReadFile(e.script)
+		return string(b), dep
+	}
+	e.st.SetTelemetryKinds(ctx, 1, store.TelemetryKinds{HTTP: true, DB: true}, 1)
+	if s, _ := deployScript(); !strings.Contains(s, "-e 'OTEL_LOGS_EXPORTER=none'") || !strings.Contains(s, "OTEL_EXPORTER_OTLP_ENDPOINT") {
+		t.Errorf("without events:\n%s", s)
+	}
+	e.st.SetTelemetryKinds(ctx, 1, store.TelemetryKinds{}, 1)
+	if s, dep := deployScript(); strings.Contains(s, "OTEL_") || !strings.Contains(dep.Log, "keeps no telemetry") {
+		t.Errorf("keeping nothing:\n%s\n%s", s, dep.Log)
+	}
 	// An explicit commit and version, as a release deploys.
 	if _, err := e.d.Deploy(ctx, Request{ProjectID: 1, Env: store.EnvQA, Commit: e.head, Version: "v1.3.0; rm -rf /", ActorID: 1}); err == nil {
 		t.Error("bad version accepted")

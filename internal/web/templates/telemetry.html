@@ -4,6 +4,15 @@
   <h1>Telemetry</h1>
   <p class="lead">What the project's running apps report over OpenTelemetry: the requests they serve, the database queries they make and the business events they record, per minute and per version. Builds are named after <a href="/projects/{{$id}}/releases">releases</a>, so a version can be compared with the one before it.</p>
 </div>
+<section class="card telemetry-kinds">
+  <div class="bar"><h2>Collect</h2><span id="kinds-status" class="muted small"></span></div>
+  <form data-autosave-url="/projects/{{$id}}/telemetry/kinds" data-status="kinds-status" onsubmit="return false" class="checks">
+    <label><input type="checkbox" name="http"{{if .Collect.HTTP}} checked{{end}}> <strong>HTTP requests</strong> <span class="muted small">routes the app serves: count, errors, latency</span></label>
+    <label><input type="checkbox" name="db"{{if .Collect.DB}} checked{{end}}> <strong>Database queries</strong> <span class="muted small">statements without their values: count, errors, latency</span></label>
+    <label><input type="checkbox" name="event"{{if .Collect.Events}} checked{{end}}> <strong>Business events</strong> <span class="muted small">events the app records, with their attributes</span></label>
+  </form>
+  <p class="muted small">What isn't ticked is dropped when it arrives. Apps deployed after a change get matching settings: no log exporter without business events, and no telemetry at all with nothing ticked.</p>
+</section>
 {{if not .Enabled}}<p class="muted">Telemetry is not available in this server.</p>{{else}}
 
 <form method="get" class="filters">
@@ -18,7 +27,8 @@
 
 {{range .Kinds}}{{$kind := .}}{{$rows := index $.Sections .}}
 <section class="items">
-  <h2>{{if eq . "http"}}HTTP requests{{else if eq . "db"}}Database queries{{else}}Business events{{end}}</h2>
+  <h2>{{if eq . "http"}}HTTP requests{{else if eq . "db"}}Database queries{{else}}Business events{{end}}
+    {{if not (index $.Keep .)}}<span class="pill small">not collected</span>{{end}}</h2>
   {{if $rows}}
   <table class="counts telemetry">
     <thead><tr><th>{{if eq . "http"}}Route{{else if eq . "db"}}Query{{else}}Event{{end}}</th><th class="num">Count</th>

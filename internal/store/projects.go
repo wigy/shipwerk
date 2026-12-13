@@ -45,7 +45,7 @@ func (s *Store) CreateProject(ctx context.Context, name, description string, act
 		SELECT ?, id, '', ?, ? FROM document_contexts WHERE name = 'vision'`, id, actorID, actorID); err != nil {
 		return 0, err
 	}
-	return id, tx.Commit()
+	return id, committed(ctx, tx, "project.created", id)
 }
 
 //go:embed example.sql

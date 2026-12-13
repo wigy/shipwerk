@@ -40,13 +40,7 @@ func TestTelemetry(t *testing.T) {
 	done := make(chan struct{})
 	go func() { collector.Run(cctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	otlp := &telemetry.Receiver{Collector: collector, Project: func(ctx context.Context, token string) (int64, error) {
-		id, err := st.TelemetryProject(ctx, token)
-		if errors.Is(err, store.ErrNotFound) {
-			return 0, telemetry.ErrUnknownToken
-		}
-		return id, err
-	}}
+	otlp := &telemetry.Receiver{Collector: collector, Project: TelemetrySource(st)}
 	actor, _ := st.ActorByName(ctx, "wigy")
 	srv, err := New(st, actor, Options{Telemetry: tdb, OTLP: otlp, Auth: &Auth{GoogleClientID: "cid", GoogleClientSecret: "secret",
 		Admins: []string{"boss@example.com"}, ClaimActor: "wigy",
@@ -121,12 +115,41 @@ func TestTelemetry(t *testing.T) {
 		t.Errorf("unknown kind: %s", res.Status)
 	}
 
+	// The tick boxes choose what the project keeps.
+	p = page("/projects/1/telemetry")
+	if !strings.Contains(p, `name="http" checked`) || strings.Contains(p, "not collected") {
+		t.Errorf("all kinds should be ticked at first")
+	}
+	put, _ := http.NewRequest(http.MethodPut, ts.URL+"/projects/1/telemetry/kinds", strings.NewReader("event=on"))
+	put.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if res, err := c.Do(put); err != nil || res.StatusCode != 200 {
+		t.Fatalf("save kinds: %v %v", res, err)
+	}
+	if k, _ := st.TelemetryKinds(ctx, 1); k != (store.TelemetryKinds{Events: true}) {
+		t.Errorf("kinds = %+v", k)
+	}
+	p = page("/projects/1/telemetry")
+	if strings.Count(p, "not collected") != 2 || !strings.Contains(p, `name="event" checked`) || strings.Contains(p, `name="http" checked`) {
+		t.Errorf("after unticking HTTP and queries:\n%s", p)
+	}
+	// The next export's HTTP span is dropped.
+	req, _ = http.NewRequest(http.MethodPost, ts.URL+"/otlp/v1/traces", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	if res, err := http.DefaultClient.Do(req); err != nil || res.StatusCode != 200 {
+		t.Fatalf("export: %v %v", res, err)
+	}
+	collector.Sync(ctx)
+	if stats, _ := tdb.Stats(ctx, telemetry.Filter{ProjectID: 1, Since: time.Now().Add(-time.Hour), Kind: telemetry.KindHTTP}); len(stats) != 1 || stats[0].Count != 1 {
+		t.Errorf("HTTP stats after unticking: %+v", stats)
+	}
+
 	// Replacing the token stops the old one.
 	res, err = c.Post(ts.URL+"/projects/1/telemetry/token", "application/x-www-form-urlencoded", nil)
 	if err != nil || res.StatusCode != 200 {
 		t.Fatalf("replace: %v %v", res, err)
 	}
-	if _, err := st.TelemetryProject(ctx, token); !errors.Is(err, store.ErrNotFound) {
+	if _, _, err := st.TelemetryProject(ctx, token); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("old token: %v", err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/wigy/shipwerk/internal/deploy"
+	"github.com/wigy/shipwerk/internal/instrument"
 	"github.com/wigy/shipwerk/internal/llm/localdev"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/qa"
@@ -101,17 +103,15 @@ func main() {
 		deployer.TelemetryURL = os.Getenv("SHIPWERK_PUBLIC_URL")
 	}
 	deployer.LocalTelemetryURL = localBase
+	stopInstrument, err := selfTelemetry(ctx, st, localBase, engine.ID)
+	if err != nil {
+		log.Fatal(err)
+	}
 	collector := telemetry.NewCollector(tdb, 1000)
 	collectorCtx, stopCollector := context.WithCancel(context.Background())
 	collected := make(chan struct{})
 	go func() { collector.Run(collectorCtx); close(collected) }()
-	otlp := &telemetry.Receiver{Collector: collector, Project: func(ctx context.Context, token string) (int64, error) {
-		id, err := st.TelemetryProject(ctx, token)
-		if errors.Is(err, store.ErrNotFound) {
-			return 0, telemetry.ErrUnknownToken
-		}
-		return id, err
-	}}
+	otlp := &telemetry.Receiver{Collector: collector, Project: web.TelemetrySource(st)}
 	srv, err := web.New(st, actor, web.Options{
 		Auth:            auth,
 		LocalLLM:        localdev.New(2),
@@ -144,6 +144,7 @@ func main() {
 		work.Shutdown(shutdown)
 		orch.Shutdown(shutdown)
 		deployer.Shutdown()
+		stopInstrument(shutdown) // sends what Shipwerk recorded about itself
 	}()
 	orch.Start(ctx, 5*time.Second) // also resumes jobs of the previous process
 	work.Start(ctx, 5*time.Second) // and work items' active runs
@@ -187,4 +188,50 @@ func authFromEnv(claim string) (*web.Auth, error) {
 	}
 	log.Printf("Google sign-in: %d admin(s), %d other user(s) allowed", len(a.Admins), len(a.Allowed))
 	return a, nil
+}
+
+// selfTelemetry starts reporting Shipwerk's own requests, queries and
+// business events (internal/instrument). The standard OTEL_* variables say
+// where, as for any app Shipwerk deploys. Without them,
+// SHIPWERK_SELF_TELEMETRY=<project name> reports to this server itself,
+// into that project, with its token. Neither: nothing is recorded.
+func selfTelemetry(ctx context.Context, st *store.Store, self string, actorID int64) (func(context.Context) error, error) {
+	off := func(context.Context) error { return nil }
+	cfg, on, err := instrument.FromEnv("")
+	if err != nil {
+		return nil, err
+	}
+	if !on {
+		name := os.Getenv("SHIPWERK_SELF_TELEMETRY")
+		if name == "" {
+			return off, nil
+		}
+		ps, err := st.Projects(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var id int64
+		for _, p := range ps {
+			if strings.EqualFold(p.Name, name) {
+				id = p.ID
+			}
+		}
+		if id == 0 {
+			return nil, fmt.Errorf("SHIPWERK_SELF_TELEMETRY: no project named %q", name)
+		}
+		token, err := st.EnsureTelemetryToken(ctx, id, actorID)
+		if err != nil {
+			return nil, err
+		}
+		cfg.TracesURL, cfg.LogsURL = self+"/otlp/v1/traces", self+"/otlp/v1/logs"
+		cfg.Headers = map[string]string{"Authorization": "Bearer " + token}
+		cfg.Resource = map[string]string{"service.name": "shipwerk", "deployment.environment.name": "self"}
+		if v, ok := web.BuildVersion(); ok {
+			cfg.Resource["service.version"] = v
+		}
+		log.Printf("reporting Shipwerk's own telemetry to project %q", name)
+	} else {
+		log.Printf("reporting Shipwerk's own telemetry to %s", strings.TrimSuffix(cfg.TracesURL+cfg.LogsURL, "/v1/traces"))
+	}
+	return instrument.Start(cfg), nil
 }

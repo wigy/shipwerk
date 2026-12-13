@@ -102,7 +102,7 @@ func (d *Deployer) Deploy(ctx context.Context, req Request) (int64, error) {
 	if ver != "" && !version.MatchString(ver) {
 		return 0, store.ValidationError("not a version: " + ver)
 	}
-	otel, err := d.telemetryEnv(ctx, t, ver, req.ActorID)
+	otel, otelNote, err := d.telemetryEnv(ctx, t, ver, req.ActorID)
 	if err != nil {
 		return 0, err
 	}
@@ -127,7 +127,7 @@ func (d *Deployer) Deploy(ctx context.Context, req Request) (int64, error) {
 			d.mu.Unlock()
 			cancel()
 		}()
-		d.run(runCtx, id, t, commit, ver, otel)
+		d.run(runCtx, id, t, commit, ver, otel, otelNote)
 	}()
 	return id, nil
 }
@@ -170,7 +170,7 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
-func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, commit, ver string, otel []string) {
+func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, commit, ver string, otel []string, otelNote string) {
 	bg := context.Background()
 	logw := &logWriter{st: d.Store, id: id}
 	name := commit[:12]
@@ -180,8 +180,8 @@ func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, comm
 	logw.Printf("Deploying %s %s to %s\n", t.RepoName, name, t.Label())
 	if len(otel) > 0 {
 		logw.Printf("The app sends OpenTelemetry data to Shipwerk (OTEL_* variables)\n")
-	} else if !t.Local() {
-		logw.Printf("No telemetry settings: SHIPWERK_TELEMETRY_URL isn't set, so the server can't know where to send telemetry\n")
+	} else if otelNote != "" {
+		logw.Printf("%s\n", otelNote)
 	}
 	var err error
 	if t.Local() {

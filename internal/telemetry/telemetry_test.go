@@ -29,6 +29,7 @@ func TestFingerprint(t *testing.T) {
 		"INSERT INTO t (a, b) VALUES (1, 'x'), (2, 'y'), (3, 'z')": "INSERT INTO t (a, b) VALUES (?)",
 		"SELECT * FROM t2 WHERE c1 = $1 AND c2 = :id2 AND c3 = ?":  "SELECT * FROM t2 WHERE c1 = $1 AND c2 = :id2 AND c3 = ?",
 		`SELECT "col 1" FROM "table" /* hint 5 */ WHERE v = 0x1F`:  `SELECT "col 1" FROM "table" WHERE v = ?`,
+		"SELECT * FROM t WHERE a = ?1 AND b = ?2 AND c = 3":        "SELECT * FROM t WHERE a = ?1 AND b = ?2 AND c = ?",
 		"UPDATE t SET n = n + 1 WHERE id = 7":                      "UPDATE t SET n = n + ? WHERE id = ?",
 	} {
 		if got := Fingerprint(in); got != want {
@@ -79,11 +80,16 @@ func setup(t *testing.T, queue int, run bool) *env {
 		go func() { e.c.Run(cctx); close(done) }()
 		t.Cleanup(func() { cancel(); <-done })
 	}
-	rc := &Receiver{Collector: e.c, Project: func(_ context.Context, token string) (int64, error) {
-		if token == "good" {
-			return 7, nil
+	rc := &Receiver{Collector: e.c, Project: func(_ context.Context, token string) (Source, error) {
+		switch token {
+		case "good":
+			return Source{ProjectID: 7}, nil
+		case "http-only":
+			return Source{ProjectID: 8, Keep: map[string]bool{KindHTTP: true}}, nil
+		case "nothing":
+			return Source{ProjectID: 9, Keep: map[string]bool{}}, nil
 		}
-		return 0, ErrUnknownToken
+		return Source{}, ErrUnknownToken
 	}}
 	e.srv = httptest.NewServer(http.StripPrefix("/otlp", rc))
 	t.Cleanup(e.srv.Close)
@@ -168,8 +174,18 @@ func TestTraces(t *testing.T) {
 	// the method in it.
 	e.post(t, "traces", "application/x-protobuf", "good", traces("v1.3.0", span(at, 50*time.Millisecond, server, "GET",
 		kv("http.request.method", "GET"), kv("http.route", "GET /users/{id}"))), false)
+	// Projects keep only the kinds they chose.
+	e.post(t, "traces", "application/x-protobuf", "http-only", body, false)
+	e.post(t, "traces", "application/x-protobuf", "nothing", body, false)
 	if err := e.c.Sync(ctx); err != nil {
 		t.Fatal(err)
+	}
+	for project, kinds := range map[int64]map[string]int{8: {KindHTTP: 1, KindDB: 0, KindEvent: 0}, 9: {KindHTTP: 0, KindDB: 0, KindEvent: 0}} {
+		for kind, want := range kinds {
+			if stats, _ := e.db.Stats(ctx, Filter{ProjectID: project, Since: at.Add(-time.Hour), Kind: kind}); len(stats) != want {
+				t.Errorf("project %d keeps %d %s names, want %d", project, len(stats), kind, want)
+			}
+		}
 	}
 
 	f := Filter{ProjectID: 7, Since: at.Add(-time.Hour), Kind: KindHTTP}
@@ -216,8 +232,8 @@ func TestTraces(t *testing.T) {
 		t.Fatalf("seen = %+v, %v", seen, err)
 	}
 	// Another project sees none of it.
-	if stats, _ := e.db.Stats(ctx, Filter{ProjectID: 8, Since: at.Add(-time.Hour), Kind: KindHTTP}); len(stats) != 0 {
-		t.Fatalf("project 8 sees %+v", stats)
+	if stats, _ := e.db.Stats(ctx, Filter{ProjectID: 10, Since: at.Add(-time.Hour), Kind: KindHTTP}); len(stats) != 0 {
+		t.Fatalf("project 10 sees %+v", stats)
 	}
 }
 

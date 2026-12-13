@@ -27,21 +27,33 @@ func TelemetryEnv(base, token, service, env, ver string) []string {
 }
 
 // telemetryEnv is TelemetryEnv for a deployment to t, making the project's
-// token if it has none; nil when Shipwerk has no URL the target's apps
-// reach.
-func (d *Deployer) telemetryEnv(ctx context.Context, t store.DeployTarget, ver string, actorID int64) ([]string, error) {
+// token if it has none. Without settings, note says why: the project keeps
+// no telemetry, or Shipwerk has no URL the target's apps reach. A project
+// that keeps no business events gets no log exporter.
+func (d *Deployer) telemetryEnv(ctx context.Context, t store.DeployTarget, ver string, actorID int64) (env []string, note string, err error) {
+	kinds, err := d.Store.TelemetryKinds(ctx, t.ProjectID)
+	if err != nil {
+		return nil, "", err
+	}
+	if !kinds.Any() {
+		return nil, "No telemetry settings: the project keeps no telemetry", nil
+	}
 	base := d.TelemetryURL
 	if t.Local() && d.LocalTelemetryURL != "" {
 		base = d.LocalTelemetryURL
 	}
 	if base == "" {
-		return nil, nil
+		return nil, "No telemetry settings: SHIPWERK_TELEMETRY_URL isn't set, so the server can't know where to send telemetry", nil
 	}
 	token, err := d.Store.EnsureTelemetryToken(ctx, t.ProjectID, actorID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return TelemetryEnv(base, token, t.RepoName, t.Env, ver), nil
+	env = TelemetryEnv(base, token, t.RepoName, t.Env, ver)
+	if !kinds.Events {
+		env = append(env, "OTEL_LOGS_EXPORTER=none")
+	}
+	return env, "", nil
 }
 
 // attrValue percent-encodes what would break OTEL_RESOURCE_ATTRIBUTES'

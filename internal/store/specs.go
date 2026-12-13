@@ -4,6 +4,8 @@ import (
 	"context"
 	"strconv"
 	"strings"
+
+	"github.com/wigy/shipwerk/internal/instrument"
 )
 
 // Spec statuses. New specs wait for a human to approve or reject them.
@@ -337,7 +339,7 @@ func (s *Store) DecideSpec(ctx context.Context, projectID, id int64, action, not
 		WHERE project_id = ? AND id = ?`, args...); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return committed(ctx, tx, "spec.decided", projectID, instrument.KV{Key: "spec.id", Value: id}, instrument.KV{Key: "action", Value: action})
 }
 
 // EditSpec changes a spec's title, summary, plan and manual testing section, if the spec is still at

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html/template"
@@ -82,6 +83,22 @@ func (r statRow) Slower() bool {
 // Faster is the same the other way.
 func (r statRow) Faster() bool {
 	return r.Base != nil && r.Change() <= -0.2 && r.Base.P95MS()-r.P95MS() >= 5
+}
+
+// TelemetrySource finds a telemetry token's project and what it keeps,
+// for telemetry.Receiver.
+func TelemetrySource(st *store.Store) func(ctx context.Context, token string) (telemetry.Source, error) {
+	return func(ctx context.Context, token string) (telemetry.Source, error) {
+		id, k, err := st.TelemetryProject(ctx, token)
+		if errors.Is(err, store.ErrNotFound) {
+			return telemetry.Source{}, telemetry.ErrUnknownToken
+		}
+		return telemetry.Source{ProjectID: id, Keep: keepMap(k)}, err
+	}
+}
+
+func keepMap(k store.TelemetryKinds) map[string]bool {
+	return map[string]bool{telemetry.KindHTTP: k.HTTP, telemetry.KindDB: k.DB, telemetry.KindEvent: k.Events}
 }
 
 func telemetryURL(projectID int64) string {
@@ -173,8 +190,17 @@ func (s *Server) telemetrySetup(r *http.Request, p store.Project, data map[strin
 	if example == "" {
 		example = "<Shipwerk's URL>"
 	}
+	kinds, err := s.store.TelemetryKinds(r.Context(), p.ID)
+	if err != nil {
+		return err
+	}
+	data["Collect"], data["Keep"] = kinds, keepMap(kinds)
 	data["Token"], data["TelemetryURL"], data["LocalTelemetryURL"] = tok, base, local
-	data["EnvVars"] = deploy.TelemetryEnv(example, token, "<repository>", "production", "<version>")
+	vars := deploy.TelemetryEnv(example, token, "<repository>", "production", "<version>")
+	if !kinds.Events {
+		vars = append(vars, "OTEL_LOGS_EXPORTER=none")
+	}
+	data["EnvVars"] = vars
 	return nil
 }
 
@@ -206,6 +232,28 @@ func (s *Server) telemetryNamePage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, "telemetry_name", map[string]any{"Project": p, "Query": q, "Windows": telemetryWindows, "Kind": kind,
 		"Name": name, "Versions": versions, "Samples": slowest})
+}
+
+// saveTelemetryKinds chooses what the project keeps (autosaved form:
+// http, db and event checkboxes).
+func (s *Server) saveTelemetryKinds(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	k := store.TelemetryKinds{HTTP: r.PostForm.Has(telemetry.KindHTTP), DB: r.PostForm.Has(telemetry.KindDB),
+		Events: r.PostForm.Has(telemetry.KindEvent)}
+	if err := s.store.SetTelemetryKinds(r.Context(), p.ID, k, s.who(r.Context()).ID); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Write([]byte("Saved"))
 }
 
 // replaceTelemetryToken makes the project a new token (or its first).

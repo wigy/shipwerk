@@ -446,3 +446,5 @@ fieldset.plain[disabled] { opacity:.75; }
 .pill-slower, .pill-failed { background:var(--red-bg); color:var(--red); }
 .pill-faster { background:var(--green-bg); color:var(--green); }
 .telemetry-name code { font-size:1rem; overflow-wrap:anywhere; background:none; padding:0; }
+.checks { display:flex; flex-direction:column; gap:.45rem; margin:.5rem 0; }
+.checks label { display:flex; gap:.5rem; align-items:baseline; flex-wrap:wrap; cursor:pointer; }

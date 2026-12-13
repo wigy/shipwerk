@@ -9,7 +9,7 @@ const maxNameLen = 300
 // query with different values is counted together: string and number
 // literals become ?, a list of them becomes one ?, repeated VALUES tuples
 // become one, and whitespace is collapsed. Placeholders ($1, :name, ?) and
-// identifiers (including quoted ones) are kept.
+// identifiers (including quoted ones) are kept, numbered ones (?1) too.
 func Fingerprint(q string) string {
 	var b strings.Builder
 	space := false
@@ -71,7 +71,7 @@ func Fingerprint(q string) string {
 			for i < len(q) && (isWord(q[i]) || q[i] == '.') {
 				i++
 			}
-			if isWord(prev) || prev == '$' || prev == ':' || prev == '@' { // part of a name or a placeholder
+			if isWord(prev) || prev == '$' || prev == ':' || prev == '@' || prev == '?' { // part of a name or a placeholder
 				b.WriteString(q[start:i])
 			} else {
 				b.WriteByte('?')

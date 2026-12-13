@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"strings"
+
+	"github.com/wigy/shipwerk/internal/instrument"
 )
 
 // Release statuses, derived from the release's tag and deployment.
@@ -56,7 +58,8 @@ func (s *Store) CreateRelease(ctx context.Context, r Release, itemIDs []int64, a
 			return 0, err
 		}
 	}
-	return id, tx.Commit()
+	return id, committed(ctx, tx, "release.created", r.ProjectID, instrument.KV{Key: "version", Value: r.Version},
+		instrument.KV{Key: "items", Value: len(itemIDs)})
 }
 
 // SetReleaseError records why tagging failed; "" clears it for a retry.

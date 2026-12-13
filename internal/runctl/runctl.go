@@ -12,7 +12,9 @@ package runctl
 import (
 	"context"
 	"sync"
+	"time"
 
+	"github.com/wigy/shipwerk/internal/instrument"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -65,11 +67,13 @@ func (c *Controller) Begin(parent context.Context, projectID int64, agent store.
 	}
 	ctx, cancel := context.WithCancel(parent)
 	c.running[id] = entry{agentID: agent.ID, cancel: cancel}
+	started := time.Now()
 	end := func() {
 		c.mu.Lock()
 		delete(c.running, id)
 		c.mu.Unlock()
 		cancel()
+		c.reportEnd(context.WithoutCancel(parent), id, started)
 	}
 	return Run{ID: id, Context: ctx, end: end}, nil
 }
@@ -134,4 +138,25 @@ func (c *Controller) Active() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.running)
+}
+
+// reportEnd reports how a run ended as a business event, when telemetry
+// is on.
+func (c *Controller) reportEnd(ctx context.Context, id int64, started time.Time) {
+	if !instrument.Enabled() {
+		return
+	}
+	run, err := c.st.Run(ctx, id)
+	if err != nil {
+		return
+	}
+	attrs := []instrument.KV{{Key: "shipwerk.project_id", Value: run.ProjectID}, {Key: "run.id", Value: id},
+		{Key: "agent", Value: run.AgentKey}, {Key: "outcome", Value: run.Outcome()}, {Key: "provider", Value: run.Provider},
+		{Key: "model", Value: run.Model}, {Key: "input_tokens", Value: run.InputTokens}, {Key: "output_tokens", Value: run.OutputTokens},
+		{Key: "duration_ms", Value: time.Since(started).Milliseconds()}}
+	if run.Outcome() == "failed" {
+		instrument.FailEvent(ctx, "agent_run.finished", attrs...)
+	} else {
+		instrument.Event(ctx, "agent_run.finished", attrs...)
+	}
 }

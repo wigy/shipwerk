@@ -19,14 +19,24 @@ func TestTelemetryToken(t *testing.T) {
 	if again, _ := s.EnsureTelemetryToken(ctx, 1, 1); again != tok {
 		t.Errorf("ensure made a new token")
 	}
-	if id, err := s.TelemetryProject(ctx, tok); id != 1 || err != nil {
-		t.Errorf("lookup: %d %v", id, err)
+	if id, k, err := s.TelemetryProject(ctx, tok); id != 1 || k != AllTelemetry || err != nil {
+		t.Errorf("lookup: %d %+v %v", id, k, err)
+	}
+	// Choosing what to keep.
+	if err := s.SetTelemetryKinds(ctx, 1, TelemetryKinds{HTTP: true}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, k, _ := s.TelemetryProject(ctx, tok); k != (TelemetryKinds{HTTP: true}) {
+		t.Errorf("kinds after choosing: %+v", k)
+	}
+	if k, _ := s.TelemetryKinds(ctx, 2); k != AllTelemetry {
+		t.Errorf("another project: %+v", k)
 	}
 	fresh, err := s.ReplaceTelemetryToken(ctx, 1, 1)
 	if err != nil || fresh == tok {
 		t.Fatalf("replace: %q %v", fresh, err)
 	}
-	if _, err := s.TelemetryProject(ctx, tok); !errors.Is(err, ErrNotFound) {
+	if _, _, err := s.TelemetryProject(ctx, tok); !errors.Is(err, ErrNotFound) {
 		t.Errorf("the old token still works: %v", err)
 	}
 	if got, _ := s.TelemetryToken(ctx, 1); got.Token != fresh || got.CreatedBy != "wigy" {

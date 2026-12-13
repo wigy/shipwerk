@@ -21,6 +21,7 @@ import (
 
 	"github.com/wigy/shipwerk/internal/deploy"
 	"github.com/wigy/shipwerk/internal/importer"
+	"github.com/wigy/shipwerk/internal/instrument"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/planner"
 	"github.com/wigy/shipwerk/internal/release"
@@ -198,6 +199,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}/telemetry", s.telemetryPage)
 	mux.HandleFunc("GET /projects/{id}/telemetry/{kind}", s.telemetryNamePage)
 	mux.HandleFunc("POST /projects/{id}/telemetry/token", s.replaceTelemetryToken)
+	mux.HandleFunc("PUT /projects/{id}/telemetry/kinds", s.saveTelemetryKinds)
 	mux.HandleFunc("GET /overview", s.overview)
 	mux.HandleFunc("GET /overview/live", s.overviewLive)
 	mux.HandleFunc("POST /agents/{key}/stop", s.stopAgent)
@@ -212,14 +214,20 @@ func (s *Server) Handler() http.Handler {
 	if s.opts.LocalLLM != nil {
 		mux.Handle("/local-llm/v1/messages", s.opts.LocalLLM)
 	}
-	app := sameOrigin(s.withAuth(withUser(mux)))
+	// Requests are recorded inside sign-in, where the ServeMux's pattern
+	// names them, and outside withUser, whose writer render looks for.
+	app := sameOrigin(s.withAuth(instrument.Handler(withUser(mux))))
 	if s.opts.OTLP == nil {
 		return app
 	}
 	// Apps' exporters authenticate with the project's token, not a
 	// sign-in, and send no Origin.
 	outer := http.NewServeMux()
-	outer.Handle("/otlp/", s.opts.OTLP)
+	outer.Handle("/otlp/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Receiving telemetry isn't reported, or Shipwerk sending its own
+		// telemetry to itself would report on every export.
+		s.opts.OTLP.ServeHTTP(w, r.WithContext(instrument.Suppress(r.Context())))
+	}))
 	outer.Handle("/", app)
 	return outer
 }
