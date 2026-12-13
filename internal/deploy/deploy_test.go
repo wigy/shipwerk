@@ -109,6 +109,10 @@ func TestDeploy(t *testing.T) {
 	if args, _ := os.ReadFile(e.script + ".args"); !strings.Contains(string(args), "-p 2222 -- deploy@qa.example.com bash -s") {
 		t.Errorf("ssh args: %s", args)
 	}
+	// Without a telemetry URL a remote app gets no telemetry settings.
+	if strings.Contains(string(script), "OTEL_") || !strings.Contains(dep.Log, "No telemetry settings") {
+		t.Errorf("telemetry without a URL:\n%s\n%s", script, dep.Log)
+	}
 }
 
 func TestDeployFailures(t *testing.T) {
@@ -170,6 +174,7 @@ func TestVersionedDeploy(t *testing.T) {
 	e.d.Version = func(ctx context.Context, projectID int64, commit string) (string, error) {
 		return "v1.3.0-rc.2+" + commit[:7], nil
 	}
+	e.d.TelemetryURL = "https://shipwerk.example.com/"
 	id, err := e.d.Start(ctx, 1, store.EnvQA, 0, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -181,8 +186,16 @@ func TestVersionedDeploy(t *testing.T) {
 		t.Fatalf("%+v", dep)
 	}
 	script, _ := os.ReadFile(e.script)
+	token, err := e.st.TelemetryToken(ctx, 1) // the first deployment made it
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, s := range []string{"--build-arg VERSION='" + want + "'", "-e APP_VERSION='" + want + "'",
-		"app:v1.3.0-rc.2-" + e.head[:7], "-t app:latest"} {
+		"app:v1.3.0-rc.2-" + e.head[:7], "-t app:latest",
+		"-e 'OTEL_EXPORTER_OTLP_ENDPOINT=https://shipwerk.example.com/otlp'",
+		"-e 'OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20" + token.Token + "'",
+		"-e 'OTEL_RESOURCE_ATTRIBUTES=service.version=" + want + ",deployment.environment.name=qa'",
+		"-e 'OTEL_SERVICE_NAME=app'", "-e 'OTEL_METRICS_EXPORTER=none' -p 8080:8080"} {
 		if !strings.Contains(string(script), s) {
 			t.Errorf("script lacks %q:\n%s", s, script)
 		}

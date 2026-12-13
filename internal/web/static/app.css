@@ -438,3 +438,11 @@ fieldset.plain[disabled] { opacity:.75; }
 .card.preset { display:flex; flex-direction:column; gap:.4rem; padding:1rem 1.1rem; cursor:pointer; }
 .card.preset:has(input:checked) { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent), var(--shadow-2); background:var(--accent-soft); }
 .card.preset input { align-self:flex-start; }
+/* Telemetry */
+.counts.telemetry { width:100%; }
+.counts .num { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.counts.telemetry td:first-child { max-width:38rem; overflow-wrap:anywhere; }
+.counts.telemetry code.name { background:none; padding:0; }
+.pill-slower, .pill-failed { background:var(--red-bg); color:var(--red); }
+.pill-faster { background:var(--green-bg); color:var(--green); }
+.telemetry-name code { font-size:1rem; overflow-wrap:anywhere; background:none; padding:0; }

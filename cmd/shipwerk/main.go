@@ -22,6 +22,7 @@ import (
 	"github.com/wigy/shipwerk/internal/release"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
+	"github.com/wigy/shipwerk/internal/telemetry"
 	"github.com/wigy/shipwerk/internal/web"
 	"github.com/wigy/shipwerk/internal/workflow"
 )
@@ -31,7 +32,11 @@ func main() {
 	dbPath := flag.String("db", "shipwerk.db", "SQLite database file")
 	actorName := flag.String("actor", "wigy", "actor input is attributed to without Google sign-in; the first admin to sign in takes it over")
 	worktrees := flag.String("worktrees", "~/.local/share/shipwerk/worktrees", "directory for coding jobs' git worktrees")
+	telemetryPath := flag.String("telemetry-db", "", "SQLite file for apps' telemetry (default: next to -db, named <db>-telemetry.db)")
 	flag.Parse()
+	if *telemetryPath == "" {
+		*telemetryPath = strings.TrimSuffix(*dbPath, ".db") + "-telemetry.db"
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -41,6 +46,11 @@ func main() {
 		log.Fatal(err)
 	}
 	defer st.Close()
+	tdb, err := telemetry.Open(ctx, *telemetryPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer tdb.Close()
 
 	if err := st.FailStaleRuns(ctx); err != nil {
 		log.Fatal(err)
@@ -84,6 +94,24 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// Deployed apps send telemetry to Shipwerk; those on this machine reach
+	// it at its listen address.
+	deployer.TelemetryURL = os.Getenv("SHIPWERK_TELEMETRY_URL")
+	if deployer.TelemetryURL == "" {
+		deployer.TelemetryURL = os.Getenv("SHIPWERK_PUBLIC_URL")
+	}
+	deployer.LocalTelemetryURL = localBase
+	collector := telemetry.NewCollector(tdb, 1000)
+	collectorCtx, stopCollector := context.WithCancel(context.Background())
+	collected := make(chan struct{})
+	go func() { collector.Run(collectorCtx); close(collected) }()
+	otlp := &telemetry.Receiver{Collector: collector, Project: func(ctx context.Context, token string) (int64, error) {
+		id, err := st.TelemetryProject(ctx, token)
+		if errors.Is(err, store.ErrNotFound) {
+			return 0, telemetry.ErrUnknownToken
+		}
+		return id, err
+	}}
 	srv, err := web.New(st, actor, web.Options{
 		Auth:            auth,
 		LocalLLM:        localdev.New(2),
@@ -93,6 +121,8 @@ func main() {
 		Work:            work,
 		Deployer:        deployer,
 		Releaser:        releaser,
+		Telemetry:       tdb,
+		OTLP:            otlp,
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -109,13 +139,15 @@ func main() {
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		hs.Shutdown(shutdown)
+		stopCollector() // writes what it holds
+		<-collected
 		work.Shutdown(shutdown)
 		orch.Shutdown(shutdown)
 		deployer.Shutdown()
 	}()
 	orch.Start(ctx, 5*time.Second) // also resumes jobs of the previous process
 	work.Start(ctx, 5*time.Second) // and work items' active runs
-	log.Printf("shipwerk on http://%s (acting as %s, db %s)", *addr, actor.Name, *dbPath)
+	log.Printf("shipwerk on http://%s (acting as %s, db %s, telemetry %s)", *addr, actor.Name, *dbPath, *telemetryPath)
 	if err := hs.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatal(err)
 	}

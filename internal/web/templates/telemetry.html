@@ -1,0 +1,75 @@
+{{define "title"}}Telemetry · {{.Project.Name}} · Shipwerk{{end}}
+{{define "content"}}{{$id := .Project.ID}}{{$q := .Query}}
+<div class="page-head">
+  <h1>Telemetry</h1>
+  <p class="lead">What the project's running apps report over OpenTelemetry: the requests they serve, the database queries they make and the business events they record, per minute and per version. Builds are named after <a href="/projects/{{$id}}/releases">releases</a>, so a version can be compared with the one before it.</p>
+</div>
+{{if not .Enabled}}<p class="muted">Telemetry is not available in this server.</p>{{else}}
+
+<form method="get" class="filters">
+  <label>Period <select name="window">{{range .Windows}}<option value="{{.Key}}"{{if eq .Key $q.Window}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+  <label>Environment <select name="env"><option value="">all</option>{{range .Seen.Envs}}<option value="{{.}}"{{if eq . $q.Env}} selected{{end}}>{{if .}}{{.}}{{else}}(none){{end}}</option>{{end}}</select></label>
+  <label>Version <select name="version"><option value="">all</option>{{range .Seen.Versions}}{{if .}}<option value="{{.}}"{{if eq . $q.Version}} selected{{end}}>{{.}}</option>{{end}}{{end}}</select></label>
+  <label>Compare with <select name="compare"><option value="">nothing</option>{{range .Seen.Versions}}{{if .}}<option value="{{.}}"{{if eq . $q.Compare}} selected{{end}}>{{.}}</option>{{end}}{{end}}</select></label>
+  <button type="submit" class="secondary">Show</button>
+</form>
+{{if .Seen.Last.IsZero}}<p class="warn">No telemetry has arrived yet. See <a href="#setup">setup</a> below.</p>
+{{else}}<p class="muted small">Data last arrived in the minute of {{.Seen.Last.Format "2006-01-02 15:04"}} UTC.</p>{{end}}
+
+{{range .Kinds}}{{$kind := .}}{{$rows := index $.Sections .}}
+<section class="items">
+  <h2>{{if eq . "http"}}HTTP requests{{else if eq . "db"}}Database queries{{else}}Business events{{end}}</h2>
+  {{if $rows}}
+  <table class="counts telemetry">
+    <thead><tr><th>{{if eq . "http"}}Route{{else if eq . "db"}}Query{{else}}Event{{end}}</th><th class="num">Count</th>
+      {{if ne . "event"}}<th class="num">Errors</th><th class="num">Avg</th><th class="num">p95</th><th class="num">Max</th>{{if $q.Compare}}<th class="num">p95 in {{$q.Compare}}</th>{{end}}{{end}}</tr></thead>
+    <tbody>
+    {{range $rows}}
+    <tr>
+      <td><a href="/projects/{{$id}}/telemetry/{{$kind}}?name={{.Name}}&amp;{{$q.Values}}"><code class="name">{{.Name}}</code></a></td>
+      <td class="num">{{.Count}}</td>
+      {{if ne $kind "event"}}
+      <td class="num{{if .Errors}} err{{end}}">{{if .Errors}}{{.Errors}} <span class="small">({{pct .ErrorRate}})</span>{{else}}–{{end}}</td>
+      <td class="num">{{ms .AvgMS}}</td>
+      <td class="num"><strong>{{ms .P95MS}}</strong></td>
+      <td class="num">{{ms .MaxMS}}</td>
+      {{if $q.Compare}}<td class="num">{{with .Base}}{{ms .P95MS}}{{else}}<span class="muted">–</span>{{end}}
+        {{if .Slower}}<span class="pill pill-slower" title="95th percentile changed by {{pct .Change}}">+{{pct .Change}}</span>{{else if .Faster}}<span class="pill pill-faster">{{pct .Change}}</span>{{end}}</td>{{end}}
+      {{end}}
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted small">Nothing reported{{if or $q.Env $q.Version}} that matches the filter{{end}}.</p>{{end}}
+</section>
+{{end}}
+
+{{if .Events}}
+<section class="items">
+  <h2>Latest events</h2>
+  <ul class="list compact">
+    {{range .Events}}<li><code>{{.Name}}</code> <span class="muted small">{{.At.Format "2006-01-02 15:04:05"}} · {{.Version}}{{with .Env}} · {{.}}{{end}}</span>
+      {{if .Detail}}<div class="small">{{.Detail}}</div>{{end}}
+      {{if .Attrs}}<div class="small mono">{{range $k, $v := .Attrs}}{{$k}}={{$v}} {{end}}</div>{{end}}</li>{{end}}
+  </ul>
+</section>
+{{end}}
+{{end}}
+
+<section class="card" id="setup">
+  <div class="bar"><h2>Setup</h2>
+    <form method="post" action="/projects/{{$id}}/telemetry/token"{{if .Token.Token}} data-confirm="Replace the token? Apps keep sending with the old one until they are deployed again, and that data is refused."{{end}}>
+      <button type="submit" class="secondary small">{{if .Token.Token}}Replace token{{else}}Create token{{end}}</button></form></div>
+  <p class="small">The app needs an OpenTelemetry SDK that exports traces (and logs, for business events) over OTLP/HTTP, with instrumentation for its HTTP server and database driver. Shipwerk keeps:</p>
+  <ul class="small">
+    <li><strong>HTTP requests:</strong> server spans with <code>http.request.method</code>, named by <code>http.route</code>.</li>
+    <li><strong>Database queries:</strong> spans with <code>db.system.name</code>, named by the statement with its values removed.</li>
+    <li><strong>Business events:</strong> log records with an event name (or an <code>event.name</code> attribute), and span events.</li>
+  </ul>
+  <p class="small">Deployments set these variables for the app, so the standard SDK configuration picks them up{{if not .TelemetryURL}}{{if .LocalTelemetryURL}}. Only apps on this machine get them: set <code>SHIPWERK_TELEMETRY_URL</code> to the URL other servers reach Shipwerk at{{else}}. Set <code>SHIPWERK_TELEMETRY_URL</code> to the URL servers reach Shipwerk at{{end}}{{end}}:</p>
+  <pre class="log small">{{range .EnvVars}}{{.}}
+{{end}}</pre>
+  {{if .Token.Token}}<p class="muted small">Token made by {{.Token.CreatedBy}} {{.Token.CreatedAt}}. It only lets its holder add telemetry to this project.</p>
+  {{else}}<p class="muted small">The first deployment makes the project's token, or create it here.</p>{{end}}
+</section>
+{{end}}

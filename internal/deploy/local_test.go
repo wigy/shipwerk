@@ -43,12 +43,13 @@ func TestLocalDeploy(t *testing.T) {
 	port := freePort(t)
 	self, _ := os.Executable()
 	tg := store.DeployTarget{ProjectID: 1, Env: store.EnvQA, Kind: store.TargetLocal, RepositoryID: e.repoID, Dir: dir,
-		BuildCmd: "echo built > ../built.txt", StartCmd: "DEPLOY_TEST_SERVER=1 " + self, URL: "http://127.0.0.1:" + port}
+		BuildCmd: "echo built > ../built.txt; env | grep ^OTEL_ | sort > ../otel.txt", StartCmd: "DEPLOY_TEST_SERVER=1 " + self, URL: "http://127.0.0.1:" + port}
 	if err := e.st.SetDeployTarget(ctx, tg, 1); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { stopLocal(dir, &logWriter{st: e.st}) })
 	e.d.HealthTimeout = 10 * time.Second
+	e.d.TelemetryURL, e.d.LocalTelemetryURL = "https://shipwerk.example.com", "http://127.0.0.1:8080"
 	deployOnce := func(ver string) store.Deployment {
 		t.Helper()
 		id, err := e.d.Deploy(ctx, Request{ProjectID: 1, Env: store.EnvQA, Version: ver, ActorID: 1})
@@ -80,6 +81,11 @@ func TestLocalDeploy(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "built.txt")); string(b) != "built\n" {
 		t.Error("build command didn't run")
+	}
+	// An app on this machine sends telemetry to Shipwerk's local address.
+	if b, _ := os.ReadFile(filepath.Join(dir, "otel.txt")); !strings.Contains(string(b), "OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8080/otlp\n") ||
+		!strings.Contains(string(b), "service.version=v0.1.0,deployment.environment.name=qa") {
+		t.Errorf("telemetry settings:\n%s", b)
 	}
 	pid1, _ := os.ReadFile(filepath.Join(dir, "server.pid"))
 

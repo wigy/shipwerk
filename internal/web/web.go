@@ -27,6 +27,7 @@ import (
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/specwriter"
 	"github.com/wigy/shipwerk/internal/store"
+	"github.com/wigy/shipwerk/internal/telemetry"
 	"github.com/wigy/shipwerk/internal/workflow"
 )
 
@@ -63,6 +64,12 @@ type Options struct {
 	Releaser *release.Releaser
 	// Auth turns on Google sign-in; nil: no login.
 	Auth *Auth
+	// Telemetry is the telemetry database the project pages read; nil
+	// disables them.
+	Telemetry *telemetry.DB
+	// OTLP receives apps' telemetry under /otlp/ (with its own token
+	// authentication, outside sign-in); nil: not served.
+	OTLP http.Handler
 }
 
 type Server struct {
@@ -115,8 +122,10 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"add":  func(a, b any) float64 { return num(a) + num(b) },
 		"mul":  func(a, b any) float64 { return num(a) * num(b) },
 		"half": func(a any) float64 { return num(a) / 2 },
+		"ms":   formatMS,
+		"pct":  formatPct,
 	}
-	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job", "login", "setup"} {
+	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job", "login", "setup", "telemetry", "telemetry_name"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/deploy_form.html", "templates/"+page+".html")
 		if err != nil {
@@ -186,6 +195,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}/releases", s.releasesPage)
 	mux.HandleFunc("POST /projects/{id}/releases", s.createRelease)
 	mux.HandleFunc("POST /projects/{id}/releases/{rel}/retry", s.retryRelease)
+	mux.HandleFunc("GET /projects/{id}/telemetry", s.telemetryPage)
+	mux.HandleFunc("GET /projects/{id}/telemetry/{kind}", s.telemetryNamePage)
+	mux.HandleFunc("POST /projects/{id}/telemetry/token", s.replaceTelemetryToken)
 	mux.HandleFunc("GET /overview", s.overview)
 	mux.HandleFunc("GET /overview/live", s.overviewLive)
 	mux.HandleFunc("POST /agents/{key}/stop", s.stopAgent)
@@ -200,7 +212,16 @@ func (s *Server) Handler() http.Handler {
 	if s.opts.LocalLLM != nil {
 		mux.Handle("/local-llm/v1/messages", s.opts.LocalLLM)
 	}
-	return sameOrigin(s.withAuth(withUser(mux)))
+	app := sameOrigin(s.withAuth(withUser(mux)))
+	if s.opts.OTLP == nil {
+		return app
+	}
+	// Apps' exporters authenticate with the project's token, not a
+	// sign-in, and send no Origin.
+	outer := http.NewServeMux()
+	outer.Handle("/otlp/", s.opts.OTLP)
+	outer.Handle("/", app)
+	return outer
 }
 
 // withUser lets render, which gets no request, show who is signed in.
@@ -480,6 +501,8 @@ func pageTab(page string, data map[string]any) string {
 		return "jobs"
 	case "testing_job":
 		return "testing"
+	case "telemetry_name":
+		return "telemetry"
 	case "item", "items":
 		if k, ok := data["Kind"].(store.ItemKind); ok {
 			return k.Key

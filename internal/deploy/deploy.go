@@ -38,6 +38,10 @@ type Deployer struct {
 	// Version names a build that isn't given a version: a release's, or a
 	// release candidate's. nil leaves it unnamed.
 	Version func(ctx context.Context, projectID int64, commit string) (string, error)
+	// TelemetryURL is where deployed apps send telemetry to Shipwerk
+	// (SHIPWERK_TELEMETRY_URL); LocalTelemetryURL is how apps on this
+	// machine reach it. Empty: apps there get no telemetry settings.
+	TelemetryURL, LocalTelemetryURL string
 
 	mu      sync.Mutex
 	cancels map[int64]context.CancelFunc
@@ -98,6 +102,10 @@ func (d *Deployer) Deploy(ctx context.Context, req Request) (int64, error) {
 	if ver != "" && !version.MatchString(ver) {
 		return 0, store.ValidationError("not a version: " + ver)
 	}
+	otel, err := d.telemetryEnv(ctx, t, ver, req.ActorID)
+	if err != nil {
+		return 0, err
+	}
 	id, err := d.Store.StartDeployment(ctx, store.Deployment{ProjectID: projectID, Env: env, WorkRunID: req.WorkRunID, JobID: req.JobID,
 		Repository: t.RepoName, Commit: commit, Version: ver, Host: t.Where(), URL: t.URL}, req.ActorID)
 	if err != nil {
@@ -119,7 +127,7 @@ func (d *Deployer) Deploy(ctx context.Context, req Request) (int64, error) {
 			d.mu.Unlock()
 			cancel()
 		}()
-		d.run(runCtx, id, t, commit, ver)
+		d.run(runCtx, id, t, commit, ver, otel)
 	}()
 	return id, nil
 }
@@ -162,7 +170,7 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
-func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, commit, ver string) {
+func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, commit, ver string, otel []string) {
 	bg := context.Background()
 	logw := &logWriter{st: d.Store, id: id}
 	name := commit[:12]
@@ -170,11 +178,16 @@ func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, comm
 		name = ver + " (" + name + ")"
 	}
 	logw.Printf("Deploying %s %s to %s\n", t.RepoName, name, t.Label())
+	if len(otel) > 0 {
+		logw.Printf("The app sends OpenTelemetry data to Shipwerk (OTEL_* variables)\n")
+	} else if !t.Local() {
+		logw.Printf("No telemetry settings: SHIPWERK_TELEMETRY_URL isn't set, so the server can't know where to send telemetry\n")
+	}
 	var err error
 	if t.Local() {
-		err = d.local(ctx, t, commit, ver, logw)
+		err = d.local(ctx, t, commit, ver, otel, logw)
 	} else {
-		err = d.remote(ctx, t, commit, ver, logw)
+		err = d.remote(ctx, t, commit, ver, otel, logw)
 	}
 	if err == nil && t.URL != "" {
 		logw.Printf("Waiting for %s to answer\n", t.URL)
@@ -202,7 +215,7 @@ func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, comm
 	}
 }
 
-func (d *Deployer) remote(ctx context.Context, t store.DeployTarget, commit, ver string, out *logWriter) error {
+func (d *Deployer) remote(ctx context.Context, t store.DeployTarget, commit, ver string, otel []string, out *logWriter) error {
 	timeout := d.Timeout
 	if timeout == 0 {
 		timeout = 30 * time.Minute
@@ -214,7 +227,7 @@ func (d *Deployer) remote(ctx context.Context, t store.DeployTarget, commit, ver
 		ssh = "ssh"
 	}
 	cmd := exec.CommandContext(ctx, ssh, SSHArgs(t)...)
-	cmd.Stdin = strings.NewReader(Script(t, commit, ver))
+	cmd.Stdin = strings.NewReader(Script(t, commit, ver, otel...))
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = 10 * time.Second
 	err := cmd.Run()
@@ -286,8 +299,9 @@ func SSHArgs(t store.DeployTarget) []string {
 // the directory has no clone, check out commit, build the image and
 // replace the running container with it. A version, if given, is passed to
 // the build (--build-arg VERSION) and to the app (APP_VERSION), and tags
-// the image.
-func Script(t store.DeployTarget, commit, ver string) string {
+// the image. extra (KEY=VALUE) is passed to the app before the target's
+// own run arguments, which can override it.
+func Script(t store.DeployTarget, commit, ver string, extra ...string) string {
 	dir := quote(t.Dir)
 	if rest, ok := strings.CutPrefix(t.Dir, "~/"); ok {
 		dir = `"$HOME"/` + quote(rest)
@@ -298,6 +312,9 @@ func Script(t store.DeployTarget, commit, ver string) string {
 		image = t.Container + ":" + ImageTag(ver)
 		build = "--build-arg VERSION=" + quote(ver) + " "
 		env = "-e APP_VERSION=" + quote(ver) + " "
+	}
+	for _, e := range extra {
+		env += "-e " + quote(e) + " "
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "set -euo pipefail\n")

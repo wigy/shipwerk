@@ -26,7 +26,7 @@ import (
 // local deploys on this machine: check the commit out, stop the running
 // server, build and start the new one. The server runs detached, so it
 // keeps running when Shipwerk stops.
-func (d *Deployer) local(ctx context.Context, t store.DeployTarget, commit, ver string, out *logWriter) error {
+func (d *Deployer) local(ctx context.Context, t store.DeployTarget, commit, ver string, otel []string, out *logWriter) error {
 	timeout := d.Timeout
 	if timeout == 0 {
 		timeout = 30 * time.Minute
@@ -54,6 +54,7 @@ func (d *Deployer) local(ctx context.Context, t store.DeployTarget, commit, ver 
 		return err
 	}
 	env := append(os.Environ(), "APP_VERSION="+ver, "VERSION="+ver)
+	env = append(env, otel...)
 	if port := urlPort(t.URL); port != "" {
 		env = append(env, "PORT="+port)
 	}
