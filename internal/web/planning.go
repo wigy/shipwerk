@@ -15,6 +15,7 @@ import (
 	"github.com/wigy/shipwerk/internal/planner"
 	"github.com/wigy/shipwerk/internal/specwriter"
 	"github.com/wigy/shipwerk/internal/store"
+	"github.com/wigy/shipwerk/internal/telemetry"
 )
 
 // runTimeout bounds one background planning run, retries included.
@@ -185,8 +186,12 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	brief, err := s.opts.Telemetry.Brief(r.Context(), p.ID, telemetry.BriefOptions{})
+	if err != nil {
+		log.Printf("telemetry brief for project %d: %v", p.ID, err) // planning goes on without it
+	}
 	prompt := planner.Prompt(planner.Input{Vision: vision.BodyMD, Decisions: decisions,
-		Milestones: milestones, Modules: mods, Relations: rels, Questions: qs})
+		Milestones: milestones, Modules: mods, Relations: rels, Questions: qs, Telemetry: brief})
 	run, err := s.opts.Runs.Begin(context.Background(), p.ID, agent, 0, s.who(r.Context()).ID, prompt)
 	if errors.Is(err, store.ErrRunActive) {
 		http.Redirect(w, r, planningURL(p.ID), http.StatusSeeOther)

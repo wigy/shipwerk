@@ -12,6 +12,7 @@ import (
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
+	"github.com/wigy/shipwerk/internal/telemetry"
 )
 
 // ProviderError means the spec writer can't run on this server.
@@ -37,6 +38,9 @@ type Launcher struct {
 	// After, if set, runs after a module run stored its result (e.g. to
 	// start coding approved specs).
 	After func(ctx context.Context, projectID int64, moduleKey string)
+	// Telemetry, if set, describes in the prompt what the running app
+	// reported.
+	Telemetry *telemetry.DB
 }
 
 func (l *Launcher) timeout() time.Duration {
@@ -81,7 +85,21 @@ func (l *Launcher) context(ctx context.Context, projectID int64) (Input, error) 
 	}
 	auto, err := st.ProjectCheckpoint(ctx, projectID, "automated_tests")
 	in.AutomatedTests = auto.Mode
-	return in, err
+	if err != nil {
+		return in, err
+	}
+	in.Telemetry = brief(ctx, l.Telemetry, projectID)
+	return in, nil
+}
+
+// brief is what the project's running app reported, for the prompt; a
+// failure only leaves it out.
+func brief(ctx context.Context, db *telemetry.DB, projectID int64) string {
+	t, err := db.Brief(ctx, projectID, telemetry.BriefOptions{})
+	if err != nil {
+		log.Printf("telemetry brief for project %d: %v", projectID, err)
+	}
+	return t
 }
 
 func (l *Launcher) agent(ctx context.Context) (store.Agent, error) {

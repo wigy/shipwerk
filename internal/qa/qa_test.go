@@ -1,10 +1,14 @@
 package qa
 
 import (
+	"context"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wigy/shipwerk/internal/store"
+	"github.com/wigy/shipwerk/internal/telemetry"
 )
 
 func TestParse(t *testing.T) {
@@ -37,5 +41,37 @@ func TestPrompt(t *testing.T) {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, p)
 		}
+	}
+}
+
+// The QA agent is told what the version it tests reported.
+func TestPromptTelemetry(t *testing.T) {
+	ctx := context.Background()
+	tdb, err := telemetry.Open(ctx, filepath.Join(t.TempDir(), "telemetry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tdb.Close()
+	c := telemetry.NewCollector(tdb, 10)
+	cctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { c.Run(cctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	c.Submit([]telemetry.Record{{ProjectID: 1, Env: store.EnvQA, Version: "v1.0.0-rc.1", Kind: telemetry.KindHTTP,
+		Name: "POST /orders", At: time.Now(), Duration: 5 * time.Millisecond, Error: true}})
+	if err := c.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tester := &Tester{Telemetry: tdb}
+	dep := store.Deployment{ProjectID: 1, Env: store.EnvQA, Version: "v1.0.0-rc.1"}
+	if s := tester.telemetry(ctx, dep); !strings.Contains(s, "# What this server reported") || !strings.Contains(s, "`POST /orders`: 1 of 1 failed") {
+		t.Errorf("section:\n%s", s)
+	}
+	dep.Version = ""
+	if s := tester.telemetry(ctx, dep); s != "" {
+		t.Errorf("unnamed build: %q", s)
+	}
+	if s := (&Tester{}).telemetry(ctx, store.Deployment{Version: "v1"}); s != "" {
+		t.Errorf("no telemetry: %q", s)
 	}
 }

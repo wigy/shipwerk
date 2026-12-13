@@ -276,3 +276,14 @@ func TestStoppedRunSavesNothing(t *testing.T) {
 		t.Fatal("stopped run sent another request")
 	}
 }
+
+func TestPromptTelemetry(t *testing.T) {
+	if strings.Contains(Prompt(Input{Vision: "v"}), "What the running app reports") {
+		t.Error("section without telemetry")
+	}
+	p := Prompt(Input{Vision: "v", Telemetry: "### Business events, by count\n\n- `order.placed`: 7"})
+	if !strings.Contains(p, "# What the running app reports") || !strings.Contains(p, "`order.placed`: 7") ||
+		!strings.HasSuffix(p, "Return the complete updated plan.") {
+		t.Errorf("prompt:\n%s", p)
+	}
+}

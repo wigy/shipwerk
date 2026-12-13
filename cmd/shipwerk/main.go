@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -81,7 +80,7 @@ func main() {
 	deployer := &deploy.Deployer{Store: st}
 	releaser := &release.Releaser{Store: st, Deploy: deployer}
 	deployer.Version = releaser.BuildVersion // builds are named vX.Y.Z or vX.Y.Z-rc.N+commit
-	tester := &qa.Tester{Store: st, Runs: runs, Runner: orch}
+	tester := &qa.Tester{Store: st, Runs: runs, Runner: orch, Telemetry: tdb}
 	orch.QA = qa.JobQA{Tester: tester, Deployer: deployer} // jobs are tested before they merge
 	actor, err := st.ActorByName(ctx, *actorName)
 	if err != nil {
@@ -194,7 +193,9 @@ func authFromEnv(claim string) (*web.Auth, error) {
 // business events (internal/instrument). The standard OTEL_* variables say
 // where, as for any app Shipwerk deploys. Without them,
 // SHIPWERK_SELF_TELEMETRY=<project name> reports to this server itself,
-// into that project, with its token. Neither: nothing is recorded.
+// into that project, with its token, as environment
+// SHIPWERK_SELF_TELEMETRY_ENV (default "self"); a server without that
+// project goes on without. Neither: nothing is recorded.
 func selfTelemetry(ctx context.Context, st *store.Store, self string, actorID int64) (func(context.Context) error, error) {
 	off := func(context.Context) error { return nil }
 	cfg, on, err := instrument.FromEnv("")
@@ -217,7 +218,8 @@ func selfTelemetry(ctx context.Context, st *store.Store, self string, actorID in
 			}
 		}
 		if id == 0 {
-			return nil, fmt.Errorf("SHIPWERK_SELF_TELEMETRY: no project named %q", name)
+			log.Printf("SHIPWERK_SELF_TELEMETRY: no project named %q; Shipwerk's own telemetry is off", name)
+			return off, nil
 		}
 		token, err := st.EnsureTelemetryToken(ctx, id, actorID)
 		if err != nil {
@@ -225,11 +227,15 @@ func selfTelemetry(ctx context.Context, st *store.Store, self string, actorID in
 		}
 		cfg.TracesURL, cfg.LogsURL = self+"/otlp/v1/traces", self+"/otlp/v1/logs"
 		cfg.Headers = map[string]string{"Authorization": "Bearer " + token}
-		cfg.Resource = map[string]string{"service.name": "shipwerk", "deployment.environment.name": "self"}
+		env := os.Getenv("SHIPWERK_SELF_TELEMETRY_ENV")
+		if env == "" {
+			env = "self"
+		}
+		cfg.Resource = map[string]string{"service.name": "shipwerk", "deployment.environment.name": env}
 		if v, ok := web.BuildVersion(); ok {
 			cfg.Resource["service.version"] = v
 		}
-		log.Printf("reporting Shipwerk's own telemetry to project %q", name)
+		log.Printf("reporting Shipwerk's own telemetry to project %q (environment %s)", name, env)
 	} else {
 		log.Printf("reporting Shipwerk's own telemetry to %s", strings.TrimSuffix(cfg.TracesURL+cfg.LogsURL, "/v1/traces"))
 	}

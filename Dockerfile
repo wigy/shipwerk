@@ -11,6 +11,10 @@
 # CLI in; GH_TOKEN signs in gh, which Git also uses for github.com. Set
 # SHIPWERK_GOOGLE_CLIENT_ID and the other SHIPWERK_* variables (see
 # cmd/shipwerk) for Google sign-in: without them the server has no login.
+# Shipwerk reports its own telemetry into its project named "Shipwerk", if
+# it has one, as environment production: set SHIPWERK_SELF_TELEMETRY empty
+# to turn that off, or OTEL_EXPORTER_OTLP_ENDPOINT and the other OTEL_*
+# variables to send it elsewhere.
 ARG GO_VERSION=1.26.8
 
 FROM golang:${GO_VERSION}-bookworm AS build
@@ -39,7 +43,8 @@ RUN git config --system credential.https://github.com.helper '!gh auth git-crede
  && install -d -o 1000 -g 1000 /data
 COPY --from=build /out/shipwerk /usr/local/bin/shipwerk
 USER shipwerk
-ENV HOME=/data GOPATH=/data/go DISABLE_AUTOUPDATER=1
+ENV HOME=/data GOPATH=/data/go DISABLE_AUTOUPDATER=1 \
+    SHIPWERK_SELF_TELEMETRY=Shipwerk SHIPWERK_SELF_TELEMETRY_ENV=production
 WORKDIR /data
 EXPOSE 8940
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD curl -fsS http://127.0.0.1:8940/healthz || exit 1

@@ -82,6 +82,9 @@ type Input struct {
 	// AutomatedTests is the project's automated test level
 	// (checkpoint.Tests*).
 	AutomatedTests string
+	// Telemetry is what the running app reported (telemetry.DB.Brief);
+	// empty: nothing.
+	Telemetry string
 }
 
 // Output is what a reply asks to be stored.
@@ -225,6 +228,13 @@ func Prompt(in Input) string {
 			"If the code has no test setup for this level yet (no test framework, or no tests), the first spec sets it up: the framework, " +
 			"a first test of existing behaviour, one command that runs every test, and, for a repository on GitHub, a CI workflow that runs it. " +
 			"Name that command in the spec's summary, so a person can set it as the repository's test command in Shipwerk.\n")
+	}
+	if t := strings.TrimSpace(in.Telemetry); t != "" {
+		b.WriteString("\n# What the running app reports\n\n" + t + "\n\n" +
+			"Use this where it bears on the work: a bug's failing route or query, a query this work makes more frequent or slower, " +
+			"a route that already fails or got slower and that the work touches. Name the route or query in the spec when you do, " +
+			"and say what should change. Don't write specs only because something here is slow unless the work asks for it; " +
+			"mention it under \"Open questions\" instead.\n")
 	}
 	if in.ManualTesting {
 		b.WriteString("\n# Manual testing\n\nEvery spec is tested by hand on a running server (QA, or production without one) after it is merged. " +

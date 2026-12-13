@@ -252,3 +252,15 @@ func TestCheckpointsShapeSpecRun(t *testing.T) {
 		t.Fatalf("module status changed to %s", mods[0].Status)
 	}
 }
+
+func TestPromptTelemetry(t *testing.T) {
+	in := Input{Vision: "v", Module: store.Module{Key: "orders", Title: "Orders"}}
+	if strings.Contains(Prompt(in), "What the running app reports") {
+		t.Error("section without telemetry")
+	}
+	in.Telemetry = "### Failing\n\n- `GET /orders/{id}`: 2 of 40 failed (5.0%)"
+	p := Prompt(in)
+	if !strings.Contains(p, "# What the running app reports") || !strings.Contains(p, "`GET /orders/{id}`: 2 of 40 failed") {
+		t.Errorf("prompt:\n%s", p)
+	}
+}

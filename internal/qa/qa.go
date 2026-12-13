@@ -19,6 +19,7 @@ import (
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
+	"github.com/wigy/shipwerk/internal/telemetry"
 )
 
 // AgentKey is the QA agent.
@@ -173,19 +174,22 @@ type Tester struct {
 	Runner Runner
 	// Timeout bounds one run (default 30 minutes).
 	Timeout time.Duration
+	// Telemetry, if set, tells the agent what the deployed version
+	// reported.
+	Telemetry *telemetry.DB
 }
 
 // Test starts the QA agent on an item's specs as deployed by dep and
 // returns the agent run id. Busy and stopped agents are refused as by
 // runctl.
 func (t *Tester) Test(ctx context.Context, w store.WorkItem, dep store.Deployment, specs []store.Spec, actorID int64) (int64, error) {
-	return t.start(ctx, w.ProjectID, "item "+strconv.FormatInt(w.ID, 10), Prompt(w, dep, specs), specs, actorID)
+	return t.start(ctx, w.ProjectID, "item "+strconv.FormatInt(w.ID, 10), Prompt(w, dep, specs)+t.telemetry(ctx, dep), specs, actorID)
 }
 
 // TestJob starts the QA agent on a job's spec as deployed by dep and
 // returns the agent run id.
 func (t *Tester) TestJob(ctx context.Context, j store.Job, dep store.Deployment, actorID int64) (int64, error) {
-	return t.start(ctx, j.ProjectID, "job "+strconv.FormatInt(j.ID, 10), JobPrompt(j, dep), []store.Spec{JobSpec(j)}, actorID)
+	return t.start(ctx, j.ProjectID, "job "+strconv.FormatInt(j.ID, 10), JobPrompt(j, dep)+t.telemetry(ctx, dep), []store.Spec{JobSpec(j)}, actorID)
 }
 
 func (t *Tester) start(ctx context.Context, projectID int64, what, prompt string, specs []store.Spec, actorID int64) (int64, error) {
@@ -243,4 +247,23 @@ func (t *Tester) run(ctx context.Context, agent store.Agent, runID int64, prompt
 func (t *Tester) Stop(ctx context.Context, runID, actorID int64) error {
 	_, err := t.Runs.StopRun(ctx, runID, actorID)
 	return err
+}
+
+// telemetry is a prompt section with what the deployed version reported
+// so far: the routes it serves, which help find the way, and what already
+// fails. Empty when the build has no version or reported nothing.
+func (t *Tester) telemetry(ctx context.Context, dep store.Deployment) string {
+	if t.Telemetry == nil || dep.Version == "" {
+		return ""
+	}
+	brief, err := t.Telemetry.Brief(ctx, dep.ProjectID, telemetry.BriefOptions{Env: dep.Env, Version: dep.Version, Limit: 30})
+	if err != nil {
+		log.Printf("telemetry brief for project %d: %v", dep.ProjectID, err)
+	}
+	if brief == "" {
+		return ""
+	}
+	return "\n# What this server reported\n\n" + brief + "\n\n" +
+		"The routes above are what the app served since this version was deployed. Use them to find your way, " +
+		"and report failures listed here that the specs' steps run into.\n"
 }

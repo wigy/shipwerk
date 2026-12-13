@@ -56,6 +56,9 @@ type Input struct {
 	Modules    []store.Module
 	Relations  []store.Relation
 	Questions  []store.Question
+	// Telemetry is what the running app reported (telemetry.DB.Brief);
+	// empty: nothing.
+	Telemetry string
 }
 
 // Prompt builds the user message for a run.
@@ -116,6 +119,11 @@ func Prompt(in Input) string {
 		for _, q := range open {
 			fmt.Fprintf(&b, "- %s\n", q.Question)
 		}
+	}
+	if t := strings.TrimSpace(in.Telemetry); t != "" {
+		b.WriteString("\n# What the running app reports\n\n" + t + "\n\n" +
+			"This shows how the app is used and where it is slow or fails. The plan follows the vision, not these numbers: " +
+			"use them to describe modules accurately (e.g. a module whose routes fail or are slow says so) and to ask about them.\n")
 	}
 	b.WriteString("\nReturn the complete updated plan.")
 	return b.String()

@@ -106,7 +106,8 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 	if runner == nil && opts.Orchestrator != nil {
 		runner = opts.Orchestrator
 	}
-	srv.specs = &specwriter.Launcher{Store: s, Runs: opts.Runs, Runner: runner, Timeout: runTimeout, After: srv.autoStart}
+	srv.specs = &specwriter.Launcher{Store: s, Runs: opts.Runs, Runner: runner, Timeout: runTimeout, After: srv.autoStart,
+		Telemetry: opts.Telemetry}
 	srv.imports = &importer.Launcher{Store: s, Runs: opts.Runs, Runner: runner, Timeout: importTimeout, ReposDir: opts.ReposDir}
 	funcs := template.FuncMap{
 		"markdown": srv.renderHTML,
