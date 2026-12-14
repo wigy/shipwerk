@@ -1,0 +1,47 @@
+# Shipwerk
+
+Shipwerk is a software project management engine that works with AI agents. A project starts as a written vision. Agents turn it into a plan of modules, write specs for each module, implement them as pull requests, review and test the changes, and release them. People decide at each checkpoint whether to approve the work themselves or let it go on automatically.
+
+Shipwerk is planned with Shipwerk: its own vision, modules, milestones and decisions live in its database.
+
+![Planning: the module diagram the planner agent made from Shipwerk's own vision](docs/planning.png)
+
+## What it does
+
+- **Vision and planning.** You write the vision in Markdown. The planner agent turns it into modules with relations, shown as a diagram, and asks questions where the vision is unclear.
+- **Specs.** The spec writer reads the code and writes specs for a module, each sized for one pull request. People approve, edit or reject them.
+- **Jobs.** Each approved spec goes through a pipeline: implement, test, review, publish a pull request, wait for CI, QA, merge. Coding and review agents run the Claude Code CLI in their own git worktree.
+- **Work items.** Features and bugs move through specs, coding, QA and release, with approval points you can set for each project.
+- **Deployments and releases.** Shipwerk deploys to QA and production servers, over SSH with Docker or on the same machine, and tags releases with semver versions.
+- **Telemetry.** Deployed apps send OpenTelemetry data to Shipwerk. It keeps per-minute rollups of requests, queries and business events, and the agents read a summary of them.
+- **Checkpoints.** For each step you choose whether a person or an agent does it, or whether it is skipped. You set this globally and can override it per project. The new project wizard offers presets: hands-on, balanced and autonomous.
+- **Import.** For code that already exists, the import agent reads the repository and drafts the vision, the modules and their status.
+
+## Running
+
+Shipwerk is a single Go binary (pure Go, SQLite, no cgo) with its templates, static files and migrations embedded.
+
+```sh
+go build -o shipwerk ./cmd/shipwerk
+./shipwerk                       # http://127.0.0.1:8080, data in ./shipwerk.db
+./shipwerk -addr :9000 -db /path/x.db -actor yourname
+```
+
+The agents need the [Claude Code CLI](https://claude.com/claude-code) (`claude`), `git`, and `gh` for GitHub. The Docker image contains all of them:
+
+```sh
+docker build -t shipwerk .
+docker run -p 8940:8940 -v shipwerk-data:/data \
+  -e CLAUDE_CODE_OAUTH_TOKEN=... -e GH_TOKEN=... shipwerk
+```
+
+Without sign-in configured, everyone acts as one admin user. To use Google sign-in, set `SHIPWERK_GOOGLE_CLIENT_ID`, `SHIPWERK_GOOGLE_CLIENT_SECRET`, `SHIPWERK_PUBLIC_URL` and `SHIPWERK_ADMIN_EMAILS`, and optionally `SHIPWERK_ALLOWED_EMAILS`.
+
+## Development
+
+```sh
+go test ./...
+go vet ./... && gofmt -l .
+```
+
+[CLAUDE.md](CLAUDE.md) describes the architecture and the data model in detail.
