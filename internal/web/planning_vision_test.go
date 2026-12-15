@@ -18,6 +18,7 @@ import (
 // push is shown and leaves the plan in place.
 func TestPlanningPublishesVision(t *testing.T) {
 	ctx := context.Background()
+	tmp := t.TempDir()
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"type": "message", "role": "assistant", "stop_reason": "end_turn",
@@ -25,7 +26,7 @@ func TestPlanningPublishesVision(t *testing.T) {
 			"usage":   map[string]int{"input_tokens": 1, "output_tokens": 1}})
 	}))
 	defer model.Close()
-	e := newEnv(t, Options{LocalLLM: http.NotFoundHandler(), LocalLLMBaseURL: model.URL})
+	e := newEnv(t, Options{LocalLLM: http.NotFoundHandler(), LocalLLMBaseURL: model.URL, ReposDir: filepath.Join(tmp, "repos")})
 	git := func(args ...string) string {
 		t.Helper()
 		out, err := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
@@ -34,16 +35,16 @@ func TestPlanningPublishesVision(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	tmp := t.TempDir()
-	origin, local := filepath.Join(tmp, "origin.git"), filepath.Join(tmp, "local")
+	origin := filepath.Join(tmp, "origin.git")
 	git("init", "-q", "--bare", "-b", "main", origin)
-	git("clone", "-q", origin, local)
-	git("-C", local, "commit", "-q", "--allow-empty", "-m", "first")
-	git("-C", local, "push", "-q", "origin", "HEAD:main")
-	// The example project's own repository has no checkout and is passed over.
-	if _, err := e.st.AddRepository(ctx, store.Repository{ProjectID: 1, Name: "app", URL: "https://github.com/o/app",
-		DefaultBranch: "main", LocalPath: local}, e.actor.ID); err != nil {
-		t.Fatal(err)
+	// The project's only repository is new: empty, and without a checkout.
+	// Its GitHub URL leads to the local origin.
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "url."+origin+".insteadOf")
+	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/wigy/shipwerk")
+	repos, err := e.st.Repositories(ctx, 1)
+	if err != nil || len(repos) != 1 || repos[0].LocalPath != "" {
+		t.Fatalf("example project's repositories: %+v %v", repos, err)
 	}
 	vision, _ := e.st.ContextByName(ctx, "vision")
 	plan := func(body string) (store.Run, string) {
@@ -66,14 +67,18 @@ func TestPlanningPublishesVision(t *testing.T) {
 	}
 
 	run, page := plan("# A shop")
-	if run.Status != "done" || !strings.Contains(page, "VISION.md was committed to app (main) and pushed") {
+	if run.Status != "done" || !strings.Contains(page, "VISION.md was committed to shipwerk (main) and pushed") {
 		t.Fatalf("run %s %q note %q", run.Status, run.Error, run.Note)
 	}
 	if got := git("-C", origin, "show", "main:VISION.md"); got != "# A shop" {
 		t.Errorf("VISION.md: %q", got)
 	}
 
-	git("-C", local, "remote", "set-url", "origin", filepath.Join(tmp, "gone"))
+	if repos, _ = e.st.Repositories(ctx, 1); repos[0].LocalPath != filepath.Join(tmp, "repos", "p1-shipwerk") {
+		t.Fatalf("checkout not saved: %+v", repos[0])
+	}
+
+	git("-C", repos[0].LocalPath, "remote", "set-url", "origin", filepath.Join(tmp, "gone"))
 	run, page = plan("# A bigger shop")
 	if run.Status != "done" || !strings.Contains(page, "wasn&#39;t updated in the repository") {
 		t.Fatalf("run %s note %q", run.Status, run.Note)

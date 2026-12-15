@@ -111,7 +111,7 @@ func (l *Launcher) run(ctx context.Context, agent store.Agent, runID int64, in I
 		return l.Store.FailRun(bg, runID, text, msg, inTok, outTok)
 	}
 	for i, r := range in.Repositories {
-		r, err := l.checkout(ctx, r, agent.ActorID)
+		r, err := l.Checkout(ctx, r, agent.ActorID)
 		if err != nil {
 			return errors.Join(err, fail("", fmt.Sprintf("checking out %s: %v", r.Name, err), 0, 0))
 		}
@@ -159,10 +159,10 @@ func (l *Launcher) run(ctx context.Context, agent store.Agent, runID int64, in I
 	return nil
 }
 
-// checkout makes sure r has an agent checkout: an existing Git checkout is
+// Checkout makes sure r has an agent checkout: an existing Git checkout is
 // used as it is; otherwise the repository is cloned (into its local path
 // when that is set and empty, else under ReposDir) and the path saved.
-func (l *Launcher) checkout(ctx context.Context, r store.Repository, actorID int64) (store.Repository, error) {
+func (l *Launcher) Checkout(ctx context.Context, r store.Repository, actorID int64) (store.Repository, error) {
 	if r.LocalPath != "" && isCheckout(ctx, r.LocalPath) {
 		return r, nil
 	}

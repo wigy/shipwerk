@@ -45,7 +45,7 @@ func TestPublish(t *testing.T) {
 	head := run(t, "-C", repo.LocalPath, "rev-parse", "HEAD")
 	publish := func(vision, want string) {
 		t.Helper()
-		note, err := Publish(ctx, []store.Repository{{Name: "other"}, repo}, vision)
+		note, err := Publish(ctx, repo, vision)
 		if err != nil || !strings.Contains(note, want) {
 			t.Fatalf("note %q, err %v, want %q", note, err, want)
 		}
@@ -74,21 +74,53 @@ func TestPublish(t *testing.T) {
 	}
 }
 
+// In an empty repository the vision is the first commit.
+func TestPublishToEmptyRepository(t *testing.T) {
+	tmp := t.TempDir()
+	origin, local := filepath.Join(tmp, "origin.git"), filepath.Join(tmp, "local")
+	run(t, "init", "-q", "--bare", "-b", "main", origin)
+	run(t, "clone", "-q", origin, local)
+	repo := store.Repository{Name: "app", DefaultBranch: "main", LocalPath: local}
+	for _, vision := range []string{"# One", "# Two"} {
+		if note, err := Publish(context.Background(), repo, vision); err != nil || !strings.Contains(note, "pushed") {
+			t.Fatalf("%q %v", note, err)
+		}
+	}
+	if got := run(t, "-C", origin, "log", "--format=%s", "main"); got != "Update VISION.md\nAdd VISION.md" {
+		t.Errorf("log:\n%s", got)
+	}
+	if got := run(t, "-C", origin, "show", "main:VISION.md"); got != "# Two" {
+		t.Errorf("file %q", got)
+	}
+}
+
+func TestChoose(t *testing.T) {
+	a, b := store.Repository{Name: "a"}, store.Repository{Name: "b", LocalPath: "/b"}
+	if _, ok := Choose(nil); ok {
+		t.Error("chose from nothing")
+	}
+	if r, ok := Choose([]store.Repository{a, b}); !ok || r.Name != "b" {
+		t.Errorf("with a checkout: %+v", r)
+	}
+	if r, ok := Choose([]store.Repository{a}); !ok || r.Name != "a" {
+		t.Errorf("without: %+v", r)
+	}
+}
+
 func TestPublishProblems(t *testing.T) {
 	ctx := context.Background()
-	if note, err := Publish(ctx, nil, "v"); note != "" || err != nil {
-		t.Errorf("no repositories: %q %v", note, err)
-	}
-	if _, err := Publish(ctx, []store.Repository{{Name: "app"}}, "v"); err == nil || !strings.Contains(err.Error(), "agent checkout") {
-		t.Errorf("no checkout: %v", err)
-	}
 	origin, repo := setup(t)
+	wrong := repo
+	wrong.DefaultBranch = "trunk"
+	if _, err := Publish(ctx, wrong, "v"); err == nil || !strings.Contains(err.Error(), "no branch trunk") {
+		t.Errorf("missing branch: %v", err)
+	}
 	hook := filepath.Join(origin, "hooks", "pre-receive")
 	os.MkdirAll(filepath.Dir(hook), 0o755)
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho protected branch >&2\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Publish(ctx, []store.Repository{repo}, "v"); err == nil || !strings.Contains(err.Error(), "protected branch") {
+	if _, err := Publish(ctx, repo, "v"); err == nil || !strings.Contains(err.Error(), "protected branch") {
 		t.Errorf("refused push: %v", err)
 	}
 }
