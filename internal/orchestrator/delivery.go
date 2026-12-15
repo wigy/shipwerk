@@ -196,6 +196,14 @@ func (o *Orchestrator) ci(ctx context.Context, s *step) outcome {
 	switch result {
 	case ciNone:
 		if waited >= NoCIAfter {
+			// GitHub starts no pull request workflows while it conflicts.
+			pr, err := o.GitHub.GetPR(ctx, gr, j.PRNumber)
+			if err != nil {
+				return githubFailure(j, "reading the pull request", err)
+			}
+			if pr.State == "open" && !pr.Merged && pr.HeadSHA == j.HeadCommit && pr.MergeableState == "dirty" {
+				return o.resolveConflict(ctx, s, pr)
+			}
 			return wait(j, fmt.Sprintf("No CI run appeared for %s within %s. Continue without CI, or retry to wait again.", short(j.HeadCommit), NoCIAfter))
 		}
 		return later(j, CIPollInterval, "Waiting for CI to start")
@@ -244,7 +252,9 @@ func (o *Orchestrator) ci(ctx context.Context, s *step) outcome {
 
 // merge squash-merges the pull request once the reviewed head passed CI and,
 // with the merge_pr checkpoint set to human, a person confirmed it. Changes
-// made on GitHub meanwhile send the job back to review.
+// made on GitHub meanwhile send the job back to review, comments by people
+// with write access back to the coding agent, and a conflict with the
+// default branch is resolved first (resolveConflict).
 func (o *Orchestrator) merge(ctx context.Context, s *step) outcome {
 	if err := s.worktree(ctx); err != nil {
 		return fail(s.j, err.Error())
@@ -288,6 +298,19 @@ func (o *Orchestrator) merge(ctx context.Context, s *step) outcome {
 		}
 		return back(store.StageTest, fmt.Sprintf("The pull request's branch changed on GitHub (now %s); testing and reviewing it again.", short(pr.HeadSHA)))
 	}
+	waiting, authors, err := o.readComments(ctx, j, gr)
+	if err != nil {
+		return githubFailure(j, "reading the pull request's comments", err)
+	}
+	if waiting {
+		if err := s.update(ctx, store.JobFields{"merge_confirmed_head": ""}); err != nil {
+			return fail(j, err.Error())
+		}
+		return back(store.StageImplement, commentsMessage(j, authors))
+	}
+	if pr.MergeableState == "dirty" {
+		return o.resolveConflict(ctx, s, pr) // before asking anyone to confirm
+	}
 	cp, err := o.store.ProjectCheckpoint(ctx, j.ProjectID, "merge_pr")
 	if err != nil {
 		return fail(j, err.Error())
@@ -309,8 +332,6 @@ func (o *Orchestrator) merge(ctx context.Context, s *step) outcome {
 			return githubFailure(j, "updating the branch from "+pr.BaseRef, err)
 		}
 		return later(j, 10*time.Second, "Updating the branch from "+pr.BaseRef)
-	case "dirty":
-		return wait(j, fmt.Sprintf("Pull request #%d conflicts with %s. Resolve the conflict on GitHub, then retry.", pr.Number, pr.BaseRef))
 	case "blocked":
 		return wait(j, fmt.Sprintf("Branch protection blocks merging pull request #%d (e.g. required reviews or checks). Resolve it on GitHub, then retry.", pr.Number))
 	}

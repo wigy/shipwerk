@@ -139,23 +139,32 @@ func (s *step) head(ctx context.Context) (string, error) {
 }
 
 // recordCode stores the branch's head, commit count and diffstat against the
-// base.
+// base. Once the default branch was merged into the branch, the base is the
+// commit merged, so others' changes aren't taken for the job's own.
 func (s *step) recordCode(ctx context.Context) error {
 	head, err := s.head(ctx)
 	if err != nil {
 		return err
 	}
-	f := store.JobFields{"head_commit": head}
-	if n, err := git(ctx, s.j.Worktree, "rev-list", "--count", s.j.BaseCommit+"..HEAD"); err == nil {
+	base := s.j.BaseCommit
+	if mb, err := git(ctx, s.j.Worktree, "merge-base", "origin/"+s.repo.DefaultBranch, "HEAD"); err == nil && mb != "" && mb != head {
+		base = mb
+	}
+	f := store.JobFields{"head_commit": head, "base_commit": base}
+	if n, err := git(ctx, s.j.Worktree, "rev-list", "--count", base+"..HEAD"); err == nil {
 		f["commits"], _ = strconv.Atoi(n)
 	}
-	f["diffstat"], _ = git(ctx, s.j.Worktree, "diff", "--stat", s.j.BaseCommit, "HEAD")
+	f["diffstat"], _ = git(ctx, s.j.Worktree, "diff", "--stat", base, "HEAD")
 	return s.update(ctx, f)
 }
 
 // syncFromRemote moves the worktree to the remote branch's head (after
 // changes made on GitHub) and records it.
 func (s *step) syncFromRemote(ctx context.Context) error {
+	// The default branch too: it may have been merged into the branch.
+	if _, err := git(ctx, s.j.Worktree, "fetch", "--quiet", "origin"); err != nil {
+		return err
+	}
 	if _, err := git(ctx, s.j.Worktree, "fetch", "--quiet", "origin", s.j.Branch); err != nil {
 		return err
 	}

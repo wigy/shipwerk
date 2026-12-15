@@ -89,9 +89,11 @@ func New(st *store.Store, runs *runctl.Controller, worktreeRoot string) *Orchest
 }
 
 // Start dispatches due jobs now and then every interval (for jobs that
-// check again later), until ctx ends.
+// check again later), and looks for comments on pull requests, until ctx
+// ends.
 func (o *Orchestrator) Start(ctx context.Context, interval time.Duration) {
 	o.Dispatch(ctx)
+	go o.watchComments(ctx, CommentInterval)
 	go func() {
 		t := time.NewTicker(interval)
 		defer t.Stop()
@@ -414,6 +416,9 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 		}
 		if j.Stage == store.StageCI {
 			f["ci_since"] = isoTime(o.Now()) // wait for CI afresh
+		}
+		if j.Stage == store.StageCI || j.Stage == store.StageMerge {
+			f["conflict_rounds"] = 0
 		}
 		if (j.Stage == store.StageCI || j.Stage == store.StageTest) && j.FixAttempts >= j.FixLimit {
 			f["fix_limit"] = j.FixAttempts + 1

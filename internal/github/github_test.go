@@ -132,3 +132,50 @@ func TestTail(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestCanWrite(t *testing.T) {
+	for out, want := range map[string]bool{
+		"HTTP/2.0 200 OK\r\n\r\n" + `{"permission":"admin"}`:         true,
+		"HTTP/2.0 200 OK\r\n\r\n" + `{"permission":"write"}`:         true,
+		"HTTP/2.0 200 OK\r\n\r\n" + `{"permission":"read"}`:          false,
+		"HTTP/2.0 404 Not Found\r\n\r\n" + `{"message":"Not Found"}`: false,
+	} {
+		c, dir := fakeGH(t, out, 0)
+		got, err := c.CanWrite(context.Background(), repo, "octocat")
+		if err != nil || got != want {
+			t.Errorf("%q: %v %v", out, got, err)
+		}
+		if a := read(t, filepath.Join(dir, "args")); !strings.Contains(a, "repos/example/shipwerk/collaborators/octocat/permission") {
+			t.Errorf("args: %s", a)
+		}
+	}
+	c, _ := fakeGH(t, "HTTP/2.0 403 Forbidden\r\n\r\n"+`{"message":"Must have push access"}`, 1)
+	if ok, err := c.CanWrite(context.Background(), repo, "octocat"); ok || err == nil {
+		t.Error("a refusal must be an error, not an answer")
+	}
+}
+
+func TestComments(t *testing.T) {
+	// The same reply serves all three lists: only submitted, non-approving
+	// reviews count, so the state matters for that kind alone.
+	c, _ := fakeGH(t, "HTTP/2.0 200 OK\r\n\r\n"+`[
+		{"id":1,"body":"Fix it","user":{"login":"a","type":"User"},"state":"CHANGES_REQUESTED","path":"x.go","line":3},
+		{"id":2,"body":"LGTM","user":{"login":"b","type":"Bot"},"state":"APPROVED","line":null},
+		{"id":3,"body":"draft","user":{"login":"a","type":"User"},"state":"PENDING"},
+		{"id":4,"body":" ","user":{"login":"a","type":"User"},"state":"COMMENTED"},
+		{"id":5,"body":"gone","user":null,"state":"COMMENTED"}]`, 0)
+	list, err := c.Comments(context.Background(), repo, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := map[string]int{}
+	for _, x := range list {
+		n[x.Kind]++
+	}
+	if n[CommentReview] != 1 || n[CommentIssue] != 3 || n[CommentLine] != 3 {
+		t.Fatalf("%v", n)
+	}
+	if list[0].Line != 3 || list[0].Path != "x.go" || list[0].Bot || !list[1].Bot {
+		t.Errorf("%+v", list[:2])
+	}
+}

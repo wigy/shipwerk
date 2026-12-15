@@ -22,7 +22,8 @@ import (
 // prompt, then takes its next behaviour from the first line of
 // $FAKE_DIR/coder or $FAKE_DIR/reviewer (the review agent is recognized by
 // its read-only tools):
-//   - coder: commit (a new file), dirty (leave a file uncommitted), nothing, sleep
+//   - coder: commit (a new file), dirty (leave a file uncommitted), nothing, sleep,
+//     merge (main, resolving conflicts), halfmerge (leaving them)
 //     (its reply is $FAKE_DIR/coder-result, JSON-escaped, if that exists)
 //   - reviewer: approve, changes, garbage, modify (change a file)
 const fakeClaude = `#!/bin/sh
@@ -40,6 +41,8 @@ result="Added the feature."
 case "$mode" in
 commit) n=$(date +%s%N); echo "$n" > "f-$n.txt" && git add . && git commit -q -m "Change $n" ;;
 dirty) echo hi > left.txt ;;
+merge) git merge -q origin/main; for f in $(git diff --name-only --diff-filter=U); do echo merged > "$f"; done; git add -A; git commit -q -m Merged ;;
+halfmerge) git merge -q origin/main ;;
 sleep) sleep 30 ;;
 approve) result='Looks right.\n{\"verdict\":\"approve\",\"summary\":\"Implements the spec.\",\"findings\":[]}' ;;
 changes) result='Two problems.\n{\"verdict\":\"changes_requested\",\"summary\":\"Missing test.\",\"findings\":[{\"file\":\"a.go\",\"line\":3,\"text\":\"no test\"}]}' ;;
@@ -57,6 +60,8 @@ type fakeGitHub struct {
 	next      int
 	runs      map[string][]github.WorkflowRun // by head sha
 	createErr error
+	comments  []github.Comment
+	writers   map[string]bool
 }
 
 func (f *fakeGitHub) call(format string, args ...any) {
@@ -150,6 +155,17 @@ func (f *fakeGitHub) UpdateBranch(ctx context.Context, r github.Repo, number int
 func (f *fakeGitHub) DeleteBranch(ctx context.Context, r github.Repo, branch string) error {
 	f.call("delete %s", branch)
 	return nil
+}
+
+func (f *fakeGitHub) Comments(ctx context.Context, r github.Repo, number int) ([]github.Comment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]github.Comment(nil), f.comments...), nil
+}
+
+func (f *fakeGitHub) CanWrite(ctx context.Context, r github.Repo, login string) (bool, error) {
+	f.call("permission %s", login)
+	return f.writers[login], nil
 }
 
 func (f *fakeGitHub) setPR(number int, change func(pr *github.PR)) {

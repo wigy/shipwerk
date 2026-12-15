@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -106,6 +107,14 @@ func (o *Orchestrator) implement(ctx context.Context, s *step) outcome {
 	}
 	s.update(ctx, store.JobFields{"summary": res.Result})
 
+	conflict := slices.ContainsFunc(feedback, func(f store.Feedback) bool { return f.Source == feedbackConflict })
+	if files, _ := git(ctx, j.Worktree, "diff", "--name-only", "--diff-filter=U"); files != "" {
+		// Never commit conflict markers; the next attempt starts clean.
+		w := wait(j, "The coding agent left merge conflicts unresolved in "+strings.ReplaceAll(files, "\n", ", ")+". Retry, or send it back with a note.")
+		w.actorID = agent.ActorID
+		return w
+	}
+
 	// Keep whatever the agent left uncommitted, so nothing is lost.
 	if status, err := git(ctx, j.Worktree, "status", "--porcelain"); err == nil && status != "" {
 		s.logf("The agent left uncommitted changes; committing them")
@@ -120,19 +129,43 @@ func (o *Orchestrator) implement(ctx context.Context, s *step) outcome {
 	}
 	n, _ := git(ctx, j.Worktree, "rev-list", "--count", before+"..HEAD")
 	if count, _ := strconv.Atoi(n); count == 0 {
+		if onlyComments(feedback) {
+			// Thanks or a question, not a change to make: go on as before.
+			// Publish sends a head that isn't reviewed yet to review.
+			if err := o.store.ConsumeFeedback(context.WithoutCancel(ctx), feedbackIDs(feedback)); err != nil {
+				return fail(j, err.Error())
+			}
+			b := back(store.StagePublish, "The pull request's comments asked for no change, says the coding agent; see its summary.")
+			b.actorID = agent.ActorID
+			return b
+		}
 		w := wait(j, "The coding agent made no changes. Read its summary: edit the spec, or send the job back with a note.")
 		w.actorID = agent.ActorID
 		return w
 	} else {
-		var ids []int64
-		for _, f := range feedback {
-			ids = append(ids, f.ID)
+		if conflict && s.j.BaseCommit == j.BaseCommit {
+			w := wait(j, "The coding agent didn't merge "+s.repo.DefaultBranch+" into the branch, so the conflict remains. Retry, or send it back with a note.")
+			w.actorID = agent.ActorID
+			return w
 		}
-		o.store.ConsumeFeedback(context.WithoutCancel(ctx), ids)
+		o.store.ConsumeFeedback(context.WithoutCancel(ctx), feedbackIDs(feedback))
 		a := advance(j, fmt.Sprintf("%d new commit(s), head %s.", count, short(s.j.HeadCommit)))
 		a.actorID = agent.ActorID
 		return a
 	}
+}
+
+func feedbackIDs(feedback []store.Feedback) []int64 {
+	var ids []int64
+	for _, f := range feedback {
+		ids = append(ids, f.ID)
+	}
+	return ids
+}
+
+// onlyComments reports whether all feedback is pull request comments.
+func onlyComments(feedback []store.Feedback) bool {
+	return len(feedback) > 0 && !slices.ContainsFunc(feedback, func(f store.Feedback) bool { return f.Source != feedbackPR })
 }
 
 // prompt is the coding agent's user message: the spec snapshot, its module,

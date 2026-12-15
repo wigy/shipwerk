@@ -72,6 +72,24 @@ type JobLog struct {
 	Tail string
 }
 
+// Comment kinds: GitHub numbers each separately.
+const (
+	CommentIssue  = "issue"  // in the pull request's conversation
+	CommentReview = "review" // the text of a submitted review
+	CommentLine   = "line"   // on a line of the diff
+)
+
+// Comment is a comment on a pull request.
+type Comment struct {
+	Kind   string
+	ID     int64
+	Author string
+	Bot    bool
+	Body   string
+	Path   string // line comments: the file
+	Line   int    // and line, 0 if the line is gone
+}
+
 // Client is what Shipwerk needs from GitHub.
 type Client interface {
 	// FindPR returns the open pull request from head into base, if any.
@@ -88,6 +106,11 @@ type Client interface {
 	// UpdateBranch merges the base into the pull request's branch.
 	UpdateBranch(ctx context.Context, r Repo, number int, expectedHead string) error
 	DeleteBranch(ctx context.Context, r Repo, branch string) error
+	// Comments lists a pull request's comments of every kind. Approving
+	// reviews' texts are left out: they ask for nothing.
+	Comments(ctx context.Context, r Repo, number int) ([]Comment, error)
+	// CanWrite reports whether a user may push to the repository.
+	CanWrite(ctx context.Context, r Repo, login string) (bool, error)
 }
 
 // Error is an HTTP error from the GitHub API.
@@ -392,4 +415,65 @@ func (c CLI) UpdateBranch(ctx context.Context, r Repo, number int, expectedHead 
 func (c CLI) DeleteBranch(ctx context.Context, r Repo, branch string) error {
 	_, err := c.api(ctx, "DELETE", repoPath(r)+"/git/refs/heads/"+branch, nil)
 	return err
+}
+
+type commentJSON struct {
+	ID   int64  `json:"id"`
+	Body string `json:"body"`
+	User *struct {
+		Login string `json:"login"`
+		Type  string `json:"type"`
+	} `json:"user"` // null for deleted accounts
+	State string `json:"state"` // reviews
+	Path  string `json:"path"`  // line comments
+	Line  int    `json:"line"`
+}
+
+func (c CLI) Comments(ctx context.Context, r Repo, number int) ([]Comment, error) {
+	var out []Comment
+	for _, k := range []struct{ kind, path string }{
+		{CommentIssue, fmt.Sprintf("%s/issues/%d/comments", repoPath(r), number)},
+		{CommentReview, fmt.Sprintf("%s/pulls/%d/reviews", repoPath(r), number)},
+		{CommentLine, fmt.Sprintf("%s/pulls/%d/comments", repoPath(r), number)},
+	} {
+		for page := 1; ; page++ {
+			b, err := c.api(ctx, "GET", fmt.Sprintf("%s?per_page=100&page=%d", k.path, page), nil)
+			if err != nil {
+				return nil, err
+			}
+			var list []commentJSON
+			if err := json.Unmarshal(b, &list); err != nil {
+				return nil, err
+			}
+			for _, x := range list {
+				if strings.TrimSpace(x.Body) == "" || x.User == nil ||
+					k.kind == CommentReview && x.State != "COMMENTED" && x.State != "CHANGES_REQUESTED" {
+					continue
+				}
+				out = append(out, Comment{Kind: k.kind, ID: x.ID, Author: x.User.Login, Bot: x.User.Type == "Bot",
+					Body: x.Body, Path: x.Path, Line: x.Line})
+			}
+			if len(list) < 100 {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (c CLI) CanWrite(ctx context.Context, r Repo, login string) (bool, error) {
+	b, err := c.api(ctx, "GET", repoPath(r)+"/collaborators/"+url.PathEscape(login)+"/permission", nil)
+	if StatusOf(err) == 404 {
+		return false, nil // no such user
+	}
+	if err != nil {
+		return false, err
+	}
+	var resp struct {
+		Permission string `json:"permission"` // admin, write (also maintain), read (also triage) or none
+	}
+	if err := json.Unmarshal(b, &resp); err != nil {
+		return false, err
+	}
+	return resp.Permission == "admin" || resp.Permission == "write", nil
 }

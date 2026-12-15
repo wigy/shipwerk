@@ -10,7 +10,7 @@ Shipwerk is planned with Shipwerk: its own vision, modules, milestones and decis
 
 - **Vision and planning.** You write the vision in Markdown. The planner agent turns it into modules with relations, shown as a diagram, and asks questions where the vision is unclear. After each planning run the vision is committed to the repository as `VISION.md` and pushed.
 - **Specs.** The spec writer reads the code and writes specs for a module, each sized for one pull request. People approve, edit or reject them.
-- **Jobs.** Each approved spec goes through a pipeline: implement, test, review, publish a pull request, wait for CI, QA, merge. Coding and review agents run the Claude Code CLI in their own git worktree.
+- **Jobs.** Each approved spec goes through a pipeline: implement, test, review, publish a pull request, wait for CI, QA, merge. Coding and review agents run the Claude Code CLI in their own git worktree. The coding agent also resolves merge conflicts and implements pull request comments by people with write access.
 - **Work items.** Features and bugs move through specs, coding, QA and release, with approval points you can set for each project.
 - **Deployments and releases.** Shipwerk deploys to QA and production servers, over SSH with Docker or on the same machine, and tags releases with semver versions.
 - **Telemetry.** Deployed apps send OpenTelemetry data to Shipwerk. It keeps per-minute rollups of requests, queries and business events, and the agents read a summary of them.

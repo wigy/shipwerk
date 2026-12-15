@@ -114,6 +114,7 @@ type Job struct {
 	CISince            string
 	FixAttempts        int
 	FixLimit           int
+	ConflictRounds     int    // merge conflicts given to the coding agent
 	QADeployment       int64  // the deployment of the head being tested
 	QADeployHead       string // head a person asked to deploy for testing
 	QARun              int64  // the QA agent's run on the head
@@ -167,7 +168,7 @@ const jobColumns = `j.id, j.project_id, j.spec_id, j.spec_title, j.spec_body, j.
 	COALESCE(r.name, ''), COALESCE(j.run_id, 0), j.status, j.stage, j.reason, COALESCE(j.next_check_at, ''), j.attempts,
 	j.branch, j.worktree, j.base_commit, j.head_commit, j.commits, j.diffstat, j.summary, j.log, j.error, j.cost_usd,
 	j.review_rounds, j.reviewed_head, j.publish_confirmed, j.pr_number, j.pr_url, j.pr_state,
-	j.ci_head, j.ci_status, j.ci_details, COALESCE(j.ci_since, ''), j.fix_attempts, j.fix_limit,
+	j.ci_head, j.ci_status, j.ci_details, COALESCE(j.ci_since, ''), j.fix_attempts, j.fix_limit, j.conflict_rounds,
 	COALESCE(j.qa_deployment, 0), j.qa_deploy_head, COALESCE(j.qa_run, 0), j.qa_rounds, j.tested_head, j.test_status,
 	j.autotest_head, j.autotest_status,
 	j.merge_confirmed_head, j.merge_commit,
@@ -188,7 +189,7 @@ func (s *Store) queryJobs(ctx context.Context, where string, args ...any) ([]Job
 			&j.RepoName, &j.RunID, &j.Status, &j.Stage, &j.Reason, &j.NextCheckAt, &j.Attempts,
 			&j.Branch, &j.Worktree, &j.BaseCommit, &j.HeadCommit, &j.Commits, &j.Diffstat, &j.Summary, &j.Log, &j.Error, &j.CostUSD,
 			&j.ReviewRounds, &j.ReviewedHead, &j.PublishConfirmed, &j.PRNumber, &j.PRURL, &j.PRState,
-			&j.CIHead, &j.CIStatus, &j.CIDetails, &j.CISince, &j.FixAttempts, &j.FixLimit,
+			&j.CIHead, &j.CIStatus, &j.CIDetails, &j.CISince, &j.FixAttempts, &j.FixLimit, &j.ConflictRounds,
 			&j.QADeployment, &j.QADeployHead, &j.QARun, &j.QARounds, &j.TestedHead, &j.TestStatus,
 			&j.AutotestHead, &j.AutotestStatus,
 			&j.MergeConfirmedHead, &j.MergeCommit,
@@ -390,7 +391,7 @@ var jobFields = map[string]bool{"run_id": true, "branch": true, "worktree": true
 	"head_commit": true, "commits": true, "diffstat": true, "summary": true, "review_rounds": true,
 	"reviewed_head": true, "publish_confirmed": true, "pr_number": true, "pr_url": true, "pr_state": true,
 	"ci_head": true, "ci_status": true, "ci_details": true, "ci_since": true, "fix_attempts": true,
-	"fix_limit": true, "merge_confirmed_head": true, "merge_commit": true, "reason": true,
+	"fix_limit": true, "conflict_rounds": true, "merge_confirmed_head": true, "merge_commit": true, "reason": true,
 	"qa_deployment": true, "qa_deploy_head": true, "qa_run": true, "qa_rounds": true, "tested_head": true, "test_status": true,
 	"autotest_head": true, "autotest_status": true}
 
@@ -568,7 +569,7 @@ func (s *Store) JobEvents(ctx context.Context, jobID int64) ([]JobEvent, error) 
 // Feedback is input for the coding agent's next attempt.
 type Feedback struct {
 	ID        int64
-	Source    string // review, ci, human
+	Source    string // review, tests, ci, qa, conflict, pr, human
 	Body      string
 	CreatedAt string
 	Consumed  bool
