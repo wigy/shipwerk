@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
@@ -82,6 +83,9 @@ type Server struct {
 	specs *specwriter.Launcher
 	// imports starts the import agent on projects that have code.
 	imports *importer.Launcher
+	// publishing holds the planning runs (run id → project id) whose vision
+	// may still be on its way to the repository.
+	publishing sync.Map
 }
 
 // SpecLauncher starts spec runs with this server's providers.

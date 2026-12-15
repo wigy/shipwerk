@@ -56,6 +56,7 @@ type Run struct {
 	StartedAt    string
 	FinishedAt   string
 	StoppedBy    string // who stopped the run, empty if nobody did
+	Note         string // what happened with its results afterwards
 }
 
 // Outcome is how the run ended, or "running": done, failed, stopped or
@@ -184,6 +185,12 @@ func (s *Store) FailRun(ctx context.Context, runID int64, response, msg string, 
 		       finished_at = COALESCE(finished_at, `+isoNow+`),
 		       status = CASE WHEN status = 'running' THEN 'failed' ELSE status END
 		WHERE id = ?`, response, in, out, msg, runID)
+	return err
+}
+
+// SetRunNote records what happened with a run's results after it ended.
+func (s *Store) SetRunNote(ctx context.Context, runID int64, note string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE agent_runs SET note = ? WHERE id = ?`, note, runID)
 	return err
 }
 
@@ -420,7 +427,7 @@ func (s *Store) queryRuns(ctx context.Context, where string, args ...any) ([]Run
 		SELECT r.id, r.project_id, p.name, g.key, g.name, COALESCE(r.module_id, 0), COALESCE(m.key, ''),
 		       a.name, r.status, r.provider, r.model, r.request,
 		       r.response, r.error, r.input_tokens, r.output_tokens, r.started_at,
-		       COALESCE(r.finished_at, ''), COALESCE(sb.name, '')
+		       COALESCE(r.finished_at, ''), COALESCE(sb.name, ''), r.note
 		FROM agent_runs r
 		JOIN projects p ON p.id = r.project_id
 		LEFT JOIN actors sb ON sb.id = r.stopped_by
@@ -438,7 +445,7 @@ func (s *Store) queryRuns(ctx context.Context, where string, args ...any) ([]Run
 		if err := rows.Scan(&r.ID, &r.ProjectID, &r.ProjectName, &r.AgentKey, &r.AgentName, &r.ModuleID, &r.ModuleKey,
 			&r.StartedBy, &r.Status, &r.Provider,
 			&r.Model, &r.Request, &r.Response, &r.Error, &r.InputTokens, &r.OutputTokens,
-			&r.StartedAt, &r.FinishedAt, &r.StoppedBy); err != nil {
+			&r.StartedAt, &r.FinishedAt, &r.StoppedBy, &r.Note); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

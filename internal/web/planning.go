@@ -16,6 +16,7 @@ import (
 	"github.com/wigy/shipwerk/internal/specwriter"
 	"github.com/wigy/shipwerk/internal/store"
 	"github.com/wigy/shipwerk/internal/telemetry"
+	"github.com/wigy/shipwerk/internal/visionfile"
 )
 
 // runTimeout bounds one background planning run, retries included.
@@ -96,7 +97,7 @@ func (s *Server) renderPlanning(w http.ResponseWriter, r *http.Request, p store.
 		"Asked":    len(qs),
 		"Runs":     runs,
 		"Running":  planning,
-		"Active":   len(active) > 0,
+		"Active":   len(active) > 0 || s.isPublishing(p.ID),
 		"Error":    errMsg,
 		"Statuses": store.ModuleStatuses,
 	})
@@ -205,19 +206,55 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.publishing.Store(run.ID, p.ID)
 	go func() {
+		defer s.publishing.Delete(run.ID)
 		defer run.End()
 		ctx, cancel := context.WithTimeout(run.Context, runTimeout)
 		defer cancel()
 		if err := planner.Run(ctx, s.store, client, agent, p.ID, run.ID, prompt); err != nil {
 			logRunError("planning", run.ID, p.ID, err)
+			return
 		}
+		s.publishVision(context.WithoutCancel(ctx), p.ID, run.ID, vision.BodyMD)
 	}()
 	http.Redirect(w, r, planningURL(p.ID), http.StatusSeeOther)
 }
 
+// publishVision commits the vision a finished planning run was made from to
+// the project's repository as VISION.md and pushes it. The outcome is noted
+// on the run; a failure doesn't affect the plan.
+func (s *Server) publishVision(ctx context.Context, projectID, runID int64, vision string) {
+	repos, err := s.store.Repositories(ctx, projectID)
+	note := ""
+	if err == nil {
+		note, err = visionfile.Publish(ctx, repos, vision)
+	}
+	if err != nil {
+		log.Printf("project %d: %s after planning run %d: %v", projectID, visionfile.Name, runID, err)
+		note = visionfile.Name + " wasn't updated in the repository: " + err.Error()
+	}
+	if note == "" {
+		return
+	}
+	if err := s.store.SetRunNote(ctx, runID, note); err != nil {
+		log.Printf("planning run %d: %v", runID, err)
+	}
+}
+
+// isPublishing reports whether a planning run of the project hasn't
+// finished its work, its vision's push included.
+func (s *Server) isPublishing(projectID int64) bool {
+	found := false
+	s.publishing.Range(func(_, p any) bool {
+		found = p == projectID
+		return !found
+	})
+	return found
+}
+
 // planningStatus lets the page poll until no agent run of the project is
-// in progress.
+// in progress and the vision is pushed.
 func (s *Server) planningStatus(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.loadProject(w, r)
 	if !ok {
@@ -232,7 +269,7 @@ func (s *Server) planningStatus(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(struct {
 		Running bool `json:"running"`
 		Active  int  `json:"active"`
-	}{len(active) > 0, len(active)})
+	}{len(active) > 0 || s.isPublishing(p.ID), len(active)})
 }
 
 // answerQuestion autosaves an answer (raw text body).
