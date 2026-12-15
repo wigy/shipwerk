@@ -214,7 +214,11 @@ func (o *Orchestrator) testsSection(ctx context.Context, projectID int64, testCm
 	if testCmd != "" {
 		fmt.Fprintf(&b, "Run `%s` before you finish: your work is done only when it passes. Shipwerk runs it after you and sends failures back to you.\n\n", testCmd)
 	} else {
-		b.WriteString("The repository has no test command set in Shipwerk yet; run the tests the way the project does.\n\n")
+		b.WriteString("The repository has no test command set in Shipwerk yet; run the tests the way the project does. " +
+			"Then put this on a line of its own in your final reply, with the command in backticks:\n\n" +
+			"    Test command: `<command>`\n\n" +
+			"It is one line of bash that runs every automated test from the repository's root and works in a fresh checkout, so it also installs dependencies if the tests need them (e.g. `go test ./...` or `npm ci && npm test`). " +
+			"Shipwerk runs it after you, sends failures back to you, and uses it for every later change once it passes.\n\n")
 	}
 	return b.String(), nil
 }

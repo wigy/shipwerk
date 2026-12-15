@@ -23,6 +23,7 @@ import (
 // $FAKE_DIR/coder or $FAKE_DIR/reviewer (the review agent is recognized by
 // its read-only tools):
 //   - coder: commit (a new file), dirty (leave a file uncommitted), nothing, sleep
+//     (its reply is $FAKE_DIR/coder-result, JSON-escaped, if that exists)
 //   - reviewer: approve, changes, garbage, modify (change a file)
 const fakeClaude = `#!/bin/sh
 case "$*" in *"Bash(git diff"*) role=reviewer ;; *) role=coder ;; esac
@@ -35,6 +36,7 @@ echo '{"type":"system","subtype":"init"}'
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Working on it"},{"type":"tool_use","name":"Bash","input":{"command":"go test ./..."}}]}}'
 echo '{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"boom"}]}}'
 result="Added the feature."
+[ "$role" = coder ] && [ -f "$FAKE_DIR/coder-result" ] && result=$(cat "$FAKE_DIR/coder-result")
 case "$mode" in
 commit) n=$(date +%s%N); echo "$n" > "f-$n.txt" && git add . && git commit -q -m "Change $n" ;;
 dirty) echo hi > left.txt ;;

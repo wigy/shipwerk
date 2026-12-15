@@ -227,7 +227,7 @@ func Prompt(in Input) string {
 			"Follow the style of the existing tests.\n\n" +
 			"If the code has no test setup for this level yet (no test framework, or no tests), the first spec sets it up: the framework, " +
 			"a first test of existing behaviour, one command that runs every test, and, for a repository on GitHub, a CI workflow that runs it. " +
-			"Name that command in the spec's summary, so a person can set it as the repository's test command in Shipwerk.\n")
+			"Name that command in the spec's summary, so it is clear what Shipwerk will run as the repository's test command.\n")
 	}
 	if t := strings.TrimSpace(in.Telemetry); t != "" {
 		b.WriteString("\n# What the running app reports\n\n" + t + "\n\n" +

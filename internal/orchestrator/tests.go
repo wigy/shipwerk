@@ -30,8 +30,10 @@ func (o *Orchestrator) testLevel(ctx context.Context, projectID int64) (string, 
 // test runs the repository's test command on the job's head, as the
 // automated_tests checkpoint says. A pass continues to review; a failure
 // goes back to the coding agent with the end of the output, at most
-// fix_limit times (shared with CI). Without a test command the job waits:
-// nothing merges untested unless a person continues without tests.
+// fix_limit times (shared with CI). A repository without a test command gets
+// it here: the one the coding agent reported, else the one its files show,
+// saved once it has passed. With neither the job waits: nothing merges
+// untested unless a person continues without tests.
 func (o *Orchestrator) test(ctx context.Context, s *step) outcome {
 	j := s.j
 	level, err := o.testLevel(ctx, j.ProjectID)
@@ -47,14 +49,20 @@ func (o *Orchestrator) test(ctx context.Context, s *step) outcome {
 	if j.AutotestOK() {
 		return advance(j, "The tests ran on "+short(j.HeadCommit)+" already.")
 	}
-	command := strings.TrimSpace(s.repo.TestCmd)
-	if command == "" {
-		return wait(j, fmt.Sprintf("Repository %s has no test command. Set it in the project settings (e.g. go test ./...) and retry, or continue without tests.", s.repo.Name))
-	}
 	if err := s.worktree(ctx); err != nil {
 		return fail(s.j, err.Error())
 	}
 	j = s.j
+	command := strings.TrimSpace(s.repo.TestCmd)
+	found := command == "" // not set by anyone: work it out
+	if found {
+		if command = reportedTestCmd(j.Summary); command == "" {
+			command = detectTestCmd(j.Worktree)
+		}
+		if command == "" {
+			return wait(j, fmt.Sprintf("Repository %s has no test command: the coding agent reported none and the code doesn't show one. Set it in the project settings (e.g. go test ./...) and retry, or continue without tests.", s.repo.Name))
+		}
+	}
 	s.logf("Running the tests on %s: %s", short(j.HeadCommit), command)
 	start := o.Now()
 	output, runErr := runTests(ctx, j.Worktree, command)
@@ -67,7 +75,17 @@ func (o *Orchestrator) test(ctx context.Context, s *step) outcome {
 		if err := s.update(bg, store.JobFields{"autotest_head": j.HeadCommit, "autotest_status": store.AutotestPassed}); err != nil {
 			return fail(j, err.Error())
 		}
-		return advance(j, fmt.Sprintf("The tests passed on %s in %s.", short(j.HeadCommit), took))
+		msg := fmt.Sprintf("The tests passed on %s in %s.", short(j.HeadCommit), took)
+		if found {
+			set, err := o.store.SetMissingTestCmd(bg, j.ProjectID, s.repo.ID, command, o.systemActor(bg))
+			if err != nil {
+				return fail(j, "saving the test command: "+err.Error())
+			}
+			if set {
+				msg += fmt.Sprintf(" Saved `%s` as the test command of repository %s.", command, s.repo.Name)
+			}
+		}
+		return advance(j, msg)
 	}
 	s.logf("The tests failed (%v); the end of their output:\n%s", runErr, clip(tail(output, 2000), 2000))
 	if err := s.update(bg, store.JobFields{"autotest_head": j.HeadCommit, "autotest_status": store.AutotestFailed}); err != nil {

@@ -133,6 +133,23 @@ func (s *Store) UpdateRepository(ctx context.Context, r Repository, actorID int6
 	return err
 }
 
+// SetMissingTestCmd sets the repository's test command if it has none, and
+// reports whether it did: a command someone chose is never replaced.
+func (s *Store) SetMissingTestCmd(ctx context.Context, projectID, id int64, cmd string, actorID int64) (bool, error) {
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" || strings.ContainsAny(cmd, "\n\r\x00") {
+		return false, ValidationError("test command: one line")
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE repositories SET test_cmd = ?, updated_by = ?, updated_at = `+isoNow+`
+		WHERE id = ? AND project_id = ? AND test_cmd = ''`, cmd, actorID, id, projectID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 func (s *Store) DeleteRepository(ctx context.Context, projectID, id int64) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM repositories WHERE project_id = ? AND id = ?`, projectID, id)
 	if err != nil {
