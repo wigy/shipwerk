@@ -76,10 +76,15 @@ func TestCheckpointKeysUnique(t *testing.T) {
 		stages[s] = true
 	}
 	for _, c := range checkpoint.All {
-		if seen[c.Key] || !stages[c.Stage] || !c.Allows(c.Default) || !c.Allows(c.WarnMode()) && c.Warning != "" {
+		if seen[c.Key] || !stages[c.Stage] || !c.Allows(c.Default) {
 			t.Errorf("bad checkpoint %+v", c)
 		}
 		seen[c.Key] = true
+		for _, m := range c.WarnModes() {
+			if c.Warning != "" && !c.Allows(m) {
+				t.Errorf("%s warns on unknown mode %q", c.Key, m)
+			}
+		}
 	}
 }
 

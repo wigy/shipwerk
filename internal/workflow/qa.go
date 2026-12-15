@@ -33,7 +33,7 @@ type PersonStep interface {
 }
 
 // QAStage tests an item by hand, as the project's manual_testing checkpoint
-// says. With no testing it passes at once. Otherwise it deploys the default
+// says. With no testing, or QA skipped, it passes at once. Otherwise it deploys the default
 // branch to the QA server, or to production for a project without one (the
 // deploy_qa checkpoint, or always for production, can make it wait for a
 // person to press Deploy), and then either the QA agent follows each spec's
@@ -82,7 +82,7 @@ func (h QAStage) Start(ctx context.Context, run Run) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if mode == checkpoint.TestNone {
+	if !checkpoint.ManualTests(mode) {
 		return qaSkip, nil
 	}
 	if tested, err := h.Store.ItemTestedInJobs(ctx, run.Item.ID); err != nil {
@@ -218,7 +218,7 @@ func (h QAStage) afterDeploy(ctx context.Context, run Run, dep store.Deployment)
 	}
 	await := Outcome{Status: Pending, Message: awaitMessage(dep), Ref: qaAwait + strconv.FormatInt(dep.ID, 10)}
 	switch mode {
-	case checkpoint.TestNone:
+	case checkpoint.TestNone, checkpoint.TestSkip:
 		return Outcome{Status: Succeeded, Message: "Manual testing was turned off for this project."}, nil
 	case checkpoint.TestHuman:
 		return await, nil

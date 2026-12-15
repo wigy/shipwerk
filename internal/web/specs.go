@@ -350,7 +350,7 @@ func (s *Server) renderSpec(w http.ResponseWriter, r *http.Request, p store.Proj
 		actions[a] = true
 	}
 	s.renderStatus(w, code, "spec", map[string]any{"Project": p, "Spec": sp, "HTML": s.renderHTML(sp.BodyMD),
-		"TestHTML": s.renderHTML(sp.TestMD), "Testing": testing.Mode != checkpoint.TestNone, "Jobs": jobs, "ModuleJob": moduleJob, "Repos": usable, "AutoStart": startCoding.IsAuto(),
+		"TestHTML": s.renderHTML(sp.TestMD), "Testing": checkpoint.ManualTests(testing.Mode), "Jobs": jobs, "ModuleJob": moduleJob, "Repos": usable, "AutoStart": startCoding.IsAuto(),
 		"CanStart": s.opts.Orchestrator != nil, "OpenQuestions": len(open),
 		"Form": form, "Message": msg, "Actions": actions, "Editing": r.URL.Query().Has("edit") || code != http.StatusOK})
 }

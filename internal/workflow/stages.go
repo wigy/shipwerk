@@ -187,7 +187,7 @@ func (h CodingStage) followUp(ctx context.Context, run Run) error {
 		return err
 	}
 	test := ""
-	if testing.Mode != checkpoint.TestNone {
+	if checkpoint.ManualTests(testing.Mode) {
 		test = "Repeat what failed and check that it now works:\n\n> " +
 			strings.ReplaceAll(strings.TrimSpace(ret.Comment), "\n", "\n> ")
 	}

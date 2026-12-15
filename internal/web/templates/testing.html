@@ -3,14 +3,14 @@
 {{define "content"}}{{$id := .Project.ID}}
 <div class="page-head">
   <h1>Testing</h1>
-  <p class="lead">After CI passes, each change is deployed to the test server and tested by its spec's testing steps before it merges.
-    Testing is <a href="/projects/{{$id}}/settings#cp-manual_testing"><strong>{{.Testing.ModeLabel}}</strong></a>{{if .Testing.HasTarget}}, on
+  <p class="lead">{{if .Testing.Tests}}After CI passes, each change is deployed to the test server and tested by its spec's testing steps before it merges.{{else}}Changes merge after CI passes, without being deployed or tested here.{{end}}
+    Testing is <a href="/projects/{{$id}}/settings#cp-manual_testing"><strong>{{.Testing.ModeLabel}}</strong></a>{{if and .Testing.Tests .Testing.HasTarget}}, on
     the <a href="/projects/{{$id}}/settings#deploy-{{.Testing.Target.Env}}">{{.Testing.Target.Label}}</a> server{{with .Testing.Target.URL}} at <a href="{{.}}">{{.}}</a>{{end}}{{end}}.</p>
 </div>
 {{if eq .Done "accepted"}}<p class="ok" role="status">Accepted: the change goes on to merge.</p>
 {{else if eq .Done "declined"}}<p class="ok" role="status">Declined: the change went back to the coding agent with your comment.</p>
 {{else if eq .Done "skipped"}}<p class="ok" role="status">The change goes on to merge without testing.</p>{{end}}
-{{if not .Testing.HasTarget}}<p class="warn">No server to test on. Add a QA server in the <a href="/projects/{{$id}}/settings#deployment">project settings</a>.</p>{{end}}
+{{if and .Testing.Tests (not .Testing.HasTarget)}}<p class="warn">No server to test on. Add a QA server in the <a href="/projects/{{$id}}/settings#deployment">project settings</a>.</p>{{end}}
 {{if .Testing.HasRunning}}{{with .Testing.Running}}
 <p class="small muted">The {{$.Testing.Target.Label}} server runs <code>{{printf "%.12s" .Commit}}</code>{{with .Version}} ({{.}}){{end}}
   <span class="pill pill-deploy-{{.Status}}">{{.Status}}</span> · <a href="/projects/{{$id}}/deployments/{{.ID}}">deployment {{.ID}}</a>{{if .JobID}} for <a href="/projects/{{$id}}/testing/{{.JobID}}">job {{.JobID}}</a>{{end}}</p>

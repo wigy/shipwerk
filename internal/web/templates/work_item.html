@@ -69,13 +69,13 @@
   {{else}}<p class="muted">No specs yet: the specs stage writes them.</p>{{end}}
 </section>
 
-{{if or (ne .QA.Mode "none") (eq .Item.Stage "qa")}}
+{{if or .QA.Testing (eq .Item.Stage "qa")}}
 <section class="card qa" id="qa">
   <div class="bar"><h2>Manual testing</h2>
-    <span class="pill pill-review-{{.QA.Mode}}">{{if eq .QA.Mode "agent"}}QA agent{{else if eq .QA.Mode "human"}}by a person{{else}}off{{end}}</span>
+    <span class="pill pill-review-{{if .QA.Testing}}{{.QA.Mode}}{{else}}none{{end}}">{{if eq .QA.Mode "agent"}}QA agent{{else if eq .QA.Mode "human"}}by a person{{else if eq .QA.Mode "skip"}}QA skipped{{else}}off{{end}}</span>
     <a href="/projects/{{.Project.ID}}/settings#cp-manual_testing" class="edit-link">Change</a></div>
-  {{if eq .QA.Mode "none"}}
-    <p class="muted small">This project does no manual testing: the QA stage passes without deploying.</p>
+  {{if not .QA.Testing}}
+    <p class="muted small">{{if eq .QA.Mode "skip"}}This project skips QA: work goes straight to release.{{else}}This project does no manual testing: the QA stage passes without deploying.{{end}}</p>
   {{else}}
     {{with .QA.Target}}<p class="small">Tested on <strong>{{.Label}}</strong>{{if .URL}} at <a href="{{.URL}}">{{.URL}}</a>{{end}}.</p>
     {{else}}<p class="err small">No server to test on. Add a QA or production deployment in the <a href="/projects/{{.Project.ID}}/settings#deployment">project settings</a>.</p>{{end}}

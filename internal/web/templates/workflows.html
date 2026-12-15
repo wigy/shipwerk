@@ -45,7 +45,7 @@
       {{range $i, $st := .Stages}}
       <li class="flow-stage">
         <strong>{{.Label}}</strong>
-        <span class="muted small">{{if index $.Manual .Key}}reported by a person{{else if eq .Key "qa"}}deployed, then tested as <a href="/projects/{{$id}}/settings#cp-manual_testing">set</a>{{else}}run by an agent{{end}}</span>
+        <span class="muted small">{{if .Skipped}}<a href="/projects/{{$id}}/settings#cp-manual_testing">skipped</a>{{else if index $.Manual .Key}}reported by a person{{else if eq .Key "qa"}}deployed, then tested as <a href="/projects/{{$id}}/settings#cp-manual_testing">set</a>{{else}}run by an agent{{end}}</span>
       </li>
       {{if .Configurable}}
       <li class="flow-gate{{if .ApprovalAfter}} on{{end}}">

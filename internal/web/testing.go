@@ -23,7 +23,8 @@ type testingView struct {
 
 // testingContext is what both testing pages show about how testing works.
 type testingContext struct {
-	Mode       string // checkpoint.TestHuman, TestAgent or TestNone
+	Mode       string // checkpoint.TestHuman, TestAgent, TestNone or TestSkip
+	Tests      bool   // someone tests: not TestNone or TestSkip
 	ModeLabel  string
 	Target     store.DeployTarget
 	HasTarget  bool
@@ -37,9 +38,9 @@ func (s *Server) testingContext(ctx context.Context, projectID int64) (testingCo
 	if err != nil {
 		return c, err
 	}
-	c.Mode = cp.Mode
+	c.Mode, c.Tests = cp.Mode, checkpoint.ManualTests(cp.Mode)
 	c.ModeLabel = map[string]string{checkpoint.TestHuman: "by a person", checkpoint.TestAgent: "by the QA agent",
-		checkpoint.TestNone: "off"}[cp.Mode]
+		checkpoint.TestNone: "off", checkpoint.TestSkip: "skipped"}[cp.Mode]
 	c.Target, err = s.store.TestTarget(ctx, projectID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return c, err

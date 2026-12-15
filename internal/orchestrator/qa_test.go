@@ -206,7 +206,13 @@ func TestQAServerHeldByAnotherJob(t *testing.T) {
 }
 
 func TestTestingSkipped(t *testing.T) {
-	e, q := qaSetup(t, checkpoint.TestNone)
+	for mode, msg := range map[string]string{checkpoint.TestNone: "manual testing is off", checkpoint.TestSkip: "this project skips QA"} {
+		t.Run(mode, func(t *testing.T) { testTestingSkipped(t, mode, msg) })
+	}
+}
+
+func testTestingSkipped(t *testing.T, mode, msg string) {
+	e, q := qaSetup(t, mode)
 	sp := e.testedSpec(t, "store", "Rename", "1. Rename it.")
 	e.agentModes(t, "coder", "commit")
 	e.agentModes(t, "reviewer", "approve")
@@ -215,7 +221,7 @@ func TestTestingSkipped(t *testing.T) {
 	e.passCI(t, id)
 	j := e.settle(t, id, time.Minute)
 	if j.Status != store.JobDone || j.TestStatus != store.TestSkipped || q.deploys != 0 ||
-		!strings.Contains(e.events(id), "qa/advance/shipwerk: No testing: manual testing is off") {
+		!strings.Contains(e.events(id), "qa/advance/shipwerk: No testing: "+msg) {
 		t.Fatalf("%s %s\n%s", j.Status, j.TestStatus, e.events(id))
 	}
 }

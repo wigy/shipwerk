@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/wigy/shipwerk/internal/checkpoint"
 	"github.com/wigy/shipwerk/internal/store"
 	"github.com/wigy/shipwerk/internal/workflow"
 )
@@ -171,7 +172,8 @@ type itemSpec struct {
 
 // qaView is the work item page's manual testing card.
 type qaView struct {
-	Mode       string // manual_testing: human, agent or none
+	Mode       string // manual_testing: human, agent, none or skip
+	Testing    bool   // someone tests: not none or skip
 	Target     *store.DeployTarget
 	Deployment *store.Deployment // the latest made for the active QA run
 	CanDeploy  bool              // the QA run waits for a person to deploy
@@ -184,7 +186,7 @@ func (s *Server) qaState(ctx context.Context, item store.WorkItem) (qaView, erro
 	if err != nil {
 		return v, err
 	}
-	v.Mode = mode.Mode
+	v.Mode, v.Testing = mode.Mode, checkpoint.ManualTests(mode.Mode)
 	t, err := s.store.TestTarget(ctx, item.ProjectID)
 	switch {
 	case err == nil:

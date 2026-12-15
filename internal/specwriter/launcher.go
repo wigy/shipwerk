@@ -79,7 +79,7 @@ func (l *Launcher) context(ctx context.Context, projectID int64) (Input, error) 
 		return in, err
 	}
 	testing, err := st.ProjectCheckpoint(ctx, projectID, "manual_testing")
-	in.ManualTesting = testing.Mode != checkpoint.TestNone
+	in.ManualTesting = checkpoint.ManualTests(testing.Mode)
 	if err != nil {
 		return in, err
 	}

@@ -139,7 +139,7 @@
       const card = f.closest(".checkpoint");
       const mode = f.elements.mode.value;
       card.dataset.mode = mode === "inherit" ? card.dataset.global : mode;
-      if (card.dataset.warnOn) card.dataset.warn = card.dataset.mode === card.dataset.warnOn ? "on" : "";
+      if (card.dataset.warnOn) card.dataset.warn = card.dataset.warnOn.split(" ").includes(card.dataset.mode) ? "on" : "";
     }));
 
   // Highlight the diagram box whose details are open (#m-<key>).

@@ -3,6 +3,8 @@
 // live here; the store keeps only the modes a human has chosen.
 package checkpoint
 
+import "slices"
+
 // Modes.
 const (
 	Human = "human" // wait for a person
@@ -21,7 +23,12 @@ const (
 	TestHuman = "human" // a person follows the specs' testing sections
 	TestAgent = "agent" // the QA agent does
 	TestNone  = "none"  // no manual testing: specs have no testing section
+	TestSkip  = "skip"  // no QA at all: as none, and nothing asks for approval after QA
 )
+
+// ManualTests reports whether a manual_testing mode has anyone test
+// changes.
+func ManualTests(mode string) bool { return mode != TestNone && mode != TestSkip }
 
 // Automated test levels: which tests every change must bring and pass.
 const (
@@ -49,10 +56,10 @@ type Checkpoint struct {
 	// InUse is false for checkpoints of parts that aren't built yet; their
 	// setting takes effect once those parts exist.
 	InUse bool
-	// Warning is shown when the checkpoint is set to WarnOn (Auto unless
-	// set).
+	// Warning is shown when the checkpoint is set to one of WarnOn (Auto
+	// unless set).
 	Warning string
-	WarnOn  string
+	WarnOn  []string
 	// Options lists the modes; empty means Human and Auto.
 	Options []Option
 }
@@ -75,12 +82,17 @@ func (c Checkpoint) Allows(mode string) bool {
 	return false
 }
 
-// WarnMode is the mode that shows the warning.
-func (c Checkpoint) WarnMode() string {
-	if c.WarnOn != "" {
+// WarnModes are the modes that show the warning.
+func (c Checkpoint) WarnModes() []string {
+	if len(c.WarnOn) > 0 {
 		return c.WarnOn
 	}
-	return Auto
+	return []string{Auto}
+}
+
+// Warns reports whether mode shows the warning.
+func (c Checkpoint) Warns(mode string) bool {
+	return c.Warning != "" && slices.Contains(c.WarnModes(), mode)
 }
 
 // Stages in pipeline order.
@@ -105,12 +117,12 @@ var All = []Checkpoint{
 		Description: "Unit: every spec names the unit tests for the logic it adds or changes, the coding agent writes them, and the repository's test command must pass before the change is reviewed; failures go back to the coding agent. Unit + integration: also tests across real components (database, HTTP handlers, files), with outside services faked. No tests: none are required and the test command doesn't run.",
 		Default:     TestsUnit, InUse: true,
 		Options: []Option{{TestsNone, "No tests"}, {TestsUnit, "Unit"}, {TestsIntegration, "Unit + integration"}},
-		Warning: "Changes merge without automated tests.", WarnOn: TestsNone},
+		Warning: "Changes merge without automated tests.", WarnOn: []string{TestsNone}},
 	{Key: "review", Stage: "Review", Name: "Review the change",
 		Description: "Agent: the review agent reviews every change; an approval continues to the pull request and requested changes go back to the coding agent (up to the review agent's round limit). Human: the review agent doesn't run; a person reads the change on the job page and accepts it or sends it back. No review: the change goes straight to the pull request; merging still follows the merge checkpoint.",
 		Default:     ReviewAgent, InUse: true,
 		Options: []Option{{ReviewHuman, "Human"}, {ReviewAgent, "Agent"}, {ReviewNone, "No review"}},
-		Warning: "Code written by an agent goes to a pull request without anyone reviewing it.", WarnOn: ReviewNone},
+		Warning: "Code written by an agent goes to a pull request without anyone reviewing it.", WarnOn: []string{ReviewNone}},
 	{Key: "open_pr", Stage: "Delivery", Name: "Open pull request",
 		Description: "Automatic: after review the branch is pushed and a pull request is opened on GitHub. Human: a person confirms first.",
 		Default:     Auto, InUse: true},
@@ -122,10 +134,10 @@ var All = []Checkpoint{
 		Description: "Automatic: when a work item reaches QA, the default branch is deployed to the QA server. Human: a person presses Deploy on the item first. Testing on production (a project without a QA server) always waits for a person to deploy.",
 		Default:     Auto, InUse: true},
 	{Key: "manual_testing", Stage: "QA", Name: "Manual testing",
-		Description: "Human: a person follows each spec's manual testing section on the QA server (or production, without one) and reports the outcome. Agent: the QA agent follows them and returns failures to coding. No testing: specs have no testing section and the QA stage passes without deploying.",
+		Description: "Human: a person follows each spec's manual testing section on the QA server (or production, without one) and reports the outcome. Agent: the QA agent follows them and returns failures to coding. No testing: specs have no testing section and the QA stage passes without deploying; work items still wait for approval after QA where the workflow asks for it. Skip QA: as no testing, and no approval after QA either, so work goes straight from coding to release.",
 		Default:     TestHuman, InUse: true,
-		Options: []Option{{TestHuman, "Human"}, {TestAgent, "Agent"}, {TestNone, "No testing"}},
-		Warning: "Work items pass QA without anyone trying the change.", WarnOn: TestNone},
+		Options: []Option{{TestHuman, "Human"}, {TestAgent, "Agent"}, {TestNone, "No testing"}, {TestSkip, "Skip QA"}},
+		Warning: "Work items pass QA without anyone trying the change.", WarnOn: []string{TestNone, TestSkip}},
 	{Key: "release_live", Stage: "Release", Name: "Release to production",
 		Description: "Human: work that passed QA waits until a person releases it on the Releases page. Automatic: when an item reaches the release stage, everything waiting is released at once: the commit that passed QA is tagged with the next version and deployed to production.",
 		Default:     Human, InUse: true,

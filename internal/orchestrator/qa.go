@@ -45,7 +45,10 @@ func (o *Orchestrator) qa(ctx context.Context, s *step) outcome {
 	if err != nil {
 		return fail(j, err.Error())
 	}
-	if cp.Mode == checkpoint.TestNone {
+	if cp.Mode == checkpoint.TestSkip {
+		return s.skipTest(ctx, "No testing: this project skips QA.")
+	}
+	if !checkpoint.ManualTests(cp.Mode) {
 		return s.skipTest(ctx, "No testing: manual testing is off for this project.")
 	}
 	if strings.TrimSpace(j.SpecTest) == "" {

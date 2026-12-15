@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/wigy/shipwerk/internal/checkpoint"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
 // Where a stage's approval choice comes from.
 const (
 	SourceDefault    = "default"    // the workflow's definition
-	SourceCheckpoint = "checkpoint" // the spec approval checkpoint (specs stage only)
+	SourceCheckpoint = "checkpoint" // the spec approval (specs stage) or manual testing (QA stage) checkpoint
 	SourceProject    = "project"    // a person's choice for the project
 )
 
@@ -21,7 +22,8 @@ type StageSetting struct {
 	Stage
 	Default      bool   // ApprovalAfter in the definition
 	Source       string // SourceDefault, SourceCheckpoint or SourceProject
-	Configurable bool   // false for the last stage: nothing follows it
+	Configurable bool   // false for the last stage (nothing follows it) and for a skipped one
+	Skipped      bool   // the project skips QA
 	UpdatedBy    string // for SourceProject
 	UpdatedAt    string
 }
@@ -38,13 +40,18 @@ type ProjectWorkflow struct {
 // after specs follows the project's spec approval checkpoint when that is
 // automatic
 // (the specs are then approved without asking); otherwise the definition's
-// default applies.
+// default applies. While the manual testing checkpoint skips QA, nothing
+// asks for approval after QA, whatever was chosen.
 func projectDefinition(ctx context.Context, st *store.Store, projectID int64, itemType string) (Definition, []StageSetting, error) {
 	d, ok := Definitions[itemType]
 	if !ok {
 		return d, nil, fmt.Errorf("no workflow for %q", itemType)
 	}
 	cp, err := st.ProjectCheckpoint(ctx, projectID, "spec_approval")
+	if err != nil {
+		return d, nil, err
+	}
+	testing, err := st.ProjectCheckpoint(ctx, projectID, "manual_testing")
 	if err != nil {
 		return d, nil, err
 	}
@@ -59,6 +66,9 @@ func projectDefinition(ctx context.Context, st *store.Store, projectID int64, it
 		set := StageSetting{Default: s.ApprovalAfter, Source: SourceDefault, Configurable: i < len(d.Stages)-1}
 		if s.Key == StageSpecs && s.ApprovalAfter && cp.IsAuto() {
 			s.ApprovalAfter, set.Source = false, SourceCheckpoint
+		}
+		if s.Key == StageQA && testing.Mode == checkpoint.TestSkip {
+			s.ApprovalAfter, set.Source, set.Configurable, set.Skipped = false, SourceCheckpoint, false, true
 		}
 		for _, c := range chosen {
 			if c.ItemType == itemType && c.Stage == s.Key && set.Configurable {
@@ -109,6 +119,9 @@ func (s *Service) SetApprovals(ctx context.Context, projectID int64, itemType st
 			return store.ValidationError(fmt.Sprintf("the %s workflow has no stage %q", itemType, key))
 		}
 		if !current[i].Configurable {
+			if on && current[i].Skipped {
+				return store.ValidationError("this project skips QA, so nothing can wait for approval after it")
+			}
 			if on {
 				return store.ValidationError(fmt.Sprintf("%s is the last stage: nothing follows it to wait for, so it can't ask for approval", current[i].Label))
 			}

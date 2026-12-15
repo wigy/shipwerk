@@ -72,7 +72,7 @@
 <section class="stage">
   <h3>{{.Name}}</h3>
   {{range .Checkpoints}}{{$cp := .}}
-  <div class="card checkpoint" id="cp-{{.Key}}" data-mode="{{.Mode}}" data-global="{{.GlobalMode}}"{{if .Warning}} data-warn-on="{{.WarnMode}}"{{if eq .Mode .WarnMode}} data-warn="on"{{end}}{{end}}>
+  <div class="card checkpoint" id="cp-{{.Key}}" data-mode="{{.Mode}}" data-global="{{.GlobalMode}}"{{if .Warning}} data-warn-on="{{range .WarnModes}}{{.}} {{end}}"{{if .Warns .Mode}} data-warn="on"{{end}}{{end}}>
     <div class="cp-head">
       <h3>{{.Name}}</h3>
       {{if not .InUse}}<span class="pill">not in use yet</span>{{end}}

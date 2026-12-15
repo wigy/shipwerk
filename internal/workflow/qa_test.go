@@ -110,6 +110,45 @@ func TestQASkipped(t *testing.T) {
 	}
 }
 
+// Skipping QA also drops the approval after it, even one the project chose,
+// and turning it off again brings the choice back.
+func TestQASkippedCompletely(t *testing.T) {
+	ctx := context.Background()
+	q := qaSetup(t, "human")
+	choose := func() error {
+		return q.svc.SetApprovals(ctx, 1, store.WorkBug, map[string]bool{StageCoding: false, StageQA: true}, q.wigy.ID)
+	}
+	if err := q.svc.SetApprovals(ctx, 1, store.WorkBug, map[string]bool{StageQA: false}, q.wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := choose(); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.st.SetProjectCheckpoint(ctx, 1, "manual_testing", "skip", q.wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	id := q.toQA(t)
+	q.tick(2)
+	if w := q.item(t, id); w.Stage != StageRelease {
+		t.Fatalf("item at %s/%s (%s), want release", w.Stage, w.State, w.Message)
+	}
+	if len(q.d.starts) != 0 {
+		t.Error("deployed with QA skipped")
+	}
+	if got := approvals(t, q.env, 1, store.WorkBug)[StageQA]; got != "off/checkpoint" {
+		t.Errorf("skipped: %s", got)
+	}
+	if err := choose(); err == nil || !strings.Contains(err.Error(), "skips QA") {
+		t.Errorf("approval after skipped QA: %v", err)
+	}
+	if err := q.st.ClearProjectCheckpoint(ctx, 1, "manual_testing"); err != nil {
+		t.Fatal(err)
+	}
+	if got := approvals(t, q.env, 1, store.WorkBug)[StageQA]; got != "on/project" {
+		t.Errorf("after turning QA back on: %s", got)
+	}
+}
+
 func TestQANoServer(t *testing.T) {
 	q := qaSetup(t, "human")
 	id := q.toQA(t)
