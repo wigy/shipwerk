@@ -19,4 +19,18 @@
   {{end}}
 </ol>
 {{else}}<p class="empty muted">No {{.Kind.Key}} yet.</p>{{end}}
+{{if .Answers}}
+<section class="questions" id="answers">
+  <h2>Answers to agents' questions</h2>
+  <p class="muted small">What people answered when agents asked, newest first. Agents follow these as well as the decisions.</p>
+  {{range .Answers}}
+  <div class="question card">
+    <p><strong>{{.Question.Question}}</strong></p>
+    <p class="answer-text">{{.Answer}}</p>
+    <p class="small muted">asked by {{.AskedBy}}{{if .AnsweredBy}} · answered by {{.AnsweredBy}}{{end}}{{if not .DecisionID}} · <a href="{{.URL}}">Edit answer</a>{{end}}</p>
+    {{template "answer-decision" .Question}}
+  </div>
+  {{end}}
+</section>
+{{end}}
 {{end}}

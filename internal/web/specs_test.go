@@ -80,6 +80,9 @@ func TestSpecQuestions(t *testing.T) {
 			t.Errorf("module page missing %q", want)
 		}
 	}
+	if strings.Contains(page, "can't run") {
+		t.Error("module page says the spec writer can't run")
+	}
 	if strings.Contains(page, "Who plans?") {
 		t.Error("planning question on the module specs page")
 	}

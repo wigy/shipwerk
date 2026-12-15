@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -61,7 +62,40 @@ func (s *Server) itemsPage(w http.ResponseWriter, r *http.Request, k store.ItemK
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "items", map[string]any{"Project": p, "Kind": k, "Items": items})
+	data := map[string]any{"Project": p, "Kind": k, "Items": items}
+	if k.Key == store.Decisions.Key {
+		qs, err := s.store.AnsweredQuestions(r.Context(), p.ID)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		var answers []answerRow
+		for i := len(qs) - 1; i >= 0; i-- { // newest first, as on the question pages
+			answers = append(answers, answerRow{qs[i], questionURL(qs[i])})
+		}
+		data["Answers"] = answers
+	}
+	s.render(w, "items", data)
+}
+
+// answerRow is an answered question with the page to edit its answer on.
+type answerRow struct {
+	store.Question
+	URL string
+}
+
+// questionURL is where a question is shown and answered.
+func questionURL(q store.Question) string {
+	base := "/projects/" + strconv.FormatInt(q.ProjectID, 10)
+	switch q.SourceKind {
+	case store.SourceModule:
+		base += "/specs/modules/" + url.PathEscape(q.SourceRef)
+	case store.SourceWorkItem:
+		base += "/work/" + url.PathEscape(q.SourceRef)
+	default:
+		base += "/planning/questions"
+	}
+	return base + "#q-" + strconv.FormatInt(q.ID, 10)
 }
 
 // loadItem resolves project and item from the path.

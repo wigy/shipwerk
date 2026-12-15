@@ -169,7 +169,7 @@ func onlyComments(feedback []store.Feedback) bool {
 }
 
 // prompt is the coding agent's user message: the spec snapshot, its module,
-// the project's accepted decisions, the automated tests it must bring and
+// the project's accepted decisions and people's answers, the automated tests it must bring and
 // any feedback on earlier attempts.
 func (o *Orchestrator) prompt(ctx context.Context, j store.Job, feedback []store.Feedback, testCmd string) (string, error) {
 	var b strings.Builder
@@ -183,22 +183,11 @@ func (o *Orchestrator) prompt(ctx context.Context, j store.Job, feedback []store
 			fmt.Fprintf(&b, "# Module this spec belongs to: %s\n\n%s\n\n%s\n\n", m.Title, m.Summary, strings.TrimSpace(m.BodyMD))
 		}
 	}
-	decisions, err := o.store.Items(ctx, store.Decisions, j.ProjectID)
+	choices, err := o.choices(ctx, j)
 	if err != nil {
 		return "", err
 	}
-	var accepted []store.Item
-	for _, d := range decisions {
-		if d.Status == "accepted" {
-			accepted = append(accepted, d)
-		}
-	}
-	if len(accepted) > 0 {
-		b.WriteString("# Accepted project decisions\n\n")
-		for _, d := range accepted {
-			fmt.Fprintf(&b, "## %s\n\n%s\n\n", d.Title, strings.TrimSpace(d.BodyMD))
-		}
-	}
+	b.WriteString(choices)
 	tests, err := o.testsSection(ctx, j.ProjectID, testCmd, true)
 	if err != nil {
 		return "", err
@@ -216,6 +205,45 @@ You are in a git worktree of the project's repository, on a branch made for this
 
 When you are done, reply with a short summary: what you changed, how you tested it, and anything left open. If the spec can't be implemented as written, change nothing and explain why.
 `)
+	return b.String(), nil
+}
+
+// choices is what people decided that bears on the job, for the coding and
+// review agents: the accepted decisions, and the answers to agents'
+// questions about the plan, the job's module and its work item. An answer
+// that became a decision is left to the decision.
+func (o *Orchestrator) choices(ctx context.Context, j store.Job) (string, error) {
+	var b strings.Builder
+	decisions, err := o.store.Items(ctx, store.Decisions, j.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	head := "# Accepted project decisions\n\n"
+	for _, d := range decisions {
+		if d.Status == "accepted" {
+			fmt.Fprintf(&b, "%s## %s\n\n%s\n\n", head, d.Title, strings.TrimSpace(d.BodyMD))
+			head = ""
+		}
+	}
+	spec, err := o.store.Spec(ctx, j.ProjectID, j.SpecID)
+	if err != nil {
+		return "", err
+	}
+	answered, err := o.store.AnsweredQuestions(ctx, j.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	head = "# Answers people gave to agents' questions\n\nOldest first; a later answer refines an earlier one. They explain what the project wants, " +
+		"so the change must not contradict them. They don't widen its scope: what the spec leaves out belongs to other work.\n\n"
+	for _, q := range answered {
+		about := q.Topic == store.TopicPlanning ||
+			q.SourceKind == store.SourceModule && q.SourceRef == j.ModuleKey ||
+			q.SourceKind == store.SourceWorkItem && spec.WorkItemID != 0 && q.SourceRef == strconv.FormatInt(spec.WorkItemID, 10)
+		if about && q.DecisionID == 0 {
+			fmt.Fprintf(&b, "%sQ: %s\nA: %s\n\n", head, strings.TrimSpace(q.Question), strings.TrimSpace(q.Answer))
+			head = ""
+		}
+	}
 	return b.String(), nil
 }
 
@@ -379,7 +407,14 @@ Changed files:
 	if err != nil {
 		return fail(j, err.Error())
 	}
-	prompt += "\n" + tests
+	choices, err := o.choices(ctx, j)
+	if err != nil {
+		return fail(j, err.Error())
+	}
+	if choices != "" {
+		choices += "A change that contradicts a decision or an answer is a reason to request changes.\n\n"
+	}
+	prompt += "\n" + choices + tests
 	res, agent, out, ok := s.runAgent(ctx, ReviewerKey, reviewer.SystemPrompt+"\n\n"+reviewContract, ReviewTools, prompt)
 	if !ok {
 		if out.status == "" {

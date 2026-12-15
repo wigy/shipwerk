@@ -305,6 +305,32 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// decideAnswer makes a decision of a question's answer and opens it, so its
+// title and text can be reworded.
+func (s *Server) decideAnswer(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	qid, err := strconv.ParseInt(r.PathValue("qid"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	id, err := s.store.DecideAnswer(r.Context(), p.ID, qid, s.who(r.Context()).ID)
+	var invalid store.ValidationError
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.As(err, &invalid):
+		http.Error(w, invalid.Error(), http.StatusUnprocessableEntity)
+	case err != nil:
+		s.fail(w, err)
+	default:
+		http.Redirect(w, r, itemURL(store.Decisions, p.ID, id), http.StatusSeeOther)
+	}
+}
+
 // runRefusal turns the reasons a run may not start into a message for the
 // user.
 func runRefusal(err error) (string, bool) {

@@ -250,9 +250,7 @@ func (s *Server) moduleSpecsPage(w http.ResponseWriter, r *http.Request) {
 		if len(runs) > 0 {
 			data["LastRun"] = runs[0]
 		}
-		if _, err := s.client(agent.Provider); err != nil {
-			data["AgentProblem"] = err.Error()
-		}
+		data["NoRunner"] = s.specs.Runner == nil
 		data["Agent"], data["ModuleID"] = agent, moduleID
 	}
 	s.render(w, "module_specs", data)

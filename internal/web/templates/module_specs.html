@@ -9,8 +9,8 @@
   <p class="complete-note"><span class="pill pill-complete">complete</span> This module is complete, so no more specs are written for it. Set its status on the <a href="/projects/{{.Project.ID}}/planning#m-{{.Key}}">planning</a> page to change that.</p>
   {{else if .InPlan}}
   <section class="card write-specs">
-    {{if .AgentProblem}}
-      <p class="err">The {{.Agent.Name}} agent can't run: {{.AgentProblem}}. Check its provider in <a href="/settings#agent-{{.Agent.Key}}">Settings</a>.</p>
+    {{if .NoRunner}}
+      <p class="err">The {{.Agent.Name}} agent can't run: this server can't run workspace agents.</p>
     {{else if .Agent.Stopped}}
       <p class="warn">The {{.Agent.Name}} agent is stopped. Start it on the <a href="/overview">overview</a>.</p>
     {{end}}

@@ -199,7 +199,7 @@ func Prompt(in Input) string {
 		}
 		fmt.Fprintf(&b, "\n# %s\n", heading)
 		for _, q := range list {
-			if answer := strings.TrimSpace(q.Answer); answer != "" {
+			if answer := q.AnswerText(); answer != "" {
 				fmt.Fprintf(&b, "\nQ: %s\nA (%s): %s\n", q.Question, q.AnsweredBy, answer)
 			} else {
 				fmt.Fprintf(&b, "\nQ: %s\nNot answered yet.\n", q.Question)

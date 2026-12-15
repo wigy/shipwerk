@@ -111,7 +111,7 @@ func Prompt(in Input) string {
 	if len(answered) > 0 {
 		b.WriteString("\n# Answers to your questions\n")
 		for _, q := range answered {
-			fmt.Fprintf(&b, "\nQ: %s\nA (%s): %s\n", q.Question, q.AnsweredBy, strings.TrimSpace(q.Answer))
+			fmt.Fprintf(&b, "\nQ: %s\nA (%s): %s\n", q.Question, q.AnsweredBy, q.AnswerText())
 		}
 	}
 	if len(open) > 0 {
