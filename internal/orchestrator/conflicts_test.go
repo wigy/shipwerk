@@ -203,3 +203,13 @@ func TestPRComments(t *testing.T) {
 		t.Fatalf("%s %s", j.Status, j.Reason)
 	}
 }
+
+// Another pull request merging at the same moment doesn't need a person.
+func TestMergeRaceRetries(t *testing.T) {
+	e := setup(t)
+	j, _ := e.atMerge(t)
+	e.gh.mergeErr = &github.Error{Status: 405, Message: "Base branch was modified. Review and try the merge again."}
+	if j = e.settle(t, j.ID, time.Minute); j.Status != store.JobDone || e.gh.called("merge") != 2 {
+		t.Fatalf("%s %s %s", j.Stage, j.Status, j.Reason)
+	}
+}

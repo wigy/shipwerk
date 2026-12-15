@@ -60,6 +60,7 @@ type fakeGitHub struct {
 	next      int
 	runs      map[string][]github.WorkflowRun // by head sha
 	createErr error
+	mergeErr  error // returned once
 	comments  []github.Comment
 	writers   map[string]bool
 }
@@ -143,6 +144,10 @@ func (f *fakeGitHub) Merge(ctx context.Context, r github.Repo, number int, sha, 
 	f.call("merge %d %s", number, sha)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.mergeErr; err != nil {
+		f.mergeErr = nil
+		return "", err
+	}
 	f.prs[number].Merged = true
 	return "m" + sha[:7], nil
 }

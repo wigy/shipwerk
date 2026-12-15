@@ -339,6 +339,10 @@ func (o *Orchestrator) merge(ctx context.Context, s *step) outcome {
 		return wait(j, fmt.Sprintf("GitHub says pull request #%d can't be merged (%s). Resolve it on GitHub, then retry.", pr.Number, pr.MergeableState))
 	}
 	sha, err := o.GitHub.Merge(ctx, gr, pr.Number, j.HeadCommit, fmt.Sprintf("%s (#%d)", j.SpecTitle, pr.Number))
+	if github.StatusOf(err) == 405 && strings.Contains(err.Error(), "Base branch was modified") {
+		// Another pull request merged at the same moment: look again.
+		return transient(j, "merging", err)
+	}
 	switch github.StatusOf(err) {
 	case 0:
 	case 409:
