@@ -460,3 +460,4 @@ fieldset.plain[disabled] { opacity:.75; }
 .checkout p, .checkout form { margin:0; }
 .checkout p { overflow-wrap:anywhere; }
 .in-line { color:var(--muted); font-style:italic; }
+.live-note { position:fixed; left:50%; bottom:1rem; transform:translateX(-50%); margin:0; padding:.4rem .9rem; background:var(--surface); border:1px solid currentColor; border-radius:var(--radius-sm); z-index:50; }

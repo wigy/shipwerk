@@ -6,18 +6,34 @@
 //   data-status="id"   element showing Unsaved / Saving… / Saved
 // Ctrl/Cmd+S saves immediately.
 (() => {
+  // Makes the current values the defaults, so that live.js sees no unsaved
+  // input in them.
+  function setDefaults(src) {
+    for (const c of src.tagName === "FORM" ? src.elements : [src]) {
+      if (c.tagName === "SELECT") for (const o of c.options) o.defaultSelected = o.selected;
+      else if (c.type === "checkbox" || c.type === "radio") c.defaultChecked = c.checked;
+      else if (c.tagName === "INPUT" || c.tagName === "TEXTAREA") c.defaultValue = c.value;
+    }
+  }
+
+  const bound = new WeakSet();
   function autosave(src) {
+    if (bound.has(src)) return;
+    bound.add(src);
     const url = src.dataset.autosaveUrl;
     const isForm = src.tagName === "FORM";
     const read = () => (isForm ? new URLSearchParams(new FormData(src)).toString() : src.value);
     const headers = isForm ? { "Content-Type": "application/x-www-form-urlencoded" } : {};
     const out = src.dataset.preview && document.getElementById(src.dataset.preview);
-    const status = src.dataset.status && document.getElementById(src.dataset.status);
     let saved = read(); // last content the server has
     let inFlight = false;
     let timer;
 
-    const show = (text, cls) => { if (status) { status.textContent = text; status.className = cls; } };
+    const show = (text, cls) => {
+      // Looked up each time: a page refresh may have replaced it.
+      const status = src.dataset.status && document.getElementById(src.dataset.status);
+      if (status) { status.textContent = text; status.className = cls; }
+    };
 
     async function save() {
       clearTimeout(timer);
@@ -36,8 +52,9 @@
         if (!res.ok) throw new Error(res.status);
         if (out) out.innerHTML = await res.text();
         saved = body;
+        if (read() === body) setDefaults(src);
         show("Saved", "ok");
-        src.dispatchEvent(new CustomEvent("autosaved"));
+        src.dispatchEvent(new CustomEvent("autosaved", { bubbles: true }));
       } catch {
         inFlight = false;
         show("Save failed – will retry", "err");
@@ -65,17 +82,19 @@
       if (body !== saved) fetch(url, { method: "PUT", body, headers, keepalive: true });
     });
   }
-  document.querySelectorAll("textarea[data-autosave-url], form[data-autosave-url]").forEach(autosave);
+  const bindAutosave = () =>
+    document.querySelectorAll("textarea[data-autosave-url], form[data-autosave-url]").forEach(autosave);
+  bindAutosave();
 
   // "Use this" puts an agent's suggested answer in the answer box, which saves it.
-  document.querySelectorAll("[data-suggestion] button").forEach((b) =>
-    b.addEventListener("click", () => {
-      const p = b.closest("[data-suggestion]");
-      const box = p.parentElement.querySelector("textarea");
-      box.value = p.querySelector(".suggestion-text").textContent;
-      box.dispatchEvent(new Event("input", { bubbles: true }));
-      box.focus();
-    }));
+  document.addEventListener("click", (e) => {
+    const p = e.target.closest("[data-suggestion] button")?.closest("[data-suggestion]");
+    if (!p) return;
+    const box = p.parentElement.querySelector("textarea");
+    box.value = p.querySelector(".suggestion-text").textContent;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.focus();
+  });
 
   // While an agent run is in progress, poll and reload when it ends.
   const poll = document.querySelector("[data-poll-url]");
@@ -135,13 +154,14 @@
   });
 
   // Recolor a diagram box when its module status is saved.
-  document.querySelectorAll("form.module-status").forEach((f) =>
-    f.addEventListener("autosaved", () => {
-      const box = document.querySelector(`.box[data-key="${CSS.escape(f.dataset.key)}"]`);
-      if (!box) return;
-      [...box.classList].filter((c) => c.startsWith("status-")).forEach((c) => box.classList.remove(c));
-      box.classList.add("status-" + f.elements.status.value);
-    }));
+  document.addEventListener("autosaved", (e) => {
+    const f = e.target;
+    if (!f.matches("form.module-status")) return;
+    const box = document.querySelector(`.box[data-key="${CSS.escape(f.dataset.key)}"]`);
+    if (!box) return;
+    [...box.classList].filter((c) => c.startsWith("status-")).forEach((c) => box.classList.remove(c));
+    box.classList.add("status-" + f.elements.status.value);
+  });
 
   // Checkpoint cards reflect their mode (color, warning) as soon as it changes.
   document.querySelectorAll("form.cp-mode").forEach((f) =>
@@ -160,6 +180,9 @@
   };
   window.addEventListener("hashchange", mark);
   mark();
+
+  // live.js has replaced parts of the page.
+  document.addEventListener("refreshed", () => { bindAutosave(); mark(); });
 })();
 
 // Deployment forms: show the fields of the chosen kind of server, and

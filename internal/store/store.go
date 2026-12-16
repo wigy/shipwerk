@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	_ "modernc.org/sqlite"
 )
@@ -20,19 +21,21 @@ var migrationsFS embed.FS
 var ErrNotFound = errors.New("not found")
 
 type Store struct {
-	db *sql.DB
+	changes *atomic.Int64 // see Changes
+	db      *sql.DB
 }
 
 // Open opens (creating if needed) the SQLite database at path and applies
 // any pending migrations.
 func Open(ctx context.Context, path string) (*Store, error) {
 	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+	n := countChanges(dsn)
 	db, err := sql.Open(driverName, dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite: serialize writers.
-	s := &Store{db: db}
+	s := &Store{db: db, changes: n}
 	if err := s.migrate(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)

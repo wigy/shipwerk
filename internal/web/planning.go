@@ -213,7 +213,10 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 	}
 	s.publishing.Store(run.ID, p.ID)
 	go func() {
-		defer s.publishing.Delete(run.ID)
+		defer func() {
+			s.publishing.Delete(run.ID)
+			s.store.Touch() // open planning pages show that it ended
+		}()
 		defer run.End()
 		ctx, cancel := context.WithTimeout(run.Context, runTimeout)
 		defer cancel()

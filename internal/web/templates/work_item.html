@@ -1,5 +1,5 @@
 {{define "title"}}{{.Item.Title}} · {{.Project.Name}} · Shipwerk{{end}}
-{{define "head"}}{{if .Active}}<meta http-equiv="refresh" content="10">{{end}}{{end}}
+{{define "head"}}{{if .Active}}<noscript><meta http-equiv="refresh" content="10"></noscript>{{end}}{{end}}
 {{define "content"}}
 <nav class="crumbs"><a href="/projects/{{.Project.ID}}/work">Work</a> / {{.Item.Type}} {{.Item.ID}}</nav>
 <div class="bar">

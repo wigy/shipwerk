@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/static/app.css">
 {{block "head" .}}{{end}}
 </head>
-<body>
+<body{{with .Changes}} data-changes="{{.}}"{{end}}>
 <header class="topbar">
   <a class="brand" href="/">{{template "icon" "logo"}}<span>Shipwerk</span></a>
   <nav class="top" aria-label="Main">
@@ -22,10 +22,10 @@
 </header>
 <div class="shell{{if .Nav}} with-side{{end}}">
   {{if .Nav}}{{template "project-nav" .}}{{end}}
-  <main>{{block "content" .}}{{end}}</main>
+  <main{{if .Live}} data-live{{end}}>{{block "content" .}}{{end}}</main>
 </div>
 {{define "project-nav"}}{{$id := .Project.ID}}{{$tab := .Nav.Tab}}
-<aside class="sidenav">
+<aside class="sidenav" data-nav-url="/projects/{{$id}}/nav?tab={{$tab}}">
   <a class="side-project" href="/projects/{{$id}}">
     <span class="side-mark">{{printf "%.1s" .Project.Name}}</span>
     <span class="side-name"><strong>{{.Project.Name}}</strong><small>Project</small></span>
@@ -60,5 +60,6 @@
 </nav>
 {{end}}
 <script src="/static/app.js"></script>
+<script src="/static/live.js"></script>
 </body>
 </html>

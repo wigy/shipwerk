@@ -1,5 +1,5 @@
 {{define "title"}}Testing · {{.Project.Name}} · Shipwerk{{end}}
-{{define "head"}}{{if .Active}}<meta http-equiv="refresh" content="5">{{end}}{{end}}
+{{define "head"}}{{if .Active}}<noscript><meta http-equiv="refresh" content="5"></noscript>{{end}}{{end}}
 {{define "content"}}{{$id := .Project.ID}}
 <div class="page-head">
   <h1>Testing</h1>

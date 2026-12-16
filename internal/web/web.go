@@ -150,6 +150,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /static/", http.FileServerFS(staticFS))
 	mux.HandleFunc("GET /healthz", s.healthz)
+	mux.HandleFunc("GET /changes", s.changes)
+	mux.HandleFunc("GET /projects/{id}/nav", s.projectNavLive)
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("GET /auth/google", s.googleStart)
 	mux.HandleFunc("GET /auth/google/callback", s.googleCallback)
@@ -229,7 +231,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	// Requests are recorded inside sign-in, where the ServeMux's pattern
 	// names them, and outside withUser, whose writer render looks for.
-	app := sameOrigin(s.withAuth(instrument.Handler(withUser(mux))))
+	app := sameOrigin(s.withAuth(instrument.Handler(s.withUser(mux))))
 	if s.opts.OTLP == nil {
 		return app
 	}
@@ -245,17 +247,23 @@ func (s *Server) Handler() http.Handler {
 	return outer
 }
 
-// withUser lets render, which gets no request, show who is signed in.
-func withUser(next http.Handler) http.Handler {
+// withUser lets render, which gets no request, show who is signed in and
+// make pages live.
+func (s *Server) withUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(&userWriter{ResponseWriter: w, ctx: r.Context()}, r)
+		next.ServeHTTP(&userWriter{ResponseWriter: w, ctx: r.Context(),
+			get: r.Method == http.MethodGet, changes: s.changeToken()}, r)
 	})
 }
 
-// userWriter carries the request's context to render.
+// userWriter carries what render needs of the request: its context,
+// whether it can be repeated to refresh the page, and the change token
+// from before any data was read.
 type userWriter struct {
 	http.ResponseWriter
-	ctx context.Context
+	ctx     context.Context
+	get     bool
+	changes string
 }
 
 func (u *userWriter) Unwrap() http.ResponseWriter { return u.ResponseWriter }
@@ -461,6 +469,11 @@ func (s *Server) renderStatus(w http.ResponseWriter, code int, page string, data
 	u := user{Actor: s.actor, Admin: true}
 	if uw, ok := w.(*userWriter); ok {
 		u = s.currentUser(uw.ctx)
+		if page != "login" {
+			data["Changes"] = uw.changes
+		}
+		// A page shown in reply to a form has no address to refresh from.
+		data["Live"] = livePages[page] && uw.get && code == http.StatusOK
 	}
 	data["Actor"], data["User"], data["Login"] = u.Actor, u, s.opts.Auth != nil
 	data["Area"] = pageArea(page)

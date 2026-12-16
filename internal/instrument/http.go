@@ -9,12 +9,12 @@ import (
 
 // Handler records a server span for each request next serves, named by
 // the ServeMux pattern that matched (e.g. "GET /projects/{id}"). Static
-// files and the health check aren't recorded. The pattern is read from
+// files, the health check and pages' polling for changes aren't recorded. The pattern is read from
 // the request next received, so next must pass the request it gets on to
 // the ServeMux (a copy made with WithContext would hide it).
 func Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !Enabled() || strings.HasPrefix(r.URL.Path, "/static/") || r.URL.Path == "/healthz" {
+		if !Enabled() || strings.HasPrefix(r.URL.Path, "/static/") || r.URL.Path == "/healthz" || r.URL.Path == "/changes" {
 			next.ServeHTTP(w, r)
 			return
 		}
