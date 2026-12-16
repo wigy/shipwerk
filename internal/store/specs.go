@@ -97,7 +97,8 @@ func (sp Spec) Validate() error {
 // decide the rest: "spec_approval" set to automatic approves the specs at
 // once; "module_in_progress" set to automatic moves a planned module to in
 // progress (never backwards, and only if there are specs). Only Title, Summary
-// BodyMD and TestMD of specs, and Question and Reason of questions, are used.
+// BodyMD and TestMD of specs, and Question, Reason and Suggestion of
+// questions, are used.
 func (s *Store) ApplySpecs(ctx context.Context, projectID, runID, actorID int64, m Module, specs []Spec, questions []Question, response string, in, out int) error {
 	approval, err := s.ProjectCheckpoint(ctx, projectID, "spec_approval")
 	if err != nil {

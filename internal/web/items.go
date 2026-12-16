@@ -92,6 +92,8 @@ func questionURL(q store.Question) string {
 		base += "/specs/modules/" + url.PathEscape(q.SourceRef)
 	case store.SourceWorkItem:
 		base += "/work/" + url.PathEscape(q.SourceRef)
+	case store.SourceSpec:
+		return base + "/specs/" + url.PathEscape(q.SourceRef) + "#q-" + store.QuestionKey(q.Question)
 	default:
 		base += "/planning/questions"
 	}

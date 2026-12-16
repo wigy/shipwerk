@@ -85,6 +85,17 @@ func (s *Server) newWorkPage(w http.ResponseWriter, r *http.Request) {
 	if item.Type != store.WorkBug {
 		item.Type = store.WorkFeature
 	}
+	if id, err := strconv.ParseInt(r.URL.Query().Get("spec"), 10, 64); err == nil {
+		item, err = s.changeFromAnswer(r.Context(), p.ID, id, r.URL.Query().Get("question"))
+		if errors.Is(err, store.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
 	s.renderNewWork(w, r, p, item, true, "", http.StatusOK)
 }
 

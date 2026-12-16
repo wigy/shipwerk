@@ -45,14 +45,16 @@ Reply with one JSON object and nothing else (no Markdown fences, no commentary):
     }
   ],
   "questions": [
-    {"question": "what you need to know", "reason": "how the answer affects what is built"}
+    {"question": "what you need to know", "reason": "how the answer affects what is built", "suggestion": "the answer you would pick, written so the person can use it as it is"}
   ]
 }
 
 Return only new specs, in implementation order. When you lack information, ask the human instead of guessing. Return specs, questions or both, but at least one of them; use an empty array for the other.
 Questions:
-- Ask only what changes what would be built.
-- Note smaller uncertainties under "Open questions" in the spec they affect, not here.
+- Ask about every choice that is the person's to make: what users or operators would notice (behaviour, limits, how long data is kept, what happens on failure, what has to be set up around the app), what affects security or cost, and what is hard to change later. Give each a suggestion.
+- When you can write the spec on your suggestion, do, and say so under "Assumptions"; the person's answer reaches the coding agent and wins. When the answer would change the spec itself, ask and leave the spec for the next run.
+- Don't ask about technical details or how modules fit together: decide, from the code and the other specs.
+- A spec has no "Open questions" section. What you assumed or decided goes under "Assumptions" in the spec's plan, as statements ("Records are kept for 7 days."), never as questions: whoever approves the spec approves them.
 - Do not ask again anything already listed in the input, answered or not, including planning questions.`
 
 // Input is what a spec run is based on.
@@ -91,7 +93,7 @@ type Input struct {
 // Output is what a reply asks to be stored.
 type Output struct {
 	Specs     []store.Spec
-	Questions []store.Question // Question, Reason are set
+	Questions []store.Question // Question, Reason and Suggestion are set
 }
 
 func System(agentPrompt string) string {
@@ -238,7 +240,7 @@ func Prompt(in Input) string {
 			"Use this where it bears on the work: a bug's failing route or query, a query this work makes more frequent or slower, " +
 			"a route that already fails or got slower and that the work touches. Name the route or query in the spec when you do, " +
 			"and say what should change. Don't write specs only because something here is slow unless the work asks for it; " +
-			"mention it under \"Open questions\" instead.\n")
+			"mention it under \"Assumptions\" instead, as left out.\n")
 	}
 	if in.ManualTesting {
 		b.WriteString("\n# Manual testing\n\nEvery spec is tested by hand on a running server (QA, or production without one) after it is merged. " +
@@ -292,6 +294,7 @@ func parse(text string, rules Rules) (Output, error) {
 		Questions []struct {
 			Question string `json:"question"`
 			Reason   string `json:"reason"`
+			Suggest  string `json:"suggestion"`
 		} `json:"questions"`
 	}
 	if err := json.Unmarshal([]byte(raw), &r); err != nil {
@@ -317,7 +320,7 @@ func parse(text string, rules Rules) (Output, error) {
 	}
 	for _, q := range r.Questions {
 		if t := strings.TrimSpace(q.Question); t != "" {
-			out.Questions = append(out.Questions, store.Question{Question: t, Reason: strings.TrimSpace(q.Reason)})
+			out.Questions = append(out.Questions, store.Question{Question: t, Reason: strings.TrimSpace(q.Reason), Suggestion: strings.TrimSpace(q.Suggest)})
 		}
 	}
 	if len(out.Specs) == 0 && len(out.Questions) == 0 {

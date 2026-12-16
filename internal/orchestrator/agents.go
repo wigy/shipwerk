@@ -234,7 +234,7 @@ func (o *Orchestrator) choices(ctx context.Context, j store.Job) (string, error)
 	}
 	if answers := agentkit.Answers(answered); answers != "" {
 		fmt.Fprintf(&b, "# Answers people gave to agents' questions\n\n%s This job is for module %s. "+
-			"The answers explain what the project wants, so the change must not contradict them. They don't widen its scope: what the spec leaves out belongs to other work.\n\n%s",
+			"The answers explain what the project wants, so the change must not contradict them: where one differs from what the spec assumes, the answer wins. They don't widen its scope: what the spec leaves out belongs to other work.\n\n%s",
 			agentkit.AnswersGuide, spec.ModuleTitle, answers)
 	}
 	return b.String(), nil

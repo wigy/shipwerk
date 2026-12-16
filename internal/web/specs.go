@@ -4,6 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"html/template"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -301,12 +304,24 @@ type specForm struct {
 // stored text, and msg says why it was refused.
 func (s *Server) renderSpec(w http.ResponseWriter, r *http.Request, p store.Project, sp store.Spec, form *specForm, msg string, code int) {
 	ctx := r.Context()
-	qs, err := s.store.SourceQuestions(ctx, p.ID, store.TopicSpecs, store.SourceModule, sp.ModuleKey)
+	// What the spec writer asked when it wrote the spec: about the module, or
+	// the work item the spec is for.
+	kind, ref, questionsAt := store.SourceModule, sp.ModuleKey, specsURL(p.ID)+"/modules/"+url.PathEscape(sp.ModuleKey)
+	if sp.WorkItemID != 0 {
+		kind, ref, questionsAt = store.SourceWorkItem, strconv.FormatInt(sp.WorkItemID, 10), workItemURL(p.ID, sp.WorkItemID)
+	}
+	qs, err := s.store.SourceQuestions(ctx, p.ID, store.TopicSpecs, kind, ref)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	open, _ := splitQuestions(qs)
+	noted, err := s.store.SpecQuestions(ctx, sp)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	plan, _ := store.SplitOpenQuestions(sp.BodyMD) // they are shown with answer boxes
 	jobs, err := s.store.SpecJobs(ctx, p.ID, sp.ID)
 	if err != nil {
 		s.fail(w, err)
@@ -351,10 +366,78 @@ func (s *Server) renderSpec(w http.ResponseWriter, r *http.Request, p store.Proj
 	for _, a := range sp.Actions() {
 		actions[a] = true
 	}
-	s.renderStatus(w, code, "spec", map[string]any{"Project": p, "Spec": sp, "HTML": s.renderHTML(sp.BodyMD),
+	s.renderStatus(w, code, "spec", map[string]any{"Project": p, "Spec": sp, "HTML": s.renderHTML(plan), "Noted": s.specQuestionRows(noted),
 		"TestHTML": s.renderHTML(sp.TestMD), "Testing": checkpoint.ManualTests(testing.Mode), "Jobs": jobs, "ModuleJob": moduleJob, "Repos": repos, "AutoStart": startCoding.IsAuto(), "InLine": line[sp.ID],
-		"CanStart": s.opts.Orchestrator != nil, "OpenQuestions": len(open),
+		"CanStart": s.opts.Orchestrator != nil, "OpenQuestions": len(open), "QuestionsURL": questionsAt, "WorkEnabled": s.opts.Work != nil,
 		"Form": form, "Message": msg, "Actions": actions, "Editing": r.URL.Query().Has("edit") || code != http.StatusOK})
+}
+
+// specQuestionRow is an open question noted in a spec, with its answer.
+type specQuestionRow struct {
+	store.Question
+	Key  string
+	HTML template.HTML
+}
+
+func (s *Server) specQuestionRows(qs []store.Question) []specQuestionRow {
+	var out []specQuestionRow
+	for _, q := range qs {
+		out = append(out, specQuestionRow{q, store.QuestionKey(q.Question), s.renderHTML(q.Question)})
+	}
+	return out
+}
+
+// answerSpecQuestion autosaves the answer (raw text body) to an open question
+// noted in a spec.
+func (s *Server) answerSpecQuestion(w http.ResponseWriter, r *http.Request) {
+	_, sp, ok := s.loadSpec(w, r)
+	if !ok {
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err != nil {
+		http.Error(w, "too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	answer := strings.TrimSpace(strings.ReplaceAll(string(body), "\r\n", "\n"))
+	err = s.store.AnswerSpecQuestion(r.Context(), sp, r.PathValue("key"), answer, s.who(r.Context()).ID)
+	if errors.Is(err, store.ErrNotFound) {
+		http.Error(w, "the spec no longer has this question; reload the page", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// changeFromAnswer fills in a new work item that changes what a spec built
+// to what a person answered to one of its questions.
+func (s *Server) changeFromAnswer(ctx context.Context, projectID, specID int64, key string) (store.WorkItem, error) {
+	item := store.WorkItem{Type: store.WorkFeature}
+	sp, err := s.store.Spec(ctx, projectID, specID)
+	if err != nil {
+		return item, err
+	}
+	qs, err := s.store.SpecQuestions(ctx, sp)
+	if err != nil {
+		return item, err
+	}
+	for _, q := range qs {
+		if store.QuestionKey(q.Question) != key {
+			continue
+		}
+		item.Title = "Change: " + sp.Title
+		if r := []rune(item.Title); len(r) > 200 {
+			item.Title = string(r[:199]) + "…"
+		}
+		item.ModuleID = sp.ModuleID
+		item.DescriptionMD = fmt.Sprintf("Spec %d, \"%s\", was built with this left open:\n\n%s\n\nWhat we want:\n\n%s\n",
+			sp.ID, sp.Title, q.Question, q.Answer)
+		return item, nil
+	}
+	return item, store.ErrNotFound
 }
 
 // decideSpec applies a review action to a spec (form: action, note,

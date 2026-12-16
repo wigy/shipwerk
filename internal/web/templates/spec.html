@@ -33,6 +33,23 @@
     </p>
     {{if .Spec.Summary}}<p><strong>{{.Spec.Summary}}</strong></p>{{end}}
     <div class="md">{{.HTML}}</div>
+    {{if .Noted}}
+    <section class="spec-questions">
+      <h2>Open questions</h2>
+      <p class="muted small">The spec writer noted these without asking you, and the spec goes by what it assumes.
+        {{if .Spec.Implemented}}It is already built that way: to change it, answer and make a work item of the answer.{{else}}Answer where you want something else: the coding agent follows your answer.{{end}}
+        Every agent gets the answers. You can leave the rest empty.</p>
+      {{range .Noted}}
+      <div class="question" id="q-{{.Key}}">
+        <div class="md">{{.HTML}}</div>
+        <textarea rows="2" placeholder="Your answer…" aria-label="Your answer" data-autosave-url="/projects/{{.ProjectID}}/specs/{{$.Spec.ID}}/questions/{{.Key}}"
+                  data-status="qs-{{.Key}}">{{.Answer}}</textarea>
+        <p class="small muted">{{if .AnsweredBy}}answered by {{.AnsweredBy}}{{end}} <span id="qs-{{.Key}}"></span>
+          {{if and $.Spec.Implemented $.WorkEnabled}}<a href="/projects/{{.ProjectID}}/work/new?spec={{$.Spec.ID}}&amp;question={{.Key}}">Make a work item to change this</a>{{end}}</p>
+      </div>
+      {{end}}
+    </section>
+    {{end}}
     {{if .Spec.TestMD}}
     <section class="manual-test">
       <h2>Manual testing</h2>
@@ -49,8 +66,9 @@
     {{if .Spec.DecidedBy}}
       <p><span class="pill pill-{{.Spec.Status}}">{{label .Spec.Status}}</span> by {{.Spec.DecidedBy}} {{.Spec.DecidedAt}}</p>
     {{else}}
-      <p class="muted small">This spec is waiting for approval.</p>
+      <p class="muted small">This spec is waiting for approval. Approving it accepts its assumptions too.</p>
     {{end}}
+    {{if and .OpenQuestions (not .Spec.Implemented)}}<p class="warn small">The spec writer has {{.OpenQuestions}} open question{{if ne .OpenQuestions 1}}s{{end}} for you. <a href="{{.QuestionsURL}}">Answer first</a>, or the spec is built on what it assumes.</p>{{end}}
     {{if and .Spec.DecisionNote (not .Actions.reject)}}<blockquote>{{.Spec.DecisionNote}}</blockquote>{{end}}
     <form method="post" action="/projects/{{.Project.ID}}/specs/{{.Spec.ID}}/decision">
       <input type="hidden" name="version" value="{{.Spec.Version}}">

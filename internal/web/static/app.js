@@ -67,6 +67,16 @@
   }
   document.querySelectorAll("textarea[data-autosave-url], form[data-autosave-url]").forEach(autosave);
 
+  // "Use this" puts an agent's suggested answer in the answer box, which saves it.
+  document.querySelectorAll("[data-suggestion] button").forEach((b) =>
+    b.addEventListener("click", () => {
+      const p = b.closest("[data-suggestion]");
+      const box = p.parentElement.querySelector("textarea");
+      box.value = p.querySelector(".suggestion-text").textContent;
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.focus();
+    }));
+
   // While an agent run is in progress, poll and reload when it ends.
   const poll = document.querySelector("[data-poll-url]");
   if (poll) {

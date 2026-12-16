@@ -23,12 +23,13 @@ type Question struct {
 	Topic      string
 	SourceKind string // what the question is about; empty if the whole project
 	SourceRef  string
-	// SourceTitle is the module's or work item's title, if it still exists.
+	// SourceTitle is the module's, work item's or spec's title, if it still exists.
 	SourceTitle string
 	RunID       int64
 	AskedBy     string
 	Question    string
 	Reason      string
+	Suggestion  string // the answer the agent would pick, if it gave one
 	Answer      string
 	AnsweredBy  string
 	CreatedAt   string
@@ -50,6 +51,8 @@ func (q Question) About() string {
 		return "module " + name
 	case SourceWorkItem:
 		return "work item " + name
+	case SourceSpec:
+		return "spec " + name
 	}
 	return "the project"
 }
@@ -91,14 +94,15 @@ func (s *Store) SourceQuestions(ctx context.Context, projectID int64, topic, kin
 func (s *Store) queryQuestions(ctx context.Context, where string, args ...any) ([]Question, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT q.id, q.project_id, q.topic, COALESCE(q.source_kind, ''), COALESCE(q.source_ref, ''),
-		       q.run_id, a.name, q.question, q.reason, q.answer, COALESCE(b.name, ''), q.created_at,
-		       COALESCE(q.decision_id, 0), COALESCE(d.title, ''), COALESCE(m.title, w.title, '')
+		       q.run_id, a.name, q.question, q.reason, q.suggestion, q.answer, COALESCE(b.name, ''), q.created_at,
+		       COALESCE(q.decision_id, 0), COALESCE(d.title, ''), COALESCE(m.title, w.title, sp.title, '')
 		FROM questions q
 		JOIN actors a ON a.id = q.asked_by
 		LEFT JOIN actors b ON b.id = q.answered_by
 		LEFT JOIN decisions d ON d.id = q.decision_id
 		LEFT JOIN modules m ON q.source_kind = 'module' AND m.project_id = q.project_id AND m.key = q.source_ref
 		LEFT JOIN work_items w ON q.source_kind = 'work_item' AND w.project_id = q.project_id AND w.id = CAST(q.source_ref AS INTEGER)
+		LEFT JOIN specs sp ON q.source_kind = 'spec' AND sp.project_id = q.project_id AND sp.id = CAST(q.source_ref AS INTEGER)
 		`+where+` ORDER BY q.id`, args...)
 	if err != nil {
 		return nil, err
@@ -108,7 +112,7 @@ func (s *Store) queryQuestions(ctx context.Context, where string, args ...any) (
 	for rows.Next() {
 		var q Question
 		if err := rows.Scan(&q.ID, &q.ProjectID, &q.Topic, &q.SourceKind, &q.SourceRef,
-			&q.RunID, &q.AskedBy, &q.Question, &q.Reason, &q.Answer, &q.AnsweredBy, &q.CreatedAt,
+			&q.RunID, &q.AskedBy, &q.Question, &q.Reason, &q.Suggestion, &q.Answer, &q.AnsweredBy, &q.CreatedAt,
 			&q.DecisionID, &q.DecisionTitle, &q.SourceTitle); err != nil {
 			return nil, err
 		}
@@ -154,9 +158,9 @@ func addSourceQuestions(ctx context.Context, tx *sql.Tx, projectID, runID, actor
 		}
 		seen[n] = true
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO questions (project_id, topic, source_kind, source_ref, run_id, asked_by, question, reason)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			projectID, topic, kind, ref, runID, actorID, q.Question, q.Reason); err != nil {
+			INSERT INTO questions (project_id, topic, source_kind, source_ref, run_id, asked_by, question, reason, suggestion)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			projectID, topic, kind, ref, runID, actorID, q.Question, q.Reason, q.Suggestion); err != nil {
 			return err
 		}
 	}

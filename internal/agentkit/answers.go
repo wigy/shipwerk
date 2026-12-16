@@ -10,7 +10,7 @@ import (
 // AnswersGuide tells an agent how to use people's answers to questions that
 // were asked about various parts of the project.
 const AnswersGuide = "Oldest first, each with what it was asked about. An answer counts wherever it applies, not only there. " +
-	"When two disagree, the one about the module or work item you are working on wins, else the later one."
+	"When two disagree, the one about the spec, module or work item you are working on wins, else the later one."
 
 // Answers lists people's answers for a prompt, each with what it was asked
 // about. Unanswered questions are left out, and so are answers that became a

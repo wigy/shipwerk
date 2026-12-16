@@ -265,6 +265,10 @@ form.inline { display:inline; margin-left:.5rem; }
 .question p { margin:.3rem 0; }
 .question .answer-text { white-space:pre-wrap; }
 .question textarea { width:100%; margin:.35rem 0; resize:vertical; }
+.question .suggestion { display:flex; gap:.75rem; align-items:center; justify-content:space-between; }
+.question .suggestion button { flex:none; }
+.suggestion-text { white-space:pre-wrap; }
+.spec-questions .question { padding:.5rem 0; }
 details.answered > summary { cursor:pointer; color:var(--muted); font-size:.9rem; margin:.5rem 0; }
 
 /* Specs */

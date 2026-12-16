@@ -21,7 +21,7 @@ func applyReply(ctx context.Context, st *store.Store, agent store.Agent, runID i
 
 func TestParse(t *testing.T) {
 	const spec = `{"title":" Schema ","summary":"s","plan":"# Plan"}`
-	const question = `{"question":" Which format? ","reason":"r"}`
+	const question = `{"question":" Which format? ","reason":"r","suggestion":" YAML "}`
 	for name, c := range map[string]struct {
 		in               string
 		specs, questions int
@@ -40,7 +40,7 @@ func TestParse(t *testing.T) {
 		if c.specs > 0 && (out.Specs[0].Title != "Schema" || out.Specs[0].BodyMD != "# Plan") {
 			t.Errorf("%s: spec %+v", name, out.Specs[0])
 		}
-		if c.questions > 0 && (out.Questions[0].Question != "Which format?" || out.Questions[0].Reason != "r") {
+		if c.questions > 0 && (out.Questions[0].Question != "Which format?" || out.Questions[0].Reason != "r" || out.Questions[0].Suggestion != "YAML") {
 			t.Errorf("%s: question %+v", name, out.Questions[0])
 		}
 	}
