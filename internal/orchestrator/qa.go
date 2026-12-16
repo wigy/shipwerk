@@ -72,6 +72,9 @@ func (o *Orchestrator) qa(ctx context.Context, s *step) outcome {
 		return wait(j, fmt.Sprintf("Deployment %d of %s to %s failed: %s. Retry to deploy again, or continue without testing.",
 			dep.ID, short(j.HeadCommit), target.Label(), dep.Error))
 	}
+	if dep.Ended != "" && j.QARun == 0 {
+		return wait(j, "The test deployment runs no more: "+dep.Ended+". Deploy it again to test it, or continue without testing.")
+	}
 	if cp.Mode == checkpoint.TestHuman {
 		return wait(j, fmt.Sprintf("Deployed %s to %s%s. Test it by the spec's testing steps, then accept it or decline it with a comment.",
 			short(j.HeadCommit), target.Label(), at(dep.URL)))

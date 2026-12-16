@@ -31,6 +31,7 @@ type testingContext struct {
 	HasTarget  bool
 	Running    store.Deployment // the test server's latest deployment
 	HasRunning bool
+	URL        string // where the test server is reached, if known
 }
 
 func (s *Server) testingContext(ctx context.Context, projectID int64) (testingContext, error) {
@@ -52,7 +53,11 @@ func (s *Server) testingContext(ctx context.Context, projectID int64) (testingCo
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return c, err
 		}
-		c.HasRunning = err == nil
+		c.HasRunning = err == nil && c.Running.Ended == ""
+		c.URL = c.Target.URL
+		if c.Target.Runner() && c.HasRunning && c.Running.Up() {
+			c.URL = c.Running.URL // each deployment has its own
+		}
 	}
 	return c, nil
 }
@@ -62,7 +67,7 @@ func (s *Server) testingView(ctx context.Context, tc testingContext, j store.Job
 	if j.QADeployment != 0 {
 		if dep, err := s.store.Deployment(ctx, j.ProjectID, j.QADeployment); err == nil && dep.Commit == j.HeadCommit {
 			v.Deployment = dep
-			v.OnServer = tc.HasRunning && tc.Running.ID == dep.ID && dep.Status == store.DeployDone
+			v.OnServer = tc.HasRunning && tc.Running.ID == dep.ID && dep.Up()
 		}
 	}
 	switch {

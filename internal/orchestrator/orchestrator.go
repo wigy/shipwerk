@@ -447,7 +447,7 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 		msg = "Retry."
 		if j.Stage == store.StageQA {
 			f["qa_run"] = nil // the QA agent tests again
-			if dep, err := o.store.Deployment(ctx, projectID, j.QADeployment); err == nil && dep.Status == store.DeployFailed {
+			if dep, err := o.store.Deployment(ctx, projectID, j.QADeployment); err == nil && (dep.Status == store.DeployFailed || dep.Ended != "") {
 				f["qa_deploy_head"], f["qa_deployment"] = j.HeadCommit, nil
 				msg = "Retry: deploy again."
 			}
@@ -510,7 +510,7 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 			if err != nil {
 				return err
 			}
-			if dep.Commit != j.HeadCommit || dep.Status != store.DeployDone || latest.ID != dep.ID {
+			if dep.Commit != j.HeadCommit || !dep.Up() || latest.ID != dep.ID {
 				return store.ValidationError("the test server doesn't run this change now: deploy it, test it, then accept it")
 			}
 			stage, f["tested_head"], f["test_status"] = store.StageMerge, j.HeadCommit, store.TestPassed

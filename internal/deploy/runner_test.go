@@ -1,0 +1,257 @@
+package deploy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/wigy/shipwerk/internal/store"
+)
+
+const runnerToken = "shipwerk-token-0123"
+
+// fakeRunner is a QA Runner: a launch goes one step further each time it is
+// polled, and deployed apps answer on the same server.
+type fakeRunner struct {
+	*httptest.Server
+	mu       sync.Mutex
+	steps    []string // statuses of a launch
+	reason   string   // of a failed one
+	busy     int      // launches to refuse for lack of room
+	launches []map[string]string
+	status   map[string]string
+	left     map[string][]string
+	stopped  []string
+}
+
+func newFakeRunner(t *testing.T) *fakeRunner {
+	f := &fakeRunner{steps: []string{"building", "initializing_data", "running"}, status: map[string]string{}, left: map[string][]string{}}
+	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func (f *fakeRunner) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if strings.HasPrefix(r.URL.Path, "/app/") {
+		return
+	}
+	refuse := func(code int, msg string) {
+		w.WriteHeader(code)
+		fmt.Fprintf(w, `{"error":{"code":"x","message":%q}}`, msg)
+	}
+	if r.Header.Get("Authorization") != "Bearer "+runnerToken {
+		refuse(401, "missing or invalid bearer token")
+		return
+	}
+	id := strings.TrimPrefix(r.URL.Path, "/v1/deployments/")
+	switch r.Method {
+	case http.MethodPost:
+		if f.busy > 0 {
+			f.busy--
+			refuse(503, "full")
+			return
+		}
+		in := map[string]string{}
+		json.NewDecoder(r.Body).Decode(&in)
+		f.launches = append(f.launches, in)
+		id = fmt.Sprintf("d%d", len(f.launches))
+		f.status[id], f.left[id] = "queued", f.steps
+	case http.MethodGet:
+		if f.status[id] == "" {
+			refuse(404, "deployment not found")
+			return
+		}
+		if l := f.left[id]; len(l) > 0 {
+			f.status[id], f.left[id] = l[0], l[1:]
+		}
+	case http.MethodDelete:
+		if f.status[id] == "" {
+			refuse(404, "deployment not found")
+			return
+		}
+		f.stopped = append(f.stopped, id)
+		f.status[id] = "stopped"
+	}
+	out := map[string]string{"id": id, "status": f.status[id]}
+	if out["status"] == "running" {
+		out["url"] = f.URL + "/app/" + id
+	}
+	if out["status"] == "failed" {
+		out["failure_reason"] = f.reason
+	}
+	json.NewEncoder(w).Encode(out)
+}
+
+func (f *fakeRunner) set(id, status string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status[id] = status
+}
+
+func (f *fakeRunner) stops() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return strings.Join(f.stopped, " ")
+}
+
+func (e *env) runnerTarget(t *testing.T, api string) {
+	t.Helper()
+	tg := store.DeployTarget{ProjectID: 1, Env: store.EnvQA, Kind: store.TargetRunner, RepositoryID: e.repoID, RunnerAPI: api, RunnerToken: runnerToken}
+	if err := e.st.SetDeployTarget(context.Background(), tg, 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *env) deployment(t *testing.T, id int64) store.Deployment {
+	t.Helper()
+	d, err := e.st.Deployment(context.Background(), 1, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func (e *env) deploy(t *testing.T) store.Deployment {
+	t.Helper()
+	id, err := e.d.Start(context.Background(), 1, store.EnvQA, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.d.Wait()
+	return e.deployment(t, id)
+}
+
+func TestRunnerDeploy(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeRunner(t)
+	e := setup(t, "exit 1")
+	e.d.HealthEvery = time.Millisecond
+	e.d.Credentials = func(_ context.Context, url string) (string, error) { return "secret for " + url, nil }
+	e.runnerTarget(t, f.URL)
+
+	f.busy = 2
+	first := e.deploy(t)
+	if !first.Up() || first.URL != f.URL+"/app/d1" || first.RunnerID != "d1" {
+		t.Fatalf("%+v", first)
+	}
+	if l := f.launches[0]; l["repo"] != "https://github.com/org/app.git" || l["hash"] != e.head || l["credentials"] != "secret for https://github.com/org/app.git" {
+		t.Errorf("launched %v", l)
+	}
+	for _, want := range []string{"waiting for room", "building", "initializing data", "/app/d1 answers"} {
+		if !strings.Contains(first.Log, want) {
+			t.Errorf("log lacks %q:\n%s", want, first.Log)
+		}
+	}
+	if strings.Contains(first.Log, "secret") || strings.Contains(first.Log, runnerToken) {
+		t.Errorf("secrets in the log:\n%s", first.Log)
+	}
+
+	// A new one replaces it.
+	second := e.deploy(t)
+	if first = e.deployment(t, first.ID); !second.Up() || first.Up() || !strings.Contains(first.Ended, "replaced it") || f.stops() != "d1" {
+		t.Fatalf("second %+v, first ended %q, stopped %q", second, first.Ended, f.stops())
+	}
+
+	// Made by hand, it stays until it expires.
+	e.d.TendOnce(ctx)
+	if d := e.deployment(t, second.ID); !d.Up() {
+		t.Fatalf("ended: %q", d.Ended)
+	}
+	f.set("d2", "expired")
+	e.d.TendOnce(ctx)
+	if d := e.deployment(t, second.ID); d.Up() || d.Ended != "it expired" {
+		t.Errorf("after expiry: %q", d.Ended)
+	}
+
+	// Why a launch fails is told.
+	f.steps, f.reason = []string{"failed"}, "manifest: invalid qa-runner.yml:\n  - service.port: required"
+	d := e.deploy(t)
+	if d.Status != store.DeployFailed || d.Error != "manifest: invalid qa-runner.yml (see the log)" || !strings.Contains(d.Log, "service.port: required") {
+		t.Errorf("failed launch: %q\n%s", d.Error, d.Log)
+	}
+}
+
+func TestRunnerStopsWhatNobodyTests(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeRunner(t)
+	e := setup(t, "exit 1")
+	e.runnerTarget(t, f.URL)
+	f.status["old"] = "running"
+	id, err := e.st.StartDeployment(ctx, store.Deployment{ProjectID: 1, Env: store.EnvQA, Repository: "app", Commit: e.head}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetDeploymentRunner(ctx, id, f.URL, "old"); err != nil {
+		t.Fatal(err)
+	}
+	// Shipwerk restarted while it was launched.
+	if err := e.st.FailStaleDeployments(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// QA Runner can't be reached: tried again later.
+	f.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(502) })
+	e.d.TendOnce(ctx)
+	if d := e.deployment(t, id); d.Ended != "" {
+		t.Fatalf("ended while unreachable: %q", d.Ended)
+	}
+	f.Config.Handler = http.HandlerFunc(f.serve)
+	e.d.TendOnce(ctx)
+	if d := e.deployment(t, id); d.Ended == "" || f.stops() != "old" {
+		t.Errorf("ended %q, stopped %q", d.Ended, f.stops())
+	}
+}
+
+func TestCheckRunner(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeRunner(t)
+	e := setup(t, "exit 1")
+	other := httptest.NewServer(http.NotFoundHandler())
+	defer other.Close()
+	for _, c := range []struct {
+		api, token, want string
+	}{{f.URL + "/", runnerToken, ""}, {f.URL, "wrong", "doesn't accept it"}, {other.URL, runnerToken, "no QA Runner answers"}, {"http://127.0.0.1:1", runnerToken, "reaching QA Runner"}} {
+		err := e.d.CheckRunner(ctx, store.DeployTarget{RunnerAPI: c.api, RunnerToken: store.RunnerToken(c.token)})
+		var v store.ValidationError
+		if c.want == "" && err != nil || c.want != "" && (!errors.As(err, &v) || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), c.token)) {
+			t.Errorf("%s %s: %v", c.api, c.token, err)
+		}
+	}
+}
+
+func TestRunnerRepoAndCredentials(t *testing.T) {
+	for in, want := range map[string]string{
+		"git@github.com:org/app.git": "https://github.com/org/app.git", "https://me:pw@github.com/org/app": "https://github.com/org/app.git",
+		"https://me:pw@git.example.com/a.git": "https://git.example.com/a.git", "git@git.example.com:a.git": "", "/srv/a.git": "", "http://git.example.com/a": "",
+	} {
+		if got, err := runnerRepo(in); got != want || (err == nil) != (want != "") {
+			t.Errorf("%s: %q %v", in, got, err)
+		}
+	}
+	// A repository that can't be read without signing in: Git's own helper.
+	closed := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("WWW-Authenticate", "Basic")
+		w.WriteHeader(401)
+	}))
+	defer closed.Close()
+	dir := t.TempDir()
+	t.Setenv("GIT_SSL_NO_VERIFY", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(dir, "gitconfig"))
+	if _, err := repoCredentials(context.Background(), closed.URL+"/a.git"); err == nil || !strings.Contains(err.Error(), "no credentials here") {
+		t.Errorf("without a helper: %v", err)
+	}
+	os.WriteFile(filepath.Join(dir, "gitconfig"), []byte("[credential]\n\thelper = \"!printf 'username=x\\\\npassword=from-helper\\\\n' #\"\n"), 0o600)
+	if pw, err := repoCredentials(context.Background(), closed.URL+"/a.git"); err != nil || pw != "from-helper" {
+		t.Errorf("with a helper: %q %v", pw, err)
+	}
+}

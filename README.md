@@ -12,7 +12,7 @@ Shipwerk is planned with Shipwerk: its own vision, modules, milestones and decis
 - **Specs.** The spec writer reads the code and writes specs for a module, each sized for one pull request. People approve, edit or reject them.
 - **Jobs.** Each approved spec goes through a pipeline: implement, test, review, publish a pull request, wait for CI, QA, merge. Coding and review agents run the Claude Code CLI in their own git worktree. The coding agent also resolves merge conflicts and implements pull request comments by people with write access.
 - **Work items.** Features and bugs move through specs, coding, QA and release, with approval points you can set for each project.
-- **Deployments and releases.** Shipwerk deploys to QA and production servers, over SSH with Docker or on the same machine, and tags releases with semver versions.
+- **Deployments and releases.** Shipwerk deploys to QA and production servers, over SSH with Docker or on the same machine, or has a [QA Runner](https://github.com/wigy/qa-runner) launch each change for testing at its own address, and tags releases with semver versions.
 - **Telemetry.** Deployed apps send OpenTelemetry data to Shipwerk. It keeps per-minute rollups of requests, queries and business events, and the agents read a summary of them.
 - **Checkpoints.** For each step you choose whether a person or an agent does it, or whether it is skipped. You set this globally and can override it per project. The new project wizard offers presets: hands-on, balanced and autonomous.
 - **Import.** For code that already exists, the import agent reads the repository and drafts the vision, the modules and their status.

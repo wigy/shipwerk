@@ -31,6 +31,9 @@ func TelemetryEnv(base, token, service, env, ver string) []string {
 // no telemetry, or Shipwerk has no URL the target's apps reach. A project
 // that keeps no business events gets no log exporter.
 func (d *Deployer) telemetryEnv(ctx context.Context, t store.DeployTarget, ver string, actorID int64) (env []string, note string, err error) {
+	if t.Runner() {
+		return nil, "No telemetry settings: QA Runner doesn't pass them on", nil
+	}
 	kinds, err := d.Store.TelemetryKinds(ctx, t.ProjectID)
 	if err != nil {
 		return nil, "", err

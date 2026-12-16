@@ -183,6 +183,9 @@ func (h QAStage) Poll(ctx context.Context, run Run, ref string) (Outcome, error)
 		if err != nil {
 			return Outcome{}, err
 		}
+		if dep.Ended != "" {
+			return endedOutcome(dep), nil
+		}
 		return Outcome{Status: Pending, Message: awaitMessage(dep)}, nil
 	case qaTest:
 		return h.pollTest(ctx, run, id)
@@ -210,8 +213,16 @@ func short(sha string) string {
 	return sha
 }
 
+// endedOutcome is for a deployment that ended before its testing did.
+func endedOutcome(dep store.Deployment) Outcome {
+	return Outcome{Status: Failed, Message: fmt.Sprintf("Deployment %d runs no more: %s. Retry to deploy again.", dep.ID, dep.Ended)}
+}
+
 // afterDeploy starts testing on a finished deployment.
 func (h QAStage) afterDeploy(ctx context.Context, run Run, dep store.Deployment) (Outcome, error) {
+	if dep.Ended != "" {
+		return endedOutcome(dep), nil
+	}
 	mode, err := h.mode(ctx, run.Item.ProjectID)
 	if err != nil {
 		return Outcome{}, err

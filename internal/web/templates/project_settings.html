@@ -42,12 +42,13 @@
 </section>
 
 <h2 id="deployment">Deployment</h2>
-<p class="muted small">Where Shipwerk runs the default branch. Two kinds of server:</p>
+<p class="muted small">Where Shipwerk runs the default branch. Three kinds of server:</p>
 <ul class="muted small">
   <li><strong>This machine</strong>: the commit is checked out under a directory here, built with your build command and started with your start command, as a separate server on its own port (e.g. a QA copy next to your development server). It keeps running when Shipwerk stops; deploying again replaces it.</li>
   <li><strong>SSH server</strong>: over SSH the commit is checked out in the server's clone of the repository, built with <code>docker build</code> and run with <code>docker run</code>. The server needs Git, Docker and access to the repository; this machine needs an SSH key it accepts without a passphrase prompt.</li>
+  <li><strong>QA Runner</strong> (for QA): a service on another server that builds and runs each change by itself, on request, at its own address. Shipwerk needs its address and an API token, no SSH; the repository needs a <code>qa-runner.yml</code>.</li>
 </ul>
-<p class="muted small">Both get the version as <code>APP_VERSION</code> (and the build as <code>VERSION</code>); a local server also gets <code>PORT</code> from its URL.</p>
+<p class="muted small">The first two get the version as <code>APP_VERSION</code> (and the build as <code>VERSION</code>); a local server also gets <code>PORT</code> from its URL.</p>
 {{template "deploy-envs" .}}
 {{if .Deployments}}
 <h3>Latest deployments</h3>
@@ -55,7 +56,7 @@
   {{range .Deployments}}
   <li><a href="/projects/{{$.Project.ID}}/deployments/{{.ID}}">Deployment {{.ID}}</a>
     <span class="pill pill-deploy-{{.Status}}">{{.Status}}</span>
-    <span class="muted small">{{if eq .Env "qa"}}QA{{else}}Production{{end}} · {{.Repository}} {{if .Version}}<code>{{.Version}}</code>{{else}}<code>{{slice .Commit 0 12}}</code>{{end}} · {{.StartedBy}} {{.StartedAt}}{{if .Error}} · {{.Error}}{{end}}</span></li>
+    <span class="muted small">{{if eq .Env "qa"}}QA{{else}}Production{{end}} · {{.Repository}} {{if .Version}}<code>{{.Version}}</code>{{else}}<code>{{slice .Commit 0 12}}</code>{{end}} · {{.StartedBy}} {{.StartedAt}}{{if .Error}} · {{.Error}}{{end}}{{if .Ended}} · ended: {{.Ended}}{{end}}</span></li>
   {{end}}
 </ul>
 {{end}}

@@ -105,6 +105,7 @@
 <ul class="muted small">
   <li><strong>This machine</strong>: checked out in a directory here, built with your build command and started with your start command.</li>
   <li><strong>SSH server</strong>: checked out on the server, built with <code>docker build</code> and run with <code>docker run</code>.</li>
+  <li><strong>QA Runner</strong> (for QA): a service on another server that builds and runs each change at its own address, as the repository's <code>qa-runner.yml</code> says.</li>
 </ul>
 {{template "deploy-envs" .}}
 <div class="actions"><a class="button" href="{{.Next}}">Next</a></div>

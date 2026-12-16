@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -85,7 +86,8 @@ func (s *Server) saveDeployTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	t := store.DeployTarget{ProjectID: p.ID, Env: env, Kind: r.PostFormValue("kind"), Host: r.PostFormValue("host"),
 		Dir: r.PostFormValue("dir"), Container: r.PostFormValue("container"), RunArgs: r.PostFormValue("run_args"),
-		URL: r.PostFormValue("url"), BuildCmd: r.PostFormValue("build_cmd"), StartCmd: r.PostFormValue("start_cmd")}
+		URL: r.PostFormValue("url"), BuildCmd: r.PostFormValue("build_cmd"), StartCmd: r.PostFormValue("start_cmd"),
+		RunnerAPI: r.PostFormValue("runner_api"), RunnerToken: store.RunnerToken(r.PostFormValue("runner_token"))}
 	t.RepositoryID, _ = strconv.ParseInt(r.PostFormValue("repository"), 10, 64)
 	if port := r.PostFormValue("port"); port != "" {
 		var err error
@@ -94,6 +96,9 @@ func (s *Server) saveDeployTarget(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	err := s.selfPort(t)
+	if err == nil {
+		err = s.checkRunner(r.Context(), t)
+	}
 	if err == nil {
 		err = s.store.SetDeployTarget(r.Context(), t, s.who(r.Context()).ID)
 	}
@@ -119,6 +124,20 @@ func deployBackURL(r *http.Request, projectID int64, env string) string {
 		return setupURL(projectID, "deployment") + "#deploy-" + env
 	}
 	return projectSettingsURL(projectID) + "#deploy-" + env
+}
+
+// checkRunner tries a QA Runner's address and token before they are saved.
+func (s *Server) checkRunner(ctx context.Context, t store.DeployTarget) error {
+	if t.Kind != store.TargetRunner || s.opts.Deployer == nil {
+		return nil
+	}
+	if err := t.Validate(); err != nil {
+		return err
+	}
+	if err := s.store.KeepRunnerToken(ctx, &t); err != nil {
+		return err
+	}
+	return s.opts.Deployer.CheckRunner(ctx, t)
 }
 
 // selfPort refuses a local target on the port this server listens on.

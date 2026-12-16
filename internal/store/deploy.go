@@ -31,8 +31,9 @@ func EnvLabel(env string) string {
 
 // Deploy target kinds.
 const (
-	TargetSSH   = "ssh"   // a server reached over SSH, running a Docker container
-	TargetLocal = "local" // a server on this machine, built and started by commands
+	TargetSSH    = "ssh"    // a server reached over SSH, running a Docker container
+	TargetLocal  = "local"  // a server on this machine, built and started by commands
+	TargetRunner = "runner" // a QA Runner, which launches deployments by API (QA only)
 )
 
 // DeployTarget is where one environment of a project runs. Over SSH,
@@ -42,7 +43,7 @@ const (
 type DeployTarget struct {
 	ProjectID    int64
 	Env          string
-	Kind         string // TargetSSH or TargetLocal
+	Kind         string // TargetSSH, TargetLocal or TargetRunner
 	RepositoryID int64
 	Host         string // user@host or an ~/.ssh/config alias
 	Port         int
@@ -52,6 +53,8 @@ type DeployTarget struct {
 	URL          string // where testers reach it; empty: not checked
 	BuildCmd     string // local: build command, run in the checkout
 	StartCmd     string // local: command that runs the server, in the checkout
+	RunnerAPI    string // runner: the API's URL
+	RunnerToken  RunnerToken
 	UpdatedBy    string
 	UpdatedAt    string
 
@@ -82,11 +85,15 @@ func (t *DeployTarget) Validate() error {
 	switch {
 	case t.Env != EnvQA && t.Env != EnvProduction:
 		return ValidationError("unknown environment")
-	case t.Kind != TargetSSH && t.Kind != TargetLocal:
+	case t.Kind != TargetSSH && t.Kind != TargetLocal && t.Kind != TargetRunner:
 		return ValidationError("unknown kind of server")
 	case t.RepositoryID == 0:
 		return ValidationError("repository: choose which repository to deploy")
 	}
+	if t.Kind == TargetRunner {
+		return t.validateRunner()
+	}
+	t.RunnerAPI, t.RunnerToken = "", ""
 	if t.Kind == TargetLocal {
 		return t.validateLocal()
 	}
@@ -139,10 +146,14 @@ func (t *DeployTarget) validateLocal() error {
 // Local reports whether the target runs on this machine.
 func (t DeployTarget) Local() bool { return t.Kind == TargetLocal }
 
-// Where names the target's machine: its SSH host, or "this machine".
+// Where names the target's machine: its SSH host, the QA Runner's, or
+// "this machine".
 func (t DeployTarget) Where() string {
 	if t.Local() {
 		return "this machine"
+	}
+	if u, err := url.Parse(t.RunnerAPI); t.Runner() && err == nil {
+		return u.Host
 	}
 	return t.Host
 }
@@ -151,7 +162,7 @@ func (t DeployTarget) Where() string {
 func (t DeployTarget) Label() string { return EnvLabel(t.Env) + " (" + t.Where() + ")" }
 
 const targetColumns = `t.project_id, t.env, t.kind, t.repository_id, t.ssh_host, t.ssh_port, t.remote_dir, t.container,
-	t.run_args, t.url, t.build_cmd, t.start_cmd, a.name, t.updated_at, r.name, r.url, r.default_branch, r.local_path
+	t.run_args, t.url, t.build_cmd, t.start_cmd, t.runner_api, t.runner_token, a.name, t.updated_at, r.name, r.url, r.default_branch, r.local_path
 	FROM deploy_targets t
 	JOIN actors a ON a.id = t.updated_by
 	JOIN repositories r ON r.id = t.repository_id`
@@ -159,7 +170,7 @@ const targetColumns = `t.project_id, t.env, t.kind, t.repository_id, t.ssh_host,
 func scanTarget(sc interface{ Scan(...any) error }) (DeployTarget, error) {
 	var t DeployTarget
 	err := sc.Scan(&t.ProjectID, &t.Env, &t.Kind, &t.RepositoryID, &t.Host, &t.Port, &t.Dir, &t.Container,
-		&t.RunArgs, &t.URL, &t.BuildCmd, &t.StartCmd, &t.UpdatedBy, &t.UpdatedAt, &t.RepoName, &t.RepoURL, &t.Branch, &t.LocalPath)
+		&t.RunArgs, &t.URL, &t.BuildCmd, &t.StartCmd, &t.RunnerAPI, &t.RunnerToken, &t.UpdatedBy, &t.UpdatedAt, &t.RepoName, &t.RepoURL, &t.Branch, &t.LocalPath)
 	return t, err
 }
 
@@ -202,6 +213,9 @@ func (s *Store) SetDeployTarget(ctx context.Context, t DeployTarget, actorID int
 	if err := t.Validate(); err != nil {
 		return err
 	}
+	if err := s.KeepRunnerToken(ctx, &t); err != nil {
+		return err
+	}
 	var n int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM repositories WHERE id = ? AND project_id = ?`,
 		t.RepositoryID, t.ProjectID).Scan(&n); err != nil {
@@ -212,13 +226,13 @@ func (s *Store) SetDeployTarget(ctx context.Context, t DeployTarget, actorID int
 	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO deploy_targets (project_id, env, kind, repository_id, ssh_host, ssh_port, remote_dir, container, run_args, url,
-			build_cmd, start_cmd, updated_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			build_cmd, start_cmd, runner_api, runner_token, updated_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (project_id, env) DO UPDATE SET kind = excluded.kind, repository_id = excluded.repository_id,
 			ssh_host = excluded.ssh_host, ssh_port = excluded.ssh_port, remote_dir = excluded.remote_dir,
 			container = excluded.container, run_args = excluded.run_args, url = excluded.url, build_cmd = excluded.build_cmd,
-			start_cmd = excluded.start_cmd, updated_by = excluded.updated_by, updated_at = `+isoNow,
-		t.ProjectID, t.Env, t.Kind, t.RepositoryID, t.Host, t.Port, t.Dir, t.Container, t.RunArgs, t.URL, t.BuildCmd, t.StartCmd, actorID)
+			start_cmd = excluded.start_cmd, runner_api = excluded.runner_api, runner_token = excluded.runner_token, updated_by = excluded.updated_by, updated_at = `+isoNow,
+		t.ProjectID, t.Env, t.Kind, t.RepositoryID, t.Host, t.Port, t.Dir, t.Container, t.RunArgs, t.URL, t.BuildCmd, t.StartCmd, t.RunnerAPI, string(t.RunnerToken), actorID)
 	return err
 }
 
@@ -254,7 +268,14 @@ type Deployment struct {
 	StartedBy  string
 	StartedAt  string
 	FinishedAt string
+	RunnerAPI  string // the QA Runner it runs on, if any
+	RunnerID   string // its id there
+	Ended      string // why it runs no more on QA Runner; empty: it does
 }
+
+// Up reports whether the deployment succeeded and hasn't ended since. A
+// later one to the same environment may have replaced it.
+func (d Deployment) Up() bool { return d.Status == DeployDone && d.Ended == "" }
 
 // ErrDeployRunning refuses a deployment while another one to the same
 // environment runs.
@@ -309,7 +330,7 @@ func (s *Store) FailStaleDeployments(ctx context.Context) error {
 }
 
 const deploymentColumns = `d.id, d.project_id, d.env, COALESCE(d.work_run_id, 0), COALESCE(d.job_id, 0), d.repository, d.commit_sha, d.version, d.host, d.url,
-	d.status, d.log, d.error, a.name, d.started_at, COALESCE(d.finished_at, '')
+	d.status, d.log, d.error, a.name, d.started_at, COALESCE(d.finished_at, ''), d.runner_api, d.runner_id, d.ended
 	FROM deployments d JOIN actors a ON a.id = d.started_by`
 
 func (s *Store) queryDeployments(ctx context.Context, where string, args ...any) ([]Deployment, error) {
@@ -322,7 +343,8 @@ func (s *Store) queryDeployments(ctx context.Context, where string, args ...any)
 	for rows.Next() {
 		var d Deployment
 		if err := rows.Scan(&d.ID, &d.ProjectID, &d.Env, &d.WorkRunID, &d.JobID, &d.Repository, &d.Commit, &d.Version, &d.Host, &d.URL,
-			&d.Status, &d.Log, &d.Error, &d.StartedBy, &d.StartedAt, &d.FinishedAt); err != nil {
+			&d.Status, &d.Log, &d.Error, &d.StartedBy, &d.StartedAt, &d.FinishedAt,
+			&d.RunnerAPI, &d.RunnerID, &d.Ended); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

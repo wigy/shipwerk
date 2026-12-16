@@ -14,12 +14,13 @@
 
 <section class="card test-steps">
   <div class="bar"><h2>How to test</h2>
-    {{if .Testing.HasTarget}}<span class="small">on {{.Testing.Target.Label}}{{with .Testing.Target.URL}}: <a href="{{.}}" target="_blank" rel="noopener">{{.}}</a>{{end}}</span>{{end}}</div>
+    {{if .Testing.HasTarget}}<span class="small">on {{.Testing.Target.Label}}{{if or (not .Testing.Target.Runner) $j.OnServer}}{{with .Testing.URL}}: <a href="{{.}}" target="_blank" rel="noopener">{{.}}</a>{{end}}{{end}}</span>{{end}}</div>
   {{if .InQA}}
   <p class="small server-state">
     {{if $j.OnServer}}<span class="pill pill-deploy-done">running</span> The server runs this change (<code>{{printf "%.12s" $j.HeadCommit}}</code>{{with $j.Deployment.Version}}, {{.}}{{end}}).
     {{else if eq $j.Deployment.Status "running"}}<span class="pill pill-deploy-running">deploying</span> <a href="/projects/{{$id}}/deployments/{{$j.Deployment.ID}}">Deployment {{$j.Deployment.ID}}</a> is putting this change on the server.
     {{else if eq $j.Deployment.Status "failed"}}<span class="pill pill-deploy-failed">failed</span> <a href="/projects/{{$id}}/deployments/{{$j.Deployment.ID}}">Deployment {{$j.Deployment.ID}}</a> failed: {{$j.Deployment.Error}}
+    {{else if $j.Deployment.Ended}}<span class="pill">ended</span> <a href="/projects/{{$id}}/deployments/{{$j.Deployment.ID}}">Deployment {{$j.Deployment.ID}}</a> runs no more: {{$j.Deployment.Ended}}. Deploy this change again before testing.
     {{else if .Testing.HasRunning}}<span class="pill">other change</span> The server runs <code>{{printf "%.12s" .Testing.Running.Commit}}</code>{{if .Testing.Running.JobID}} (job {{.Testing.Running.JobID}}){{end}}, not this change. Deploy it before testing.
     {{else}}<span class="pill">not deployed</span> Deploy this change before testing.{{end}}
   </p>

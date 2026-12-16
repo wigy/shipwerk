@@ -3,7 +3,7 @@
 {{range .Envs}}
 <section class="card deploy" id="deploy-{{.Env}}" data-kind="{{.Target.Kind}}">
   <div class="bar"><h3>{{.Label}} server</h3>
-    {{if .Configured}}<span class="pill pill-approved">{{if .Target.Local}}this machine{{else}}SSH server{{end}}</span>{{else if eq .Env "qa"}}<span class="pill">none</span>{{else}}<span class="pill">not configured</span>{{end}}</div>
+    {{if .Configured}}<span class="pill pill-approved">{{if .Target.Local}}this machine{{else if .Target.Runner}}QA Runner{{else}}SSH server{{end}}</span>{{else if eq .Env "qa"}}<span class="pill">none</span>{{else}}<span class="pill">not configured</span>{{end}}</div>
   <p class="muted small">{{.Hint}}</p>
   {{if .Error}}<p class="err" role="alert">{{.Error}}</p>{{end}}
   {{if $.Repos}}
@@ -11,19 +11,26 @@
     {{if $.Wizard}}<input type="hidden" name="back" value="setup">{{end}}
     <fieldset class="kind wide"><legend>Runs on</legend>
       <label><input type="radio" name="kind" value="local"{{if .Target.Local}} checked{{end}}> This machine</label>
-      <label><input type="radio" name="kind" value="ssh"{{if not .Target.Local}} checked{{end}}> SSH server (Docker)</label>
+      <label><input type="radio" name="kind" value="ssh"{{if eq .Target.Kind "ssh"}} checked{{end}}> SSH server (Docker)</label>
+      {{if eq .Env "qa"}}<label><input type="radio" name="kind" value="runner"{{if .Target.Runner}} checked{{end}}> QA Runner</label>{{end}}
     </fieldset>
     <label>Repository <select name="repository">{{$t := .Target}}{{range $.Repos}}<option value="{{.ID}}"{{if eq .ID $t.RepositoryID}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
     <label class="wide only-ssh">SSH host <input name="host" value="{{.Target.Host}}" placeholder="deploy@{{.Env}}.example.com" spellcheck="false"></label>
     <label class="only-ssh">SSH port <input name="port" type="number" min="1" max="65535" value="{{.Target.Port}}"></label>
-    <label class="wide only-ssh">Directory on the server <input name="dir" value="{{.Target.Dir}}" placeholder="~/apps/{{$.Project.Name}}" spellcheck="false"{{if .Target.Local}} disabled{{end}}></label>
+    <label class="wide only-ssh">Directory on the server <input name="dir" value="{{.Target.Dir}}" placeholder="~/apps/{{$.Project.Name}}" spellcheck="false"{{if ne .Target.Kind "ssh"}} disabled{{end}}></label>
     <label class="wide only-local">Directory here <span class="muted">(the checkout goes in <code>src/</code>; the server's log in <code>server.log</code>)</span>
       <input name="dir" value="{{.Target.Dir}}" placeholder="~/.local/share/shipwerk/deploy/{{$.Project.Name}}-{{.Env}}" spellcheck="false"{{if not .Target.Local}} disabled{{end}}></label>
     <label class="only-ssh">Container name <input name="container" value="{{.Target.Container}}" placeholder="app" spellcheck="false"></label>
     <label class="wide only-ssh">docker run arguments <span class="muted">(optional)</span> <input name="run_args" value="{{.Target.RunArgs}}" placeholder="-p 8080:8080 --env-file /srv/app.env" spellcheck="false"></label>
     <label class="wide only-local">Build command <span class="muted">(optional; runs in the checkout)</span> <input name="build_cmd" value="{{.Target.BuildCmd}}" placeholder="go build -o app ./cmd/app" spellcheck="false"></label>
     <label class="wide only-local">Start command <span class="muted">(runs in the checkout and keeps running)</span> <input name="start_cmd" value="{{.Target.StartCmd}}" placeholder="./app -addr 127.0.0.1:8081 -db ../{{.Env}}.db" spellcheck="false"></label>
-    <label class="wide">URL <span class="muted">(where testers reach it; checked after launch)</span> <input name="url" value="{{.Target.URL}}" placeholder="http://127.0.0.1:8081" spellcheck="false"></label>
+    {{if eq .Env "qa"}}
+    <label class="wide only-runner">QA Runner address <input name="runner_api" value="{{.Target.RunnerAPI}}" placeholder="https://qa.example.com" spellcheck="false"></label>
+    <label class="wide only-runner">API token {{if and .Configured .Target.Runner}}<span class="muted">(saved; leave empty to keep it)</span>{{end}}
+      <input name="runner_token" type="password" autocomplete="new-password" spellcheck="false"></label>
+    <p class="muted small wide only-runner"><a href="https://github.com/wigy/qa-runner" target="_blank" rel="noopener">QA Runner</a> builds each change as <code>qa-runner.yml</code> in the repository's root says and gives it its own address. Shipwerk stops it once it is tested; otherwise it expires. A private repository's access token is sent along for each launch.</p>
+    {{end}}
+    <label class="wide only-ssh only-local">URL <span class="muted">(where testers reach it; checked after launch)</span> <input name="url" value="{{.Target.URL}}" placeholder="http://127.0.0.1:8081" spellcheck="false"></label>
     <div class="actions">
       <button type="submit" name="action" value="save">Save</button>
       {{if and .Configured $.CanDeploy}}<button type="submit" formaction="/projects/{{$.Project.ID}}/deploy/{{.Env}}/run" class="secondary"
@@ -31,7 +38,7 @@
       {{if .Configured}}<button type="submit" name="action" value="remove" class="danger" formnovalidate
         data-confirm="{{if eq .Env "qa"}}Remove the QA server? Testing will then use production.{{else}}Remove the production deployment?{{end}}">{{if eq .Env "qa"}}No QA server{{else}}Remove{{end}}</button>{{end}}
     </div>
-    {{if .Configured}}<p class="muted small">updated {{.Target.UpdatedAt}} by {{.Target.UpdatedBy}}{{if .Target.Local}} · a deployment that is already running keeps running if you remove this{{end}}</p>{{end}}
+    {{if .Configured}}<p class="muted small">updated {{.Target.UpdatedAt}} by {{.Target.UpdatedBy}}{{if .Target.Local}} · a deployment that is already running keeps running if you remove this{{else if .Target.Runner}} · a deployment that is already running keeps running until it expires if you remove this{{end}}</p>{{end}}
   </form>
   {{else}}<p class="muted">Add a repository first.</p>{{end}}
 </section>

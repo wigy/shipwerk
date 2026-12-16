@@ -1,7 +1,8 @@
 // Package deploy deploys a project's default branch to one of its servers:
 // over SSH it checks the commit out in the server's clone of the
 // repository, builds a container image there and runs it, then waits for
-// the target's URL to answer. Each deployment is recorded with its output
+// the target's URL to answer. Servers on this machine (local.go) and QA
+// Runners (runner.go) are deployed to without SSH. Each deployment is recorded with its output
 // (store.Deployment) and runs in the background.
 package deploy
 
@@ -45,6 +46,9 @@ type Deployer struct {
 	// (SHIPWERK_TELEMETRY_URL); LocalTelemetryURL is how apps on this
 	// machine reach it. Empty: apps there get no telemetry settings.
 	TelemetryURL, LocalTelemetryURL string
+	// Credentials returns what a QA Runner needs to fetch a repository, ""
+	// for a public one (default: what Git uses here).
+	Credentials func(ctx context.Context, repoURL string) (string, error)
 
 	mu      sync.Mutex
 	cancels map[int64]context.CancelFunc
@@ -194,7 +198,9 @@ func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, comm
 		logw.Printf("%s\n", otelNote)
 	}
 	var err error
-	if t.Local() {
+	if t.Runner() {
+		t.URL, err = d.launch(ctx, id, t, commit, logw)
+	} else if t.Local() {
 		err = d.local(ctx, t, commit, ver, otel, logw)
 	} else {
 		err = d.remote(ctx, t, commit, ver, otel, logw)

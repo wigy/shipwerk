@@ -152,8 +152,9 @@ func main() {
 		deployer.Shutdown()
 		stopInstrument(shutdown) // sends what Shipwerk recorded about itself
 	}()
-	orch.Start(ctx, 5*time.Second) // also resumes jobs of the previous process
-	work.Start(ctx, 5*time.Second) // and work items' active runs
+	orch.Start(ctx, 5*time.Second)     // also resumes jobs of the previous process
+	work.Start(ctx, 5*time.Second)     // and work items' active runs
+	deployer.Tend(ctx, 30*time.Second) // deployments on QA Runners
 	log.Printf("shipwerk on http://%s (acting as %s, db %s, telemetry %s)", *addr, actor.Name, *dbPath, *telemetryPath)
 	if err := hs.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatal(err)
