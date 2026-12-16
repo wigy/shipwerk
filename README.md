@@ -27,7 +27,7 @@ go build -o shipwerk ./cmd/shipwerk
 ./shipwerk -addr :9000 -db /path/x.db -actor yourname
 ```
 
-The agents need the [Claude Code CLI](https://claude.com/claude-code) (`claude`), `git`, and `gh` for GitHub. The Docker image contains all of them, and what agents need to build and test projects in Go, Node.js (npm, pnpm, yarn), Java (Maven, Gradle), .NET and Python (pip, uv):
+The agents need the [Claude Code CLI](https://claude.com/claude-code) (`claude`), `git`, and `gh` for GitHub. The Docker image contains all of them, and what agents need to build and test projects in Go, Node.js (npm, pnpm, yarn), Java (Maven, Gradle), .NET and Python (pip, uv), with Chromium and Playwright's system libraries for UI tests:
 
 ```sh
 docker build -t shipwerk .

@@ -1,7 +1,8 @@
 # Shipwerk with what its agents need: Git, the GitHub CLI, the Claude Code
 # CLI, SSH for deployments, and the languages they can build and test
 # projects in: Go, Node.js (npm, pnpm, yarn), Java (Maven, Gradle), .NET and
-# Python (pip, venv, uv).
+# Python (pip, venv, uv). Chromium and the libraries Playwright's browsers
+# need are there for UI tests.
 #
 #   docker build -t shipwerk .
 #   docker run -p 8940:8940 -v $PWD/data:/data \
@@ -65,6 +66,16 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && py=$(UV_PYTHON_INSTALL_DIR=/opt/python uv python find --managed-python ${PYTHON_VERSION}) \
  && ln -s "$py" /usr/local/bin/python3 && ln -s "$py" /usr/local/bin/python \
  && printf '#!/bin/sh\nexec python3 -m pip "$@"\n' > /usr/local/bin/pip && chmod 0755 /usr/local/bin/pip
+# For UI tests: Chromium with its driver (Selenium, Puppeteer), and the
+# system libraries and fonts of Playwright's browsers, which need root to
+# install. Playwright's browsers themselves must match a project's Playwright
+# version: "npx playwright install" puts them in /data, shared by all jobs.
+# Chromium's own sandbox doesn't work in an unprivileged container.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends chromium chromium-driver \
+ && npx --yes --cache /tmp/npm playwright@latest install-deps \
+ && rm -rf /tmp/npm /var/lib/apt/lists/* \
+ && echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --disable-dev-shm-usage"' > /etc/chromium.d/container
 # Claude Code's native build, outside HOME so the /data volume doesn't hide
 # it; updates come with a new image.
 RUN curl -fsSL https://claude.ai/install.sh | HOME=/opt/claude bash \
@@ -82,6 +93,8 @@ ENV JAVA_HOME=/opt/java DOTNET_ROOT=/opt/dotnet \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 \
     MSBUILDDISABLENODEREUSE=1 UseSharedCompilation=false \
     GRADLE_OPTS=-Dorg.gradle.daemon=false
+ENV CHROME_BIN=/usr/bin/chromium \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium PUPPETEER_SKIP_DOWNLOAD=1
 ENV HOME=/data GOPATH=/data/go DISABLE_AUTOUPDATER=1 \
     SHIPWERK_SELF_TELEMETRY=Shipwerk SHIPWERK_SELF_TELEMETRY_ENV=production
 WORKDIR /data
