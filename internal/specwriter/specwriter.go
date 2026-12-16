@@ -75,6 +75,7 @@ type Input struct {
 
 	Questions         []store.Question // asked by the spec writer about this module
 	PlanningQuestions []store.Question
+	OtherAnswers      []store.Question // to questions about other modules and work items
 
 	// ManualTesting says each spec needs a manual testing section: the
 	// project tests work by hand (a person or the QA agent) on a server.
@@ -218,6 +219,9 @@ func Prompt(in Input) string {
 	}
 	questions("Your earlier questions about "+about+" (do not ask again)", in.Questions)
 	questions("Planning questions of the project (do not ask again)", in.PlanningQuestions)
+	if answers := agentkit.Answers(in.OtherAnswers); answers != "" {
+		fmt.Fprintf(&b, "\n# Answers about other parts of the project (do not ask again)\n\n%s\n\n%s", agentkit.AnswersGuide, answers)
+	}
 	b.WriteString("\n# Automated tests\n\n")
 	if req := checkpoint.TestsRequirement(in.AutomatedTests); req == "" {
 		b.WriteString("This project requires no automated tests: specs have no Automated tests section, and none sets up a test framework.\n")

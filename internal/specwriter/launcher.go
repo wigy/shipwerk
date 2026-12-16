@@ -220,6 +220,9 @@ func (l *Launcher) Module(ctx context.Context, projectID int64, m store.Module, 
 	if in.Questions, err = l.Store.SourceQuestions(ctx, projectID, store.TopicSpecs, store.SourceModule, m.Key); err != nil {
 		return 0, err
 	}
+	if in.OtherAnswers, err = l.Store.OtherAnswers(ctx, projectID, store.SourceModule, m.Key); err != nil {
+		return 0, err
+	}
 	apply := func(ctx context.Context, runID int64, out Output, text string, inTok, outTok int) error {
 		return l.Store.ApplySpecs(ctx, projectID, runID, agent.ActorID, m, out.Specs, out.Questions, text, inTok, outTok)
 	}
@@ -252,6 +255,9 @@ func (l *Launcher) WorkItem(ctx context.Context, w store.WorkItem, feedback []st
 		return 0, err
 	}
 	if in.Questions, err = l.Store.SourceQuestions(ctx, w.ProjectID, store.TopicSpecs, store.SourceWorkItem, strconv.FormatInt(w.ID, 10)); err != nil {
+		return 0, err
+	}
+	if in.OtherAnswers, err = l.Store.OtherAnswers(ctx, w.ProjectID, store.SourceWorkItem, strconv.FormatInt(w.ID, 10)); err != nil {
 		return 0, err
 	}
 	apply := func(ctx context.Context, runID int64, out Output, text string, inTok, outTok int) error {

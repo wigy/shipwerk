@@ -9,9 +9,7 @@ import (
 	"github.com/wigy/shipwerk/internal/store"
 )
 
-// The coding and review agents get people's answers about the plan and the
-// job's module, not other modules'; an answer made a decision comes as the
-// decision.
+// The coding and review agents get every answer, with what it was about.
 func TestAnswersReachAgents(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
@@ -51,11 +49,6 @@ func TestAnswersReachAgents(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if q.Question == "Which database?" {
-				if _, err := e.st.DecideAnswer(ctx, 1, q.ID, e.wigy.ID); err != nil {
-					t.Fatal(err)
-				}
-			}
 		}
 	}
 
@@ -64,15 +57,14 @@ func TestAnswersReachAgents(t *testing.T) {
 	e.settle(t, e.createJob(t, sp), time.Minute)
 	for _, role := range []string{"coder", "reviewer"} {
 		p := e.prompt(role)
-		for _, want := range []string{"Q: Which maximum TTL?\nA: 72h is good.", "Q: Format of store?\nA: Markdown.", "## Which database?\n\nPostgreSQL."} {
+		for _, want := range []string{"About the project\nQ: Which maximum TTL?\nA: 72h is good.", "About module store\nQ: Format of store?\nA: Markdown.",
+			"About module other\nQ: Format of other?\nA: YAML.", "This job is for module store."} {
 			if !strings.Contains(p, want) {
 				t.Errorf("%s prompt lacks %q:\n%s", role, want, p)
 			}
 		}
-		for _, not := range []string{"YAML", "Still open?", "Q: Which database?"} {
-			if strings.Contains(p, not) {
-				t.Errorf("%s prompt has %q", role, not)
-			}
+		if strings.Contains(p, "Still open?") {
+			t.Errorf("%s prompt has an unanswered question", role)
 		}
 	}
 }

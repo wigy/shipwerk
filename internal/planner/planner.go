@@ -56,6 +56,8 @@ type Input struct {
 	Modules    []store.Module
 	Relations  []store.Relation
 	Questions  []store.Question
+	// OtherAnswers are to other agents' questions, about modules and work items.
+	OtherAnswers []store.Question
 	// Telemetry is what the running app reported (telemetry.DB.Brief);
 	// empty: nothing.
 	Telemetry string
@@ -99,6 +101,9 @@ func Prompt(in Input) string {
 		data, _ := json.MarshalIndent(cur, "", "  ")
 		b.Write(data)
 		b.WriteString("\n")
+	}
+	if answers := agentkit.Answers(in.OtherAnswers); answers != "" {
+		fmt.Fprintf(&b, "\n# Answers to other agents' questions (do not ask again)\n\n%s\n\n%s", agentkit.AnswersGuide, answers)
 	}
 	var answered, open []store.Question
 	for _, q := range in.Questions {

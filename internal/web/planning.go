@@ -177,6 +177,11 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	others, err := s.store.OtherAnswers(ctx, p.ID, "", "")
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	decisions, err := s.store.Items(ctx, store.Decisions, p.ID)
 	if err != nil {
 		s.fail(w, err)
@@ -192,7 +197,7 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 		log.Printf("telemetry brief for project %d: %v", p.ID, err) // planning goes on without it
 	}
 	prompt := planner.Prompt(planner.Input{Vision: vision.BodyMD, Decisions: decisions,
-		Milestones: milestones, Modules: mods, Relations: rels, Questions: qs, Telemetry: brief})
+		Milestones: milestones, Modules: mods, Relations: rels, Questions: qs, OtherAnswers: others, Telemetry: brief})
 	run, err := s.opts.Runs.Begin(context.Background(), p.ID, agent, 0, s.who(r.Context()).ID, prompt)
 	if errors.Is(err, store.ErrRunActive) {
 		http.Redirect(w, r, planningURL(p.ID), http.StatusSeeOther)
@@ -303,32 +308,6 @@ func (s *Server) answerQuestion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// decideAnswer makes a decision of a question's answer and opens it, so its
-// title and text can be reworded.
-func (s *Server) decideAnswer(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.loadProject(w, r)
-	if !ok {
-		return
-	}
-	qid, err := strconv.ParseInt(r.PathValue("qid"), 10, 64)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	id, err := s.store.DecideAnswer(r.Context(), p.ID, qid, s.who(r.Context()).ID)
-	var invalid store.ValidationError
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		http.NotFound(w, r)
-	case errors.As(err, &invalid):
-		http.Error(w, invalid.Error(), http.StatusUnprocessableEntity)
-	case err != nil:
-		s.fail(w, err)
-	default:
-		http.Redirect(w, r, itemURL(store.Decisions, p.ID, id), http.StatusSeeOther)
-	}
 }
 
 // runRefusal turns the reasons a run may not start into a message for the

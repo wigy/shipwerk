@@ -2,7 +2,7 @@
 {{define "content"}}{{$kind := .Kind}}
 <div class="page-head">
   <div><h1>{{.Kind.Plural}}</h1>
-    <p class="lead">{{if eq .Kind.Key "milestones"}}Where the project is heading, in order. The planner reads them.{{else}}Choices made for the project. The planner respects accepted ones.{{end}}</p></div>
+    <p class="lead">{{if eq .Kind.Key "milestones"}}Where the project is heading, in order. The planner reads them.{{else}}Choices made for the project. Agents follow accepted ones.{{end}}</p></div>
 </div>
 <form method="post" action="/projects/{{.Project.ID}}/{{.Kind.Key}}" class="add">
   <input name="title" placeholder="New {{.Kind.Singular}} title" required aria-label="New {{.Kind.Singular}} title">
@@ -22,12 +22,12 @@
 {{if .Answers}}
 <section class="questions" id="answers">
   <h2>Answers to agents' questions</h2>
-  <p class="muted small">What people answered when agents asked, newest first. Agents follow these as well as the decisions.</p>
+  <p class="muted small">What people answered when agents asked, newest first. They count like decisions: every agent that plans, writes specs, codes or reviews gets them all, with what each was asked about.</p>
   {{range .Answers}}
   <div class="question card">
     <p><strong>{{.Question.Question}}</strong></p>
     <p class="answer-text">{{.Answer}}</p>
-    <p class="small muted">asked by {{.AskedBy}}{{if .AnsweredBy}} · answered by {{.AnsweredBy}}{{end}}{{if not .DecisionID}} · <a href="{{.URL}}">Edit answer</a>{{end}}</p>
+    <p class="small muted">about {{.About}} · asked by {{.AskedBy}}{{if .AnsweredBy}} · answered by {{.AnsweredBy}}{{end}}{{if not .DecisionID}} · <a href="{{.URL}}">Edit answer</a>{{end}}</p>
     {{template "answer-decision" .Question}}
   </div>
   {{end}}

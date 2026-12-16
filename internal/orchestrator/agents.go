@@ -209,9 +209,8 @@ When you are done, reply with a short summary: what you changed, how you tested 
 }
 
 // choices is what people decided that bears on the job, for the coding and
-// review agents: the accepted decisions, and the answers to agents'
-// questions about the plan, the job's module and its work item. An answer
-// that became a decision is left to the decision.
+// review agents: the accepted decisions, and every answer to agents'
+// questions with what it was asked about.
 func (o *Orchestrator) choices(ctx context.Context, j store.Job) (string, error) {
 	var b strings.Builder
 	decisions, err := o.store.Items(ctx, store.Decisions, j.ProjectID)
@@ -233,16 +232,10 @@ func (o *Orchestrator) choices(ctx context.Context, j store.Job) (string, error)
 	if err != nil {
 		return "", err
 	}
-	head = "# Answers people gave to agents' questions\n\nOldest first; a later answer refines an earlier one. They explain what the project wants, " +
-		"so the change must not contradict them. They don't widen its scope: what the spec leaves out belongs to other work.\n\n"
-	for _, q := range answered {
-		about := q.Topic == store.TopicPlanning ||
-			q.SourceKind == store.SourceModule && q.SourceRef == j.ModuleKey ||
-			q.SourceKind == store.SourceWorkItem && spec.WorkItemID != 0 && q.SourceRef == strconv.FormatInt(spec.WorkItemID, 10)
-		if about && q.DecisionID == 0 {
-			fmt.Fprintf(&b, "%sQ: %s\nA: %s\n\n", head, strings.TrimSpace(q.Question), strings.TrimSpace(q.Answer))
-			head = ""
-		}
+	if answers := agentkit.Answers(answered); answers != "" {
+		fmt.Fprintf(&b, "# Answers people gave to agents' questions\n\n%s This job is for module %s. "+
+			"The answers explain what the project wants, so the change must not contradict them. They don't widen its scope: what the spec leaves out belongs to other work.\n\n%s",
+			agentkit.AnswersGuide, spec.ModuleTitle, answers)
 	}
 	return b.String(), nil
 }

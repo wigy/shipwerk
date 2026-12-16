@@ -264,3 +264,11 @@ func TestPromptTelemetry(t *testing.T) {
 		t.Errorf("prompt:\n%s", p)
 	}
 }
+
+// Answers to questions about other parts of the project reach the prompt.
+func TestPromptOtherAnswers(t *testing.T) {
+	p := Prompt(Input{OtherAnswers: []store.Question{{Question: "Format?", Answer: "YAML.", SourceKind: store.SourceModule, SourceRef: "files"}}})
+	if !strings.Contains(p, "About module files\nQ: Format?\nA: YAML.") {
+		t.Errorf("prompt lacks the answer:\n%s", p)
+	}
+}

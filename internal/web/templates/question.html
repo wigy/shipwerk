@@ -8,5 +8,4 @@
   {{template "answer-decision" .}}
 </div>
 {{end}}
-{{define "answer-decision"}}{{if .DecisionID}}<p class="small">Now the decision <a href="/projects/{{.ProjectID}}/decisions/{{.DecisionID}}">{{.DecisionTitle}}</a>: agents follow that, so make changes there.</p>
-{{else if .Answer}}<form method="post" action="/projects/{{.ProjectID}}/questions/{{.ID}}/decision"><button type="submit" class="secondary">Make it a decision</button></form>{{end}}{{end}}
+{{define "answer-decision"}}{{if .DecisionID}}<p class="small">Now the decision <a href="/projects/{{.ProjectID}}/decisions/{{.DecisionID}}">{{.DecisionTitle}}</a>: agents follow that, so make changes there.</p>{{end}}{{end}}

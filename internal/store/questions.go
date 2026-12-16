@@ -23,17 +23,35 @@ type Question struct {
 	Topic      string
 	SourceKind string // what the question is about; empty if the whole project
 	SourceRef  string
-	RunID      int64
-	AskedBy    string
-	Question   string
-	Reason     string
-	Answer     string
-	AnsweredBy string
-	CreatedAt  string
-	// The decision a person made of the answer, if any: agents follow it
-	// instead of the answer.
+	// SourceTitle is the module's or work item's title, if it still exists.
+	SourceTitle string
+	RunID       int64
+	AskedBy     string
+	Question    string
+	Reason      string
+	Answer      string
+	AnsweredBy  string
+	CreatedAt   string
+	// The decision the answer was made into, if any: agents follow it instead
+	// of the answer. Older versions had a button for that; every agent gets
+	// every answer now.
 	DecisionID    int64
 	DecisionTitle string
+}
+
+// About says what the question is about.
+func (q Question) About() string {
+	name := q.SourceTitle
+	if name == "" {
+		name = q.SourceRef
+	}
+	switch q.SourceKind {
+	case SourceModule:
+		return "module " + name
+	case SourceWorkItem:
+		return "work item " + name
+	}
+	return "the project"
 }
 
 // AnswerText is the answer for agents' prompts: empty if there is none, and
@@ -51,40 +69,11 @@ func (s *Store) AnsweredQuestions(ctx context.Context, projectID int64) ([]Quest
 	return s.queryQuestions(ctx, `WHERE q.project_id = ? AND trim(q.answer) != ''`, projectID)
 }
 
-// DecideAnswer makes an accepted decision of a question's answer and returns
-// its id; an answer that is a decision already keeps it.
-func (s *Store) DecideAnswer(ctx context.Context, projectID, questionID, actorID int64) (int64, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	var question, reason, answer string
-	var id int64
-	if err := tx.QueryRowContext(ctx, `SELECT question, reason, answer, COALESCE(decision_id, 0) FROM questions WHERE id = ? AND project_id = ?`,
-		questionID, projectID).Scan(&question, &reason, &answer, &id); err != nil {
-		return 0, notFound(err)
-	}
-	if id != 0 {
-		return id, nil
-	}
-	if answer = strings.TrimSpace(answer); answer == "" {
-		return 0, ValidationError("answer the question first")
-	}
-	body := answer + "\n"
-	if reason = strings.TrimSpace(reason); reason != "" {
-		body += "\nWhy it was asked: " + reason + "\n"
-	}
-	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO decisions (project_id, position, title, status, body_md, created_by, updated_by)
-		VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM decisions WHERE project_id = ?), ?, ?, ?, ?, ?)
-		RETURNING id`, projectID, projectID, strings.Join(strings.Fields(question), " "), Decisions.DefaultStatus, body, actorID, actorID).Scan(&id); err != nil {
-		return 0, err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE questions SET decision_id = ? WHERE id = ?`, id, questionID); err != nil {
-		return 0, err
-	}
-	return id, tx.Commit()
+// OtherAnswers returns a project's answered questions that are neither the
+// planner's nor about the given source, oldest first.
+func (s *Store) OtherAnswers(ctx context.Context, projectID int64, kind, ref string) ([]Question, error) {
+	return s.queryQuestions(ctx, `WHERE q.project_id = ? AND q.topic != ? AND trim(q.answer) != ''
+		AND NOT (COALESCE(q.source_kind, '') = ? AND COALESCE(q.source_ref, '') = ?)`, projectID, TopicPlanning, kind, ref)
 }
 
 // Questions returns a project's questions on one topic, oldest first.
@@ -103,11 +92,13 @@ func (s *Store) queryQuestions(ctx context.Context, where string, args ...any) (
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT q.id, q.project_id, q.topic, COALESCE(q.source_kind, ''), COALESCE(q.source_ref, ''),
 		       q.run_id, a.name, q.question, q.reason, q.answer, COALESCE(b.name, ''), q.created_at,
-		       COALESCE(q.decision_id, 0), COALESCE(d.title, '')
+		       COALESCE(q.decision_id, 0), COALESCE(d.title, ''), COALESCE(m.title, w.title, '')
 		FROM questions q
 		JOIN actors a ON a.id = q.asked_by
 		LEFT JOIN actors b ON b.id = q.answered_by
 		LEFT JOIN decisions d ON d.id = q.decision_id
+		LEFT JOIN modules m ON q.source_kind = 'module' AND m.project_id = q.project_id AND m.key = q.source_ref
+		LEFT JOIN work_items w ON q.source_kind = 'work_item' AND w.project_id = q.project_id AND w.id = CAST(q.source_ref AS INTEGER)
 		`+where+` ORDER BY q.id`, args...)
 	if err != nil {
 		return nil, err
@@ -118,7 +109,7 @@ func (s *Store) queryQuestions(ctx context.Context, where string, args ...any) (
 		var q Question
 		if err := rows.Scan(&q.ID, &q.ProjectID, &q.Topic, &q.SourceKind, &q.SourceRef,
 			&q.RunID, &q.AskedBy, &q.Question, &q.Reason, &q.Answer, &q.AnsweredBy, &q.CreatedAt,
-			&q.DecisionID, &q.DecisionTitle); err != nil {
+			&q.DecisionID, &q.DecisionTitle, &q.SourceTitle); err != nil {
 			return nil, err
 		}
 		out = append(out, q)
