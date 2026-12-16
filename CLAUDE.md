@@ -12,7 +12,7 @@ Shipwerk: a software project management engine with agents. Development starts f
 go build -o shipwerk ./cmd/shipwerk          # build
 ./shipwerk                                   # serve on http://127.0.0.1:8080 using ./shipwerk.db
 ./shipwerk -addr :9000 -db /path/x.db -actor wigy   # telemetry goes to /path/x-telemetry.db (-telemetry-db)
-docker build -t shipwerk .                   # the image: Shipwerk plus git, gh, the Claude Code CLI and Go
+docker build -t shipwerk .                   # the image: Shipwerk plus git, gh, the Claude Code CLI, Go, Node.js, Java, .NET and Python
 go test ./...                                # all tests
 go test ./internal/store -run TestSaveDocument   # single test
 go vet ./... && gofmt -l .                   # lint
