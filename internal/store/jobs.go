@@ -336,6 +336,15 @@ type StepEnd struct {
 // job is no longer running (a person cancelled it meanwhile) nothing changes
 // and it returns false.
 func (s *Store) EndStep(ctx context.Context, id, actorID int64, e StepEnd) (bool, error) {
+	var projectID, specID int64
+	if err := s.db.QueryRowContext(ctx, `SELECT project_id, COALESCE(spec_id, 0) FROM jobs WHERE id = ?`, id).Scan(&projectID, &specID); err != nil {
+		return false, notFound(err)
+	}
+	// Read before the transaction: the pool has one connection.
+	complete, err := s.ProjectCheckpoint(ctx, projectID, "module_complete")
+	if err != nil {
+		return false, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -346,8 +355,7 @@ func (s *Store) EndStep(ctx context.Context, id, actorID int64, e StepEnd) (bool
 		next = isoTime(e.Next)
 	}
 	var from string
-	var projectID int64
-	if err := tx.QueryRowContext(ctx, `SELECT stage, project_id FROM jobs WHERE id = ?`, id).Scan(&from, &projectID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT stage FROM jobs WHERE id = ?`, id).Scan(&from); err != nil {
 		return false, notFound(err)
 	}
 	errText := ""
@@ -365,10 +373,16 @@ func (s *Store) EndStep(ctx context.Context, id, actorID int64, e StepEnd) (bool
 	}
 	if e.Status == JobDone {
 		// A merged job implements its spec.
-		if _, err := tx.ExecContext(ctx, `UPDATE specs SET implemented_job = ?, implemented_by = ?, implemented_at = `+isoNow+`
+		res, err := tx.ExecContext(ctx, `UPDATE specs SET implemented_job = ?, implemented_by = ?, implemented_at = `+isoNow+`
 			WHERE id = (SELECT spec_id FROM jobs WHERE id = ? AND merge_commit != '') AND implemented_at IS NULL`,
-			id, actorID, id); err != nil {
+			id, actorID, id)
+		if err != nil {
 			return false, err
+		}
+		if n, _ := res.RowsAffected(); n > 0 && complete.IsAuto() {
+			if err := completeModule(ctx, tx, projectID, specID, actorID); err != nil {
+				return false, err
+			}
 		}
 	}
 	if e.Message != "" {

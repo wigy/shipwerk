@@ -291,12 +291,18 @@ func SpecActions(status string) []string {
 //   - implemented: approved → implemented by a person
 //   - not_implemented: undoes a person's implemented mark
 //
-// Implemented specs can't be reopened.
+// Implemented specs can't be reopened. Implementing or rejecting a module's
+// last open spec may complete the module (completeModule).
 //
 // Approve and reject record who decided and when; reopen clears that but
 // keeps the note visible until the next decision. Other actions are refused.
 func (s *Store) DecideSpec(ctx context.Context, projectID, id int64, action, note string, version int, actorID int64) error {
 	note = strings.TrimSpace(note)
+	// Read before the transaction: the pool has one connection.
+	complete, err := s.ProjectCheckpoint(ctx, projectID, "module_complete")
+	if err != nil {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -339,6 +345,11 @@ func (s *Store) DecideSpec(ctx context.Context, projectID, id int64, action, not
 	if _, err := tx.ExecContext(ctx, `UPDATE specs SET `+q+`, version = version + 1, updated_by = ?, updated_at = `+isoNow+`
 		WHERE project_id = ? AND id = ?`, args...); err != nil {
 		return err
+	}
+	if complete.IsAuto() && (action == SpecImplemented || action == SpecReject) {
+		if err := completeModule(ctx, tx, projectID, id, actorID); err != nil {
+			return err
+		}
 	}
 	return committed(ctx, tx, "spec.decided", projectID, instrument.KV{Key: "spec.id", Value: id}, instrument.KV{Key: "action", Value: action})
 }
