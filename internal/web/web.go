@@ -199,6 +199,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}/testing", s.testingPage)
 	mux.HandleFunc("GET /projects/{id}/testing/{job}", s.testingJobPage)
 	mux.HandleFunc("POST /projects/{id}/testing/{job}", s.testingAction)
+	mux.HandleFunc("GET /projects/{id}/screenshots/{shot}", s.screenshot)
 	mux.HandleFunc("GET /projects/{id}/releases", s.releasesPage)
 	mux.HandleFunc("POST /projects/{id}/releases", s.createRelease)
 	mux.HandleFunc("POST /projects/{id}/releases/{rel}/retry", s.retryRelease)

@@ -42,8 +42,9 @@ type cliResult struct {
 
 // claude runs the Claude Code CLI headlessly in the worktree, with Claude
 // Code's own system prompt plus system and only the given tools, and turns
-// its event stream into log lines.
-func (o *Orchestrator) claude(ctx context.Context, agent store.Agent, dir, system, tools, prompt string, logf func(string, ...any)) (cliResult, error) {
+// its event stream into log lines. mcpConfig (JSON, may be empty) names the
+// only MCP servers it gets.
+func (o *Orchestrator) claude(ctx context.Context, agent store.Agent, dir, system, tools, mcpConfig, prompt string, logf func(string, ...any)) (cliResult, error) {
 	args := []string{"-p",
 		"--output-format", "stream-json", "--verbose",
 		"--model", agent.Model,
@@ -55,6 +56,9 @@ func (o *Orchestrator) claude(ctx context.Context, agent store.Agent, dir, syste
 		"--setting-sources", "project",
 		"--strict-mcp-config",
 		"--no-session-persistence",
+	}
+	if mcpConfig != "" {
+		args = append(args, "--mcp-config", mcpConfig)
 	}
 	cmd := exec.CommandContext(ctx, o.Claude, args...)
 	cmd.Dir = dir
@@ -176,5 +180,11 @@ type AgentResult = cliResult
 // Claude Code's own system prompt plus system and only the given tools.
 // Other packages use it for workspace agents outside the job pipeline.
 func (o *Orchestrator) RunAgent(ctx context.Context, agent store.Agent, dir, system, tools, prompt string, logf func(string, ...any)) (AgentResult, error) {
-	return o.claude(ctx, agent, dir, system, tools, prompt, logf)
+	return o.claude(ctx, agent, dir, system, tools, "", prompt, logf)
+}
+
+// RunAgentMCP is RunAgent with the MCP servers of mcpConfig, whose tools
+// must be among tools to be used.
+func (o *Orchestrator) RunAgentMCP(ctx context.Context, agent store.Agent, dir, system, tools, mcpConfig, prompt string, logf func(string, ...any)) (AgentResult, error) {
+	return o.claude(ctx, agent, dir, system, tools, mcpConfig, prompt, logf)
 }

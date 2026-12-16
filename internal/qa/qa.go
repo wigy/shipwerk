@@ -1,6 +1,7 @@
 // Package qa is the QA agent ("tester"): it tests a work item on a running
 // server by following each spec's manual testing section, and reports a
-// verdict per spec. It works from an empty directory with only HTTP tools;
+// verdict per spec. It works from an empty directory with a web browser
+// (Browser) and HTTP tools;
 // it never sees or changes the code.
 package qa
 
@@ -25,7 +26,8 @@ import (
 // AgentKey is the QA agent.
 const AgentKey = "tester"
 
-// Tools let the QA agent reach the server over HTTP, and nothing else.
+// Tools let the QA agent reach the server over HTTP. With a Browser it
+// gets that one's tools too, and nothing else.
 const Tools = "Bash(curl:*),WebFetch"
 
 const outputContract = `## Output format
@@ -41,9 +43,14 @@ Finish with one JSON object and nothing after it:
 
 Give exactly one result for every spec in the input.`
 
-// System is the QA agent's system prompt with the output contract.
-func System(agentPrompt string) string {
-	return strings.TrimSpace(agentPrompt) + "\n\n" + outputContract
+// System is the QA agent's system prompt with the output contract, and how
+// to use the browser if it has one.
+func System(agentPrompt string, browser bool) string {
+	s := strings.TrimSpace(agentPrompt) + "\n\n"
+	if browser {
+		s += browserGuide + "\n\n"
+	}
+	return s + outputContract
 }
 
 // Prompt describes the item, where it runs and how to test each spec.
@@ -164,7 +171,7 @@ func lastObject(text string) string {
 
 // Runner runs a workspace agent (the orchestrator does).
 type Runner interface {
-	RunAgent(ctx context.Context, agent store.Agent, dir, system, tools, prompt string, logf func(string, ...any)) (orchestrator.AgentResult, error)
+	RunAgentMCP(ctx context.Context, agent store.Agent, dir, system, tools, mcpConfig, prompt string, logf func(string, ...any)) (orchestrator.AgentResult, error)
 }
 
 // Tester starts QA agent runs in the background.
@@ -172,6 +179,8 @@ type Tester struct {
 	Store  *store.Store
 	Runs   *runctl.Controller
 	Runner Runner
+	// Browser, if set, lets the agent test in a web browser.
+	Browser *Browser
 	// Timeout bounds one run (default 30 minutes).
 	Timeout time.Duration
 	// Telemetry, if set, tells the agent what the deployed version
@@ -223,7 +232,13 @@ func (t *Tester) run(ctx context.Context, agent store.Agent, runID int64, prompt
 		return t.Store.FailRun(bg, runID, "", err.Error(), 0, 0)
 	}
 	defer os.RemoveAll(dir)
-	res, err := t.Runner.RunAgent(ctx, agent, dir, System(agent.SystemPrompt), Tools, prompt, func(string, ...any) {})
+	res, err := t.Runner.RunAgentMCP(ctx, agent, dir, System(agent.SystemPrompt, t.Browser != nil), t.Browser.tools(), t.Browser.config(dir), prompt, func(string, ...any) {})
+	// Also of a failed run, and before it ends: the verdict is read then.
+	if shots := screenshots(dir); len(shots) > 0 {
+		if err := t.Store.AddScreenshots(bg, runID, shots); err != nil {
+			log.Printf("QA run %d: saving screenshots: %v", runID, err)
+		}
+	}
 	in, out := res.Usage.InputTokens, res.Usage.OutputTokens
 	switch {
 	case ctx.Err() != nil:

@@ -80,7 +80,10 @@ func main() {
 	deployer := &deploy.Deployer{Store: st}
 	releaser := &release.Releaser{Store: st, Deploy: deployer}
 	deployer.Version = releaser.BuildVersion // builds are named vX.Y.Z or vX.Y.Z-rc.N+commit
-	tester := &qa.Tester{Store: st, Runs: runs, Runner: orch, Telemetry: tdb}
+	tester := &qa.Tester{Store: st, Runs: runs, Runner: orch, Telemetry: tdb, Browser: qa.FindBrowser()}
+	if tester.Browser == nil {
+		log.Print("no browser for the QA agent (it needs playwright-mcp and Chromium): it tests over HTTP only")
+	}
 	orch.QA = qa.JobQA{Tester: tester, Deployer: deployer} // jobs are tested before they merge
 	actor, err := st.ActorByName(ctx, *actorName)
 	if err != nil {

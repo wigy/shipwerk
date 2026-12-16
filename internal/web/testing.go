@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/wigy/shipwerk/internal/checkpoint"
@@ -137,16 +138,51 @@ func (s *Server) renderTestingJob(w http.ResponseWriter, r *http.Request, p stor
 	for i, k := 0, len(tests)-1; i < k; i, k = i+1, k-1 { // newest first
 		tests[i], tests[k] = tests[k], tests[i]
 	}
+	shots, err := s.store.JobScreenshots(ctx, j.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	byRun := map[int64][]store.Screenshot{}
+	for _, p := range shots {
+		byRun[p.RunID] = append(byRun[p.RunID], p)
+	}
 	actions := map[string]bool{}
 	for _, a := range orchestrator.Actions(j, false) {
 		actions[a] = true
 	}
 	v := s.testingView(ctx, tc, j)
-	s.renderStatus(w, code, "testing_job", map[string]any{"Project": p, "Job": v, "Testing": tc, "Tests": tests,
+	s.renderStatus(w, code, "testing_job", map[string]any{"Project": p, "Job": v, "Testing": tc, "Tests": tests, "Shots": byRun,
 		"Actions": actions, "InQA": j.Stage == store.StageQA && j.Active(),
 		"TestHTML": s.renderHTML(j.SpecTest), "PlanHTML": s.renderHTML(j.SpecBody),
 		"Active":  j.Stage == store.StageQA && (j.Status == store.JobQueued || j.Status == store.JobRunning),
 		"Message": msg})
+}
+
+// screenshot serves a picture the QA agent took.
+func (s *Server) screenshot(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("shot"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	shot, err := s.store.Screenshot(r.Context(), p.ID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", shot.MediaType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
+	w.Write(shot.Data)
 }
 
 // testingAction applies a tester's action (form: action, note): deploy,

@@ -107,6 +107,13 @@
 </section>
 {{end}}
 
+{{if .QA.Shots}}{{$id := .Project.ID}}
+<section>
+  <h2>Screenshots from the QA agent</h2>
+  <div class="shots">{{range .QA.Shots}}<a href="/projects/{{$id}}/screenshots/{{.ID}}" target="_blank" rel="noopener"><img src="/projects/{{$id}}/screenshots/{{.ID}}" alt="" loading="lazy"><span>{{.Name}}</span></a>{{end}}</div>
+</section>
+{{end}}
+
 <section>
   <h2>History</h2>
   {{if .History}}

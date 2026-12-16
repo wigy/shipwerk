@@ -418,6 +418,9 @@ form.inline { display:inline; }
 .server-state { display:flex; gap:.5rem; align-items:baseline; flex-wrap:wrap; }
 .test-actions textarea { width:100%; }
 .pre-wrap { white-space:pre-wrap; }
+.shots { display:grid; grid-template-columns:repeat(auto-fill, minmax(11rem, 1fr)); gap:.6rem; margin-top:.6rem; }
+.shots a { display:block; font-size:12px; overflow-wrap:anywhere; }
+.shots img { display:block; width:100%; aspect-ratio:8/5; object-fit:cover; object-position:top; border:1px solid var(--line); border-radius:var(--radius-sm); margin-bottom:.2rem; }
 .clamp { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-wrap; }
 p.ok[role=status] { background:var(--green-bg); border:1px solid var(--green); padding:.55rem .8rem; border-radius:var(--radius-sm); }
 

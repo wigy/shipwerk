@@ -23,6 +23,7 @@ ARG NODE_VERSION=26
 ARG JAVA_VERSION=25
 ARG DOTNET_VERSION=10.0
 ARG PYTHON_VERSION=3.14
+ARG PLAYWRIGHT_MCP_VERSION=0.0.87
 
 FROM golang:${GO_VERSION}-bookworm AS build
 WORKDIR /src
@@ -41,6 +42,7 @@ FROM ghcr.io/astral-sh/uv:latest AS uv
 
 FROM golang:${GO_VERSION}-bookworm
 ARG PYTHON_VERSION
+ARG PLAYWRIGHT_MCP_VERSION
 # libicu is for .NET.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git libicu72 openssh-client unzip \
@@ -70,10 +72,12 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # system libraries and fonts of Playwright's browsers, which need root to
 # install. Playwright's browsers themselves must match a project's Playwright
 # version: "npx playwright install" puts them in /data, shared by all jobs.
+# playwright-mcp gives the QA agent Chromium as its browser.
 # Chromium's own sandbox doesn't work in an unprivileged container.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends chromium chromium-driver \
  && npx --yes --cache /tmp/npm playwright@latest install-deps \
+ && npm install -g --cache /tmp/npm @playwright/mcp@${PLAYWRIGHT_MCP_VERSION} \
  && rm -rf /tmp/npm /var/lib/apt/lists/* \
  && echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --disable-dev-shm-usage"' > /etc/chromium.d/container
 # Claude Code's native build, outside HOME so the /data volume doesn't hide

@@ -55,7 +55,8 @@
     {{range .Tests}}
     <li><span class="pill pill-tested-{{if .Passed}}passed{{else}}failed{{end}}">{{if .Passed}}accepted{{else}}declined{{end}}</span>
       <span class="muted small"><code>{{printf "%.12s" .Head}}</code> · {{.Actor}}{{if eq .ActorKind "agent"}} (agent){{end}} · {{.CreatedAt}}{{if .DeploymentID}} · <a href="/projects/{{$id}}/deployments/{{.DeploymentID}}">deployment {{.DeploymentID}}</a>{{end}}</span>
-      {{if .Comment}}<div class="small pre-wrap">{{.Comment}}</div>{{end}}</li>
+      {{if .Comment}}<div class="small pre-wrap">{{.Comment}}</div>{{end}}
+      {{with index $.Shots .RunID}}<div class="shots">{{range .}}<a href="/projects/{{$id}}/screenshots/{{.ID}}" target="_blank" rel="noopener"><img src="/projects/{{$id}}/screenshots/{{.ID}}" alt="" loading="lazy"><span>{{.Name}}</span></a>{{end}}</div>{{end}}</li>
     {{end}}
   </ul>
 </section>

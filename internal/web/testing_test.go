@@ -119,3 +119,37 @@ func TestTestingAccept(t *testing.T) {
 		t.Error("an accepted change still offers testing")
 	}
 }
+
+// The QA agent's screenshots show with its result, only in their project.
+func TestTestingScreenshots(t *testing.T) {
+	ctx := context.Background()
+	e, j := qaJob(t)
+	agent, err := e.st.Agent(ctx, "tester")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := e.st.StartRun(ctx, 1, agent, 0, e.actor.ID, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.AddScreenshots(ctx, run, []store.Screenshot{{Name: "step-1<b>.png", MediaType: "image/png", Data: []byte("\x89PNG")}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.AddJobTest(ctx, store.JobTest{JobID: j.ID, Head: j.HeadCommit, Passed: true, Comment: "Fine.", RunID: run}, agent.ActorID); err != nil {
+		t.Fatal(err)
+	}
+	page := get(t, e.ts.URL+"/projects/1/testing/"+strconv.FormatInt(j.ID, 10))
+	if !strings.Contains(page, `<img src="/projects/1/screenshots/1"`) || !strings.Contains(page, "step-1&lt;b&gt;.png") {
+		t.Error("the page lacks the screenshot")
+	}
+	for path, want := range map[string]int{"/projects/1/screenshots/1": 200, "/projects/1/screenshots/2": 404, "/projects/1/screenshots/x": 404} {
+		res, err := http.Get(e.ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != want || want == 200 && res.Header.Get("Content-Type") != "image/png" {
+			t.Errorf("%s: %d %s", path, res.StatusCode, res.Header.Get("Content-Type"))
+		}
+	}
+}

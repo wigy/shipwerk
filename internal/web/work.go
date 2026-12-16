@@ -175,8 +175,9 @@ type qaView struct {
 	Mode       string // manual_testing: human, agent, none or skip
 	Testing    bool   // someone tests: not none or skip
 	Target     *store.DeployTarget
-	Deployment *store.Deployment // the latest made for the active QA run
-	CanDeploy  bool              // the QA run waits for a person to deploy
+	Deployment *store.Deployment  // the latest made for the active QA run
+	CanDeploy  bool               // the QA run waits for a person to deploy
+	Shots      []store.Screenshot // of the QA agent's latest run
 }
 
 // qaState gathers the QA card for an item.
@@ -187,6 +188,9 @@ func (s *Server) qaState(ctx context.Context, item store.WorkItem) (qaView, erro
 		return v, err
 	}
 	v.Mode, v.Testing = mode.Mode, checkpoint.ManualTests(mode.Mode)
+	if v.Shots, err = s.store.ItemScreenshots(ctx, item.ID); err != nil {
+		return v, err
+	}
 	t, err := s.store.TestTarget(ctx, item.ProjectID)
 	switch {
 	case err == nil:

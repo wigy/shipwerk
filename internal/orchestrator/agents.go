@@ -43,7 +43,7 @@ func (s *step) runAgent(ctx context.Context, key, system, tools, prompt string) 
 	defer run.End()
 	s.update(ctx, store.JobFields{"run_id": run.ID})
 	s.logf("Starting %s (%s), run #%d", agent.Name, agent.Model, run.ID)
-	res, runErr := s.o.claude(run.Context, agent, s.j.Worktree, system, tools, prompt, s.logf)
+	res, runErr := s.o.claude(run.Context, agent, s.j.Worktree, system, tools, "", prompt, s.logf)
 	bg := context.WithoutCancel(ctx)
 	s.o.store.AddJobCost(bg, s.j.ID, res.CostUSD)
 	switch {
