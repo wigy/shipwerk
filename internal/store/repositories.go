@@ -17,7 +17,8 @@ type Repository struct {
 	Name          string
 	URL           string
 	DefaultBranch string
-	LocalPath     string
+	LocalPath     string // the agent checkout, made by internal/checkout
+	CheckoutError string // why making it failed last, if it did
 	TestCmd       string // runs all automated tests in a checkout, e.g. go test ./...
 	UpdatedBy     string
 	UpdatedAt     string
@@ -66,12 +67,12 @@ func (r *Repository) Validate() error {
 	return nil
 }
 
-const repoColumns = `r.id, r.project_id, r.name, r.url, r.default_branch, r.local_path, r.test_cmd, a.name, r.updated_at
+const repoColumns = `r.id, r.project_id, r.name, r.url, r.default_branch, r.local_path, r.checkout_error, r.test_cmd, a.name, r.updated_at
 	FROM repositories r JOIN actors a ON a.id = r.updated_by`
 
 func scanRepo(row interface{ Scan(...any) error }) (Repository, error) {
 	var r Repository
-	err := row.Scan(&r.ID, &r.ProjectID, &r.Name, &r.URL, &r.DefaultBranch, &r.LocalPath, &r.TestCmd, &r.UpdatedBy, &r.UpdatedAt)
+	err := row.Scan(&r.ID, &r.ProjectID, &r.Name, &r.URL, &r.DefaultBranch, &r.LocalPath, &r.CheckoutError, &r.TestCmd, &r.UpdatedBy, &r.UpdatedAt)
 	return r, err
 }
 
@@ -111,18 +112,19 @@ func (s *Store) AddRepository(ctx context.Context, r Repository, actorID int64) 
 	return id, uniqueErr(err)
 }
 
-// UpdateRepository validates and saves r. An unchanged save is a no-op.
+// UpdateRepository validates and saves r, except its checkout (see
+// SetCheckout). An unchanged save is a no-op.
 func (s *Store) UpdateRepository(ctx context.Context, r Repository, actorID int64) error {
 	if err := r.Validate(); err != nil {
 		return err
 	}
 	res, err := s.db.ExecContext(ctx, fmt.Sprintf(`
-		UPDATE repositories SET name = ?, url = ?, default_branch = ?, local_path = ?, test_cmd = ?,
+		UPDATE repositories SET name = ?, url = ?, default_branch = ?, test_cmd = ?,
 		       updated_by = ?, updated_at = %s
 		WHERE project_id = ? AND id = ?
-		  AND (name, url, default_branch, local_path, test_cmd) IS NOT (?, ?, ?, ?, ?)`, isoNow),
-		r.Name, r.URL, r.DefaultBranch, r.LocalPath, r.TestCmd, actorID, r.ProjectID, r.ID,
-		r.Name, r.URL, r.DefaultBranch, r.LocalPath, r.TestCmd)
+		  AND (name, url, default_branch, test_cmd) IS NOT (?, ?, ?, ?)`, isoNow),
+		r.Name, r.URL, r.DefaultBranch, r.TestCmd, actorID, r.ProjectID, r.ID,
+		r.Name, r.URL, r.DefaultBranch, r.TestCmd)
 	if err != nil {
 		return uniqueErr(err)
 	}
@@ -130,6 +132,13 @@ func (s *Store) UpdateRepository(ctx context.Context, r Repository, actorID int6
 		return err
 	}
 	_, err = s.Repository(ctx, r.ProjectID, r.ID) // unchanged, or missing?
+	return err
+}
+
+// SetCheckout records where a repository's agent checkout is and why making
+// it failed, if it did.
+func (s *Store) SetCheckout(ctx context.Context, id int64, path, problem string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE repositories SET local_path = ?, checkout_error = ? WHERE id = ?`, path, problem, id)
 	return err
 }
 

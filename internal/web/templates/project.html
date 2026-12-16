@@ -71,7 +71,7 @@
       <div class="card-head"><h2>Repositories</h2><a href="/projects/{{$id}}/settings#repositories">Manage</a></div>
       {{if .Repos}}
       <ul class="compact">
-        {{range .Repos}}<li><strong>{{.Name}}</strong> <span class="muted small mono">{{.DefaultBranch}}</span>{{if not .LocalPath}} <span class="pill">no agent checkout</span>{{end}}</li>{{end}}
+        {{range .Repos}}<li><strong>{{.Name}}</strong> <span class="muted small mono">{{.DefaultBranch}}</span>{{if .CheckoutError}} <span class="pill pill-deploy-failed">cloning failed</span>{{end}}</li>{{end}}
       </ul>
       {{else}}<p class="muted small">No repositories yet.</p>{{end}}
     </section>

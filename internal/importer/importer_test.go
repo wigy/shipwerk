@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
@@ -139,7 +140,7 @@ func TestImport(t *testing.T) {
 	}
 
 	agent := &fakeAgent{replies: []string{"I read it all.", goodReply}}
-	l := &Launcher{Store: st, Runs: runctl.New(st), Runner: agent, ReposDir: filepath.Join(tmp, "repos")}
+	l := &Launcher{Store: st, Runs: runctl.New(st), Runner: agent, Checkouts: &checkout.Checkouts{Store: st, Dir: filepath.Join(tmp, "repos")}}
 	if _, err := l.Start(ctx, pid, actor.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +204,7 @@ func TestImportFailures(t *testing.T) {
 	defer st.Close()
 	actor, _ := st.ActorByName(ctx, "wigy")
 	pid, _ := st.CreateProject(ctx, "Shop", "", actor.ID)
-	l := &Launcher{Store: st, Runs: runctl.New(st), Runner: &fakeAgent{}, ReposDir: filepath.Join(tmp, "repos")}
+	l := &Launcher{Store: st, Runs: runctl.New(st), Runner: &fakeAgent{}, Checkouts: &checkout.Checkouts{Store: st, Dir: filepath.Join(tmp, "repos")}}
 	var invalid store.ValidationError
 	if _, err := l.Start(ctx, pid, actor.ID); !errors.As(err, &invalid) {
 		t.Fatalf("no repositories: %v", err)
@@ -212,7 +213,7 @@ func TestImportFailures(t *testing.T) {
 	if _, err := l.Start(ctx, pid, actor.ID); err != nil {
 		t.Fatal(err)
 	}
-	if run := waitRun(t, st, pid); run.Status != "failed" || !strings.Contains(run.Error, "checking out shop: git clone:") {
+	if run := waitRun(t, st, pid); run.Status != "failed" || !strings.Contains(run.Error, "cloning shop: git clone:") {
 		t.Fatalf("run: %s %q", run.Status, run.Error)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(tmp, "repos")); len(entries) != 0 {

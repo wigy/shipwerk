@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -26,7 +27,8 @@ func TestPlanningPublishesVision(t *testing.T) {
 			"usage":   map[string]int{"input_tokens": 1, "output_tokens": 1}})
 	}))
 	defer model.Close()
-	e := newEnv(t, Options{LocalLLM: http.NotFoundHandler(), LocalLLMBaseURL: model.URL, ReposDir: filepath.Join(tmp, "repos")})
+	e := newEnv(t, Options{LocalLLM: http.NotFoundHandler(), LocalLLMBaseURL: model.URL})
+	e.srv.checkouts = &checkout.Checkouts{Store: e.st, Dir: filepath.Join(tmp, "repos")}
 	git := func(args ...string) string {
 		t.Helper()
 		out, err := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()

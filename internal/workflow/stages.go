@@ -319,7 +319,7 @@ func (h CodingStage) Cancel(ctx context.Context, run Run, ref string) error {
 }
 
 // Jobs is Coding over the job store and the orchestrator. Jobs run in the
-// project's first repository that has an agent checkout.
+// project's first repository.
 type Jobs struct {
 	Store        *store.Store
 	Orchestrator interface {
@@ -333,17 +333,14 @@ func (c Jobs) Submit(ctx context.Context, projectID, specID, actorID int64) (int
 	if err != nil {
 		return 0, err
 	}
-	for _, r := range repos {
-		if r.LocalPath == "" {
-			continue
-		}
-		id, err := c.Store.CreateJob(ctx, projectID, specID, r.ID, actorID)
-		if err == nil {
-			c.Orchestrator.Dispatch(ctx)
-		}
-		return id, err
+	if len(repos) == 0 {
+		return 0, store.ValidationError("the project has no repository; add one in the project settings")
 	}
-	return 0, store.ValidationError("the project has no repository with an agent checkout; add one in the project settings")
+	id, err := c.Store.CreateJob(ctx, projectID, specID, repos[0].ID, actorID)
+	if err == nil {
+		c.Orchestrator.Dispatch(ctx)
+	}
+	return id, err
 }
 
 func (c Jobs) Job(ctx context.Context, projectID, jobID int64) (store.Job, error) {

@@ -29,10 +29,6 @@ func (s *Server) startJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	repoID, _ := strconv.ParseInt(r.PostFormValue("repository"), 10, 64)
-	if repo, err := s.store.Repository(r.Context(), p.ID, repoID); err == nil && repo.LocalPath == "" {
-		http.Error(w, "repository "+repo.Name+" has no agent checkout; set one in the project settings", http.StatusUnprocessableEntity)
-		return
-	}
 	id, err := s.store.CreateJob(r.Context(), p.ID, sp.ID, repoID, s.who(r.Context()).ID)
 	if isUserError(err) {
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
@@ -48,7 +44,7 @@ func (s *Server) startJob(w http.ResponseWriter, r *http.Request) {
 
 // autoStart queues the next approved spec of a module when the start_coding
 // checkpoint is automatic, the module has no active job and the project has
-// an agent checkout. It uses the first repository with one.
+// a repository. It uses the first one.
 func (s *Server) autoStart(ctx context.Context, projectID int64, moduleKey string) {
 	if s.opts.Orchestrator == nil {
 		return
@@ -58,18 +54,11 @@ func (s *Server) autoStart(ctx context.Context, projectID int64, moduleKey strin
 		return
 	}
 	repos, err := s.store.Repositories(ctx, projectID)
-	if err != nil {
+	if err != nil || len(repos) == 0 {
 		return
 	}
-	var repoID int64
-	for _, r := range repos {
-		if r.LocalPath != "" {
-			repoID = r.ID
-			break
-		}
-	}
 	specs, err := s.store.ModuleSpecs(ctx, projectID, moduleKey)
-	if err != nil || repoID == 0 {
+	if err != nil {
 		return
 	}
 	for _, sp := range specs {
@@ -79,7 +68,7 @@ func (s *Server) autoStart(ctx context.Context, projectID int64, moduleKey strin
 		if jobs, err := s.store.SpecJobs(ctx, projectID, sp.ID); err != nil || len(jobs) > 0 {
 			continue
 		}
-		_, err := s.store.CreateJob(ctx, projectID, sp.ID, repoID, s.who(ctx).ID)
+		_, err := s.store.CreateJob(ctx, projectID, sp.ID, repos[0].ID, s.who(ctx).ID)
 		if err != nil && !errors.Is(err, store.ErrModuleBusy) {
 			log.Printf("auto start (project %d, spec %d): %v", projectID, sp.ID, err)
 		}

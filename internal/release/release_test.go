@@ -88,6 +88,9 @@ func setup(t *testing.T) *env {
 		e.commits = append(e.commits, tgit(t, e.local, "rev-parse", "HEAD"))
 	}
 	tgit(t, e.local, "push", "--quiet", "origin", "HEAD:main")
+	if err := st.DeleteRepository(ctx, 1, 1); err != nil { // the example one; releases use the first
+		t.Fatal(err)
+	}
 	if e.repoID, err = st.AddRepository(ctx, store.Repository{ProjectID: 1, Name: "app", URL: "https://github.com/o/app",
 		DefaultBranch: "main", LocalPath: e.local}, e.wigy.ID); err != nil {
 		t.Fatal(err)

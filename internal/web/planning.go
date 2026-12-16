@@ -207,7 +207,6 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.publishing.Store(run.ID, p.ID)
-	actorID := s.who(r.Context()).ID
 	go func() {
 		defer s.publishing.Delete(run.ID)
 		defer run.End()
@@ -217,20 +216,21 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 			logRunError("planning", run.ID, p.ID, err)
 			return
 		}
-		s.publishVision(context.WithoutCancel(ctx), p.ID, run.ID, actorID, vision.BodyMD)
+		s.publishVision(context.WithoutCancel(ctx), p.ID, run.ID, vision.BodyMD)
 	}()
 	http.Redirect(w, r, planningURL(p.ID), http.StatusSeeOther)
 }
 
 // publishVision commits the vision a finished planning run was made from to
 // the project's repository as VISION.md and pushes it, cloning the
-// repository first if it has no agent checkout. The outcome is noted on the
+// repository first if needed. The outcome is noted on the
 // run; a failure doesn't affect the plan.
-func (s *Server) publishVision(ctx context.Context, projectID, runID, actorID int64, vision string) {
+func (s *Server) publishVision(ctx context.Context, projectID, runID int64, vision string) {
 	repos, err := s.store.Repositories(ctx, projectID)
 	note := ""
-	if repo, ok := visionfile.Choose(repos); ok && err == nil {
-		if repo, err = s.imports.Checkout(ctx, repo, actorID); err == nil {
+	if err == nil && len(repos) > 0 {
+		var repo store.Repository
+		if repo, err = s.checkouts.Ensure(ctx, projectID, repos[0].ID); err == nil {
 			note, err = visionfile.Publish(ctx, repo, vision)
 		}
 	}

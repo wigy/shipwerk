@@ -20,6 +20,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 
+	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/deploy"
 	"github.com/wigy/shipwerk/internal/importer"
 	"github.com/wigy/shipwerk/internal/instrument"
@@ -53,9 +54,9 @@ type Options struct {
 	// SpecRunner runs the spec writer and the import agent; nil means the
 	// Orchestrator.
 	SpecRunner specwriter.Runner
-	// ReposDir is where imports clone agent checkouts; empty means
-	// ~/.local/share/shipwerk/repos.
-	ReposDir string
+	// Checkouts clones the projects' repositories; nil means this server
+	// doesn't.
+	Checkouts *checkout.Checkouts
 	// Runs starts and stops agent runs; New makes one if nil.
 	Runs *runctl.Controller
 	// Work carries work items through their workflows; nil disables them.
@@ -83,6 +84,8 @@ type Server struct {
 	specs *specwriter.Launcher
 	// imports starts the import agent on projects that have code.
 	imports *importer.Launcher
+	// checkouts clones the projects' repositories.
+	checkouts *checkout.Checkouts
 	// publishing holds the planning runs (run id → project id) whose vision
 	// may still be on its way to the repository.
 	publishing sync.Map
@@ -111,8 +114,9 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		runner = opts.Orchestrator
 	}
 	srv.specs = &specwriter.Launcher{Store: s, Runs: opts.Runs, Runner: runner, Timeout: runTimeout, After: srv.autoStart,
-		Telemetry: opts.Telemetry}
-	srv.imports = &importer.Launcher{Store: s, Runs: opts.Runs, Runner: runner, Timeout: importTimeout, ReposDir: opts.ReposDir}
+		Telemetry: opts.Telemetry, Checkouts: opts.Checkouts}
+	srv.checkouts = opts.Checkouts
+	srv.imports = &importer.Launcher{Store: s, Runs: opts.Runs, Runner: runner, Timeout: importTimeout, Checkouts: opts.Checkouts}
 	funcs := template.FuncMap{
 		"markdown": srv.renderHTML,
 		"label":    func(status string) string { return strings.ReplaceAll(status, "_", " ") },
@@ -133,7 +137,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 	}
 	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job", "login", "setup", "telemetry", "telemetry_name"} {
 		t, err := template.New("layout.html").Funcs(funcs).
-			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/deploy_form.html", "templates/"+page+".html")
+			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/deploy_form.html", "templates/checkout_status.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
 		}
@@ -193,6 +197,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /projects/{id}/repositories", s.addRepository)
 	mux.HandleFunc("PUT /projects/{id}/repositories/{repo}", s.saveRepository)
 	mux.HandleFunc("POST /projects/{id}/repositories/{repo}/delete", s.deleteRepository)
+	mux.HandleFunc("GET /projects/{id}/repositories/{repo}/checkout", s.repositoryCheckout)
+	mux.HandleFunc("POST /projects/{id}/repositories/{repo}/checkout", s.cloneRepository)
 	mux.HandleFunc("POST /projects/{id}/deploy/{env}", s.saveDeployTarget)
 	mux.HandleFunc("POST /projects/{id}/deploy/{env}/run", s.deployNow)
 	mux.HandleFunc("GET /projects/{id}/deployments/{dep}", s.deploymentPage)

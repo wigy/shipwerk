@@ -20,12 +20,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
 // Deployer starts and tracks deployments.
 type Deployer struct {
 	Store *store.Store
+	// Checkouts makes the repositories' checkouts (nil: they must have one).
+	Checkouts *checkout.Checkouts
 	// SSH is the ssh command (default "ssh"); tests use a fake.
 	SSH string
 	// Timeout bounds the remote script (default 30 minutes).
@@ -81,8 +84,15 @@ func (d *Deployer) Deploy(ctx context.Context, req Request) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	if d.Checkouts != nil {
+		repo, err := d.Checkouts.Ensure(ctx, projectID, t.RepositoryID)
+		if err != nil {
+			return 0, store.ValidationError("cloning repository " + t.RepoName + ": " + err.Error())
+		}
+		t.LocalPath = repo.LocalPath
+	}
 	if t.LocalPath == "" {
-		return 0, store.ValidationError("repository " + t.RepoName + " has no agent checkout to find the commit to deploy; set it in the project settings")
+		return 0, store.ValidationError("repository " + t.RepoName + " isn't cloned yet")
 	}
 	commit := req.Commit
 	if commit == "" {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/wigy/shipwerk/internal/agentkit"
+	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/checkpoint"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/runctl"
@@ -33,6 +34,9 @@ type Launcher struct {
 	Store  *store.Store
 	Runs   *runctl.Controller
 	Runner Runner
+	// Checkouts clones repositories that have no checkout yet (nil: the agent
+	// then does without their code).
+	Checkouts *checkout.Checkouts
 	// Timeout bounds one run, retries included; default 20 minutes.
 	Timeout time.Duration
 	// After, if set, runs after a module run stored its result (e.g. to
@@ -144,6 +148,16 @@ func (l *Launcher) start(projectID, moduleID, actorID int64, agent store.Agent, 
 func (l *Launcher) run(ctx context.Context, agent store.Agent, runID int64, in Input,
 	apply func(ctx context.Context, runID int64, out Output, text string, inTok, outTok int) error) error {
 	bg := context.WithoutCancel(ctx)
+	if l.Checkouts != nil {
+		for i, r := range in.Repositories {
+			// On a failure the agent is told that there is no code, and why.
+			if got, err := l.Checkouts.Ensure(ctx, r.ProjectID, r.ID); got.ID != 0 {
+				in.Repositories[i] = got
+			} else if err != nil {
+				in.Repositories[i].CheckoutError = err.Error()
+			}
+		}
+	}
 	code, err := agentkit.Snapshot(ctx, in.Repositories)
 	if err != nil {
 		return l.Store.FailRun(bg, runID, "", "copying the code: "+err.Error(), 0, 0)

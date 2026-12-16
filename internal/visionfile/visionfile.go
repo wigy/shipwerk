@@ -26,20 +26,6 @@ const (
 	attempts = 3               // when others push at the same time
 )
 
-// Choose picks the repository that gets the vision: the first with an agent
-// checkout, else the first. ok is false without repositories.
-func Choose(repos []store.Repository) (r store.Repository, ok bool) {
-	for _, r := range repos {
-		if r.LocalPath != "" {
-			return r, true
-		}
-	}
-	if len(repos) == 0 {
-		return r, false
-	}
-	return repos[0], true
-}
-
 // Publish commits the vision as VISION.md on top of repo's default branch
 // and pushes it; in an empty repository it is the first commit. The commit
 // is made in the agent checkout without touching its index, files or

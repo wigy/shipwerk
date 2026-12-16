@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/github"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
@@ -62,6 +63,8 @@ type Orchestrator struct {
 	// QA deploys heads for testing and runs the QA agent (nil: the qa
 	// stage waits for a person).
 	QA QA
+	// Checkouts makes the repositories' checkouts (nil: they must have one).
+	Checkouts *checkout.Checkouts
 	// WorktreeRoot holds the job worktrees: <root>/p<project>-<repo>/job-<id>.
 	WorktreeRoot string
 	// Claude is the Claude Code CLI binary.
@@ -280,7 +283,7 @@ func (o *Orchestrator) step(ctx context.Context, jobID int64) {
 			out = fail(j, "no handler for stage "+j.Stage)
 			return
 		}
-		if out = s.load(bg); out.status != "" {
+		if out = s.load(ctx); out.status != "" {
 			return
 		}
 		out = h(ctx, s)

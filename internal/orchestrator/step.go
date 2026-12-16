@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -21,14 +22,20 @@ type step struct {
 	repo store.Repository
 }
 
-// load finds the job's repository. A non-empty outcome ends the step.
+// load finds the job's repository and makes sure it is cloned. A non-empty outcome ends the step.
 func (s *step) load(ctx context.Context) outcome {
-	repo, err := s.o.store.Repository(ctx, s.j.ProjectID, s.j.RepositoryID)
+	repo, err := s.o.store.Repository(context.WithoutCancel(ctx), s.j.ProjectID, s.j.RepositoryID)
 	if err != nil {
 		return fail(s.j, "repository: "+err.Error())
 	}
+	if s.o.Checkouts != nil {
+		name := repo.Name
+		if repo, err = s.o.Checkouts.Ensure(ctx, s.j.ProjectID, s.j.RepositoryID); err != nil {
+			return wait(s.j, "Cloning repository "+name+" failed: "+err.Error()+". Check its URL in the project settings and Shipwerk's access to it, then retry.")
+		}
+	}
 	if repo.LocalPath == "" {
-		return wait(s.j, "Repository "+repo.Name+" has no agent checkout; set one in the project settings, then retry.")
+		return wait(s.j, "Repository "+repo.Name+" isn't cloned yet. Retry.")
 	}
 	s.repo = repo
 	return outcome{}
@@ -86,6 +93,12 @@ func (s *step) worktree(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
 		return err
 	}
+	if orphaned(wt) {
+		s.logf("The checkout of %s was made anew; replacing the worktree that belonged to the old one", s.repo.Name)
+		if err := os.RemoveAll(wt); err != nil {
+			return err
+		}
+	}
 	git(ctx, co, "worktree", "prune")
 	if j.Branch != "" {
 		if _, err := git(ctx, co, "rev-parse", "--verify", "--quiet", "refs/heads/"+j.Branch); err == nil {
@@ -99,6 +112,18 @@ func (s *step) worktree(ctx context.Context) error {
 	s.logf("Fetching %s in %s", s.repo.URL, co)
 	if _, err := git(ctx, co, "fetch", "--quiet", "origin"); err != nil {
 		s.logf("Fetch failed, using the local %s: %v", s.repo.DefaultBranch, err)
+	}
+	if j.Branch != "" { // pushed from a checkout that is gone
+		if _, err := git(ctx, co, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+j.Branch); err == nil {
+			if _, err := git(ctx, co, "worktree", "add", "--quiet", "--no-track", "-b", j.Branch, wt, "origin/"+j.Branch); err != nil {
+				return err
+			}
+			s.logf("Worktree %s on the pushed branch %s", wt, j.Branch)
+			return s.o.store.SetJobWorkspace(ctx, j.ID, j.Branch, wt, j.BaseCommit)
+		}
+		if j.HeadCommit != "" && j.Stage != store.StageImplement {
+			return errors.New("the job's commits were never pushed and are gone with the old checkout; cancel the job and start coding again")
+		}
 	}
 	baseRef := "origin/" + s.repo.DefaultBranch
 	if _, err := git(ctx, co, "rev-parse", "--verify", "--quiet", baseRef+"^{commit}"); err != nil {
@@ -118,6 +143,21 @@ func (s *step) worktree(ctx context.Context) error {
 	s.j.Branch, s.j.Worktree, s.j.BaseCommit = branch, wt, base
 	s.logf("Worktree %s on branch %s from %s (%s)", wt, branch, baseRef, short(base))
 	return nil
+}
+
+// orphaned reports whether wt is a worktree whose checkout is gone: its .git
+// file names a directory that doesn't exist.
+func orphaned(wt string) bool {
+	b, err := os.ReadFile(filepath.Join(wt, ".git"))
+	if err != nil {
+		return false
+	}
+	dir, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
+	if !ok || !filepath.IsAbs(dir) {
+		return false
+	}
+	_, err = os.Stat(dir)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // clean drops uncommitted changes in the worktree.

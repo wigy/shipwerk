@@ -102,7 +102,7 @@ func (s *Server) renderSetup(w http.ResponseWriter, r *http.Request, p store.Pro
 			return
 		}
 	}
-	data := map[string]any{"Project": p, "Step": step, "Steps": steps, "Repos": repos,
+	data := map[string]any{"Project": p, "Step": step, "Steps": steps, "Repos": s.repoViews(repos),
 		"Next": nextSetupURL(p.ID, steps, step), "CanDeploy": s.opts.Deployer != nil, "Wizard": true,
 		"Draft": store.Repository{DefaultBranch: "main"}}
 	switch step {

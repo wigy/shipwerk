@@ -1,11 +1,11 @@
 package web
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/wigy/shipwerk/internal/store"
 )
@@ -50,10 +50,6 @@ func (s *Server) renderProjectSettingsWith(w http.ResponseWriter, r *http.Reques
 		s.fail(w, err)
 		return
 	}
-	views := make([]repoView, len(repos))
-	for i, repo := range repos {
-		views[i] = repoView{Repository: repo, Checkout: checkoutState(repo.LocalPath)}
-	}
 	cps, err := s.store.ProjectCheckpoints(r.Context(), p.ID)
 	if err != nil {
 		s.fail(w, err)
@@ -64,7 +60,7 @@ func (s *Server) renderProjectSettingsWith(w http.ResponseWriter, r *http.Reques
 		code = http.StatusUnprocessableEntity
 	}
 	s.renderStatus(w, code, "project_settings", map[string]any{
-		"Project": p, "Repos": views, "Draft": draft, "AddError": addErr,
+		"Project": p, "Repos": s.repoViews(repos), "Draft": draft, "AddError": addErr,
 		"Checkpoints": groupProjectCheckpoints(cps), "Envs": envs, "Deployments": deployments,
 		"CanDeploy": s.opts.Deployer != nil,
 	})
@@ -72,22 +68,45 @@ func (s *Server) renderProjectSettingsWith(w http.ResponseWriter, r *http.Reques
 
 type repoView struct {
 	store.Repository
-	Checkout string // "", "ok", "missing" or "not-git"
+	Checkout string // checkout.OK, Cloning, Failed or Missing
 }
 
-// checkoutState tells whether a repository's checkout directory exists and is
-// a Git working tree (.git is a directory, or a file for linked worktrees).
-func checkoutState(path string) string {
-	if path == "" {
-		return ""
+func (s *Server) repoViews(repos []store.Repository) []repoView {
+	views := make([]repoView, len(repos))
+	for i, r := range repos {
+		views[i] = repoView{Repository: r, Checkout: s.checkouts.State(r)}
 	}
-	if fi, err := os.Stat(path); err != nil || !fi.IsDir() {
-		return "missing"
+	return views
+}
+
+// repositoryCheckout is the live part of a repository's card: how its
+// checkout is.
+func (s *Server) repositoryCheckout(w http.ResponseWriter, r *http.Request) {
+	_, repo, ok := s.loadRepository(w, r)
+	if !ok {
+		return
 	}
-	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
-		return "not-git"
+	var buf bytes.Buffer
+	if err := s.tmpl["project_settings"].ExecuteTemplate(&buf, "checkout", s.repoViews([]store.Repository{repo})[0]); err != nil {
+		s.fail(w, err)
+		return
 	}
-	return "ok"
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	buf.WriteTo(w)
+}
+
+// cloneRepository tries to clone a repository again.
+func (s *Server) cloneRepository(w http.ResponseWriter, r *http.Request) {
+	p, repo, ok := s.loadRepository(w, r)
+	if !ok {
+		return
+	}
+	s.checkouts.Start(p.ID, repo.ID)
+	if fromSetup(r) {
+		http.Redirect(w, r, setupURL(p.ID, "repository"), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, projectSettingsURL(p.ID)+"#repositories", http.StatusSeeOther)
 }
 
 func repoFromForm(r *http.Request) store.Repository {
@@ -95,7 +114,6 @@ func repoFromForm(r *http.Request) store.Repository {
 		Name:          r.PostFormValue("name"),
 		URL:           r.PostFormValue("url"),
 		DefaultBranch: r.PostFormValue("default_branch"),
-		LocalPath:     r.PostFormValue("local_path"),
 		TestCmd:       r.PostFormValue("test_cmd"),
 	}
 }
@@ -112,7 +130,8 @@ func (s *Server) addRepository(w http.ResponseWriter, r *http.Request) {
 	}
 	repo := repoFromForm(r)
 	repo.ProjectID = p.ID
-	if _, err := s.store.AddRepository(r.Context(), repo, s.who(r.Context()).ID); err != nil {
+	id, err := s.store.AddRepository(r.Context(), repo, s.who(r.Context()).ID)
+	if err != nil {
 		if !isUserError(err) {
 			s.fail(w, err)
 			return
@@ -124,6 +143,7 @@ func (s *Server) addRepository(w http.ResponseWriter, r *http.Request) {
 		s.renderProjectSettings(w, r, p, repo, err.Error())
 		return
 	}
+	s.checkouts.Start(p.ID, id)
 	if fromSetup(r) {
 		http.Redirect(w, r, setupURL(p.ID, "repository"), http.StatusSeeOther)
 		return
@@ -167,6 +187,7 @@ func (s *Server) saveRepository(w http.ResponseWriter, r *http.Request) {
 	}
 	upd := repoFromForm(r)
 	upd.ID, upd.ProjectID = repo.ID, repo.ProjectID
+	s.checkouts.Adopt(r.Context(), repo) // to tell later that the URL changed
 	if err := s.store.UpdateRepository(r.Context(), upd, s.who(r.Context()).ID); err != nil {
 		if !isUserError(err) {
 			s.fail(w, err)
@@ -174,6 +195,9 @@ func (s *Server) saveRepository(w http.ResponseWriter, r *http.Request) {
 		}
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 		return
+	}
+	if strings.TrimSpace(upd.URL) != repo.URL {
+		s.checkouts.Start(repo.ProjectID, repo.ID)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -22,8 +22,6 @@
   <input id="default_branch" name="default_branch" value="{{.Draft.DefaultBranch}}" required spellcheck="false">
   <label for="repo_name">Repository name <span class="muted small">(optional: the last part of the URL)</span></label>
   <input id="repo_name" name="name_repo" value="{{.Draft.Name}}" spellcheck="false" placeholder="app">
-  <label for="local_path">Agent checkout <span class="muted small">(optional: an existing clone to use; otherwise Shipwerk clones the repository)</span></label>
-  <input id="local_path" name="local_path" value="{{.Draft.LocalPath}}" placeholder="~/.local/share/shipwerk/repos/app" spellcheck="false">
   <label for="test_cmd">Test command <span class="muted small">(optional: the import agent suggests one when the code shows it)</span></label>
   <input id="test_cmd" name="test_cmd" value="{{.Draft.TestCmd}}" placeholder="go test ./..." spellcheck="false">
   <div class="actions"><button type="submit">Import and analyse</button> <a href="/">Cancel</a></div>
@@ -43,7 +41,8 @@
 {{else if eq .Step "repository"}}
 <p class="lead">The Git repository where the project's code lives. Agents push branches to it and open pull requests.</p>
 {{range .Repos}}
-<div class="card repo"><strong>{{.Name}}</strong> <span class="muted small">{{.URL}} · {{.DefaultBranch}}{{if .LocalPath}} · agent checkout <code>{{.LocalPath}}</code>{{else}} · no agent checkout yet{{end}}{{if .TestCmd}} · tests <code>{{.TestCmd}}</code>{{end}}</span></div>
+<div class="card repo"><strong>{{.Name}}</strong> <span class="muted small">{{.URL}} · {{.DefaultBranch}}{{if .TestCmd}} · tests <code>{{.TestCmd}}</code>{{end}}</span>
+  <div class="checkout" data-live-url="/projects/{{.ProjectID}}/repositories/{{.ID}}/checkout">{{template "checkout" .}}</div></div>
 {{end}}
 <section class="card repo">
   <h3>{{if .Repos}}Add another repository{{else}}Add the repository{{end}}</h3>
@@ -53,8 +52,6 @@
     <label>Name <input name="name" value="{{.Draft.Name}}" required placeholder="app"></label>
     <label class="wide">Remote URL <input name="url" value="{{.Draft.URL}}" required placeholder="https://github.com/org/repo" spellcheck="false"></label>
     <label>Default branch <input name="default_branch" value="{{.Draft.DefaultBranch}}" required spellcheck="false"></label>
-    <label class="wide">Agent checkout <span class="muted">(optional: Shipwerk's own clone, which agents make worktrees from; clone it there yourself)</span>
-      <input name="local_path" value="{{.Draft.LocalPath}}" placeholder="~/.local/share/shipwerk/repos/app" spellcheck="false"></label>
     <label class="wide">Test command <span class="muted">(runs every automated test, e.g. go test ./... or npm test; leave empty if the project has no tests yet: the first spec sets them up)</span>
       <input name="test_cmd" value="{{.Draft.TestCmd}}" placeholder="go test ./..." spellcheck="false"></label>
     <div class="actions"><button type="submit"{{if .Repos}} class="secondary"{{end}}>Add repository</button></div>
@@ -95,7 +92,7 @@
 </section>
 <section class="card">
   <h2>Repositories</h2>
-  {{range .Repos}}<p><strong>{{.Name}}</strong> <span class="muted small">agent checkout <code>{{.LocalPath}}</code> · {{if .TestCmd}}tests <code>{{.TestCmd}}</code>{{else}}no test command{{end}}</span></p>{{end}}
+  {{range .Repos}}<p><strong>{{.Name}}</strong> <span class="muted small">{{if .TestCmd}}tests <code>{{.TestCmd}}</code>{{else}}no test command{{end}}</span></p>{{end}}
   <p class="muted small">Change them in <a href="/projects/{{.Project.ID}}/settings#repositories">Settings</a>.</p>
 </section>
 {{if $a.Questions}}<p>The agent asked {{$a.Questions}} question{{if ne $a.Questions 1}}s{{end}}: <a href="/projects/{{.Project.ID}}/planning/questions">answer them</a> before planning.</p>{{end}}

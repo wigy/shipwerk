@@ -452,3 +452,6 @@ fieldset.plain[disabled] { opacity:.75; }
 .telemetry-name code { font-size:1rem; overflow-wrap:anywhere; background:none; padding:0; }
 .checks { display:flex; flex-direction:column; gap:.45rem; margin:.5rem 0; }
 .checks label { display:flex; gap:.5rem; align-items:baseline; flex-wrap:wrap; cursor:pointer; }
+.checkout { display:flex; align-items:center; gap:.75rem; margin-top:.6rem; flex-wrap:wrap; }
+.checkout p, .checkout form { margin:0; }
+.checkout p { overflow-wrap:anywhere; }

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/importer"
 	"github.com/wigy/shipwerk/internal/store"
 )
@@ -40,7 +41,7 @@ func TestImportWizard(t *testing.T) {
 	reply := `{"vision": {"source": "sketched", "markdown": "A sketch: a shop."},
 		"modules": [{"key": "cart", "title": "Cart", "summary": "Holds items.", "status": "complete"}],
 		"test_commands": {"shop": "make test"}, "questions": [{"question": "Who buys?"}]}`
-	srv, err := New(st, actor, Options{SpecRunner: specAgent(reply), ReposDir: filepath.Join(tmp, "repos")})
+	srv, err := New(st, actor, Options{SpecRunner: specAgent(reply), Checkouts: &checkout.Checkouts{Store: st, Dir: filepath.Join(tmp, "repos")}})
 	if err != nil {
 		t.Fatal(err)
 	}

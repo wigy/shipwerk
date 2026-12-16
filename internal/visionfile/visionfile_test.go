@@ -94,19 +94,6 @@ func TestPublishToEmptyRepository(t *testing.T) {
 	}
 }
 
-func TestChoose(t *testing.T) {
-	a, b := store.Repository{Name: "a"}, store.Repository{Name: "b", LocalPath: "/b"}
-	if _, ok := Choose(nil); ok {
-		t.Error("chose from nothing")
-	}
-	if r, ok := Choose([]store.Repository{a, b}); !ok || r.Name != "b" {
-		t.Errorf("with a checkout: %+v", r)
-	}
-	if r, ok := Choose([]store.Repository{a}); !ok || r.Name != "a" {
-		t.Errorf("without: %+v", r)
-	}
-}
-
 func TestPublishProblems(t *testing.T) {
 	ctx := context.Background()
 	origin, repo := setup(t)

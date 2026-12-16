@@ -241,7 +241,9 @@ func setup(t *testing.T) env {
 	wigy, _ := st.ActorByName(ctx, "wigy")
 	repos, _ := st.Repositories(ctx, 1)
 	r := repos[0]
-	r.LocalPath = checkout
+	if err := st.SetCheckout(ctx, r.ID, checkout, ""); err != nil {
+		t.Fatal(err)
+	}
 	r.URL = "https://github.com/example/shipwerk.git" // the checkout's origin is the bare repository
 	// The tests pass unless a test creates $FAKE_DIR/tests-fail.
 	r.TestCmd = `test ! -e "$FAKE_DIR/tests-fail" || { echo "FAIL: TestThing"; exit 1; }`

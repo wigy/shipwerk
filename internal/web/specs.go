@@ -324,12 +324,6 @@ func (s *Server) renderSpec(w http.ResponseWriter, r *http.Request, p store.Proj
 		s.fail(w, err)
 		return
 	}
-	var usable []store.Repository
-	for _, repo := range repos {
-		if repo.LocalPath != "" {
-			usable = append(usable, repo)
-		}
-	}
 	startCoding, err := s.store.ProjectCheckpoint(ctx, p.ID, "start_coding")
 	if err != nil {
 		s.fail(w, err)
@@ -348,7 +342,7 @@ func (s *Server) renderSpec(w http.ResponseWriter, r *http.Request, p store.Proj
 		actions[a] = true
 	}
 	s.renderStatus(w, code, "spec", map[string]any{"Project": p, "Spec": sp, "HTML": s.renderHTML(sp.BodyMD),
-		"TestHTML": s.renderHTML(sp.TestMD), "Testing": checkpoint.ManualTests(testing.Mode), "Jobs": jobs, "ModuleJob": moduleJob, "Repos": usable, "AutoStart": startCoding.IsAuto(),
+		"TestHTML": s.renderHTML(sp.TestMD), "Testing": checkpoint.ManualTests(testing.Mode), "Jobs": jobs, "ModuleJob": moduleJob, "Repos": repos, "AutoStart": startCoding.IsAuto(),
 		"CanStart": s.opts.Orchestrator != nil, "OpenQuestions": len(open),
 		"Form": form, "Message": msg, "Actions": actions, "Editing": r.URL.Query().Has("edit") || code != http.StatusOK})
 }

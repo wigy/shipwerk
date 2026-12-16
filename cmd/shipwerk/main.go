@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/deploy"
 	"github.com/wigy/shipwerk/internal/instrument"
 	"github.com/wigy/shipwerk/internal/llm/localdev"
@@ -75,10 +76,12 @@ func main() {
 		root = filepath.Join(home, rest)
 	}
 	runs := runctl.New(st)
+	checkouts := &checkout.Checkouts{Store: st}
 	orch := orchestrator.New(st, runs, root)
+	orch.Checkouts = checkouts
 	work := workflow.New(st)
-	deployer := &deploy.Deployer{Store: st}
-	releaser := &release.Releaser{Store: st, Deploy: deployer}
+	deployer := &deploy.Deployer{Store: st, Checkouts: checkouts}
+	releaser := &release.Releaser{Store: st, Deploy: deployer, Checkouts: checkouts}
 	deployer.Version = releaser.BuildVersion // builds are named vX.Y.Z or vX.Y.Z-rc.N+commit
 	tester := &qa.Tester{Store: st, Runs: runs, Runner: orch, Telemetry: tdb, Browser: qa.FindBrowser()}
 	if tester.Browser == nil {
@@ -120,6 +123,7 @@ func main() {
 		LocalLLMBaseURL: localBase + "/local-llm",
 		Orchestrator:    orch,
 		Runs:            runs,
+		Checkouts:       checkouts,
 		Work:            work,
 		Deployer:        deployer,
 		Releaser:        releaser,

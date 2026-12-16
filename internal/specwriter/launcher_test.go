@@ -94,8 +94,7 @@ func TestLauncherReadsTheCode(t *testing.T) {
 	wigy, _ := st.ActorByName(ctx, "wigy")
 	repos, _ := st.Repositories(ctx, 1)
 	r := repos[0]
-	r.LocalPath = checkout
-	if err := st.UpdateRepository(ctx, r, wigy.ID); err != nil {
+	if err := st.SetCheckout(ctx, r.ID, checkout, ""); err != nil {
 		t.Fatal(err)
 	}
 	plannerAgent, _ := st.Agent(ctx, planner.AgentKey)
@@ -165,7 +164,7 @@ func TestSnapshotWithoutCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Remove()
-	if len(c.Notes) != 1 || !strings.Contains(c.Notes[0], "app: no code available (the repository has no agent checkout)") {
+	if len(c.Notes) != 1 || !strings.Contains(c.Notes[0], "app: no code available (the repository isn't cloned yet)") {
 		t.Fatalf("%q", c.Notes)
 	}
 	p := Prompt(Input{})

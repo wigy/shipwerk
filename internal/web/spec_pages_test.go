@@ -183,8 +183,7 @@ func TestStartCodingFollowsProjectOverride(t *testing.T) {
 		o.Shutdown(ctx) // queue jobs without running them
 		e.srv.opts.Orchestrator = o
 		repos, _ := e.st.Repositories(ctx, 1)
-		repos[0].LocalPath = t.TempDir()
-		if err := e.st.UpdateRepository(ctx, repos[0], e.actor.ID); err != nil {
+		if err := e.st.SetCheckout(ctx, repos[0].ID, t.TempDir(), ""); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.st.SetCheckpoint(ctx, "start_coding", tc.global, e.actor.ID); err != nil {

@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/deploy"
 	"github.com/wigy/shipwerk/internal/store"
 )
@@ -101,6 +102,8 @@ type Plan struct {
 type Releaser struct {
 	Store  *store.Store
 	Deploy *deploy.Deployer
+	// Checkouts makes the repository's checkout (nil: it must have one).
+	Checkouts *checkout.Checkouts
 }
 
 // Plan works out the next release of a project.
@@ -115,7 +118,7 @@ func (r *Releaser) Plan(ctx context.Context, projectID int64) (Plan, error) {
 	}
 	if t, err := r.Store.DeployTarget(ctx, projectID, store.EnvProduction); err == nil {
 		p.Target = &t
-		p.Repo = store.Repository{ID: t.RepositoryID, Name: t.RepoName, URL: t.RepoURL, DefaultBranch: t.Branch, LocalPath: t.LocalPath}
+		p.Repo = store.Repository{ID: t.RepositoryID, Name: t.RepoName, URL: t.RepoURL, ProjectID: projectID, DefaultBranch: t.Branch, LocalPath: t.LocalPath}
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return p, err
 	} else {
@@ -123,15 +126,33 @@ func (r *Releaser) Plan(ctx context.Context, projectID int64) (Plan, error) {
 		if err != nil {
 			return p, err
 		}
-		for _, repo := range repos {
-			if repo.LocalPath != "" {
-				p.Repo = repo
-				break
+		if len(repos) == 0 {
+			p.Problem = "The project has no repository to tag; add one in the project settings."
+			return p, nil
+		}
+		p.Repo = repos[0]
+	}
+	if r.Checkouts != nil {
+		// The plan is shown on a page, which doesn't wait for a clone.
+		repo, err := r.Store.Repository(ctx, projectID, p.Repo.ID)
+		if err != nil {
+			return p, err
+		}
+		p.Repo = repo
+		switch state := r.Checkouts.State(repo); state {
+		case checkout.Failed:
+			p.Problem = "Cloning repository " + repo.Name + " failed: " + repo.CheckoutError
+			return p, nil
+		case checkout.Cloning, checkout.Missing:
+			if state == checkout.Missing {
+				r.Checkouts.Start(projectID, repo.ID)
 			}
+			p.Problem = "Repository " + repo.Name + " is being cloned. Try again in a moment."
+			return p, nil
 		}
 	}
 	if p.Repo.LocalPath == "" {
-		p.Problem = "No repository has an agent checkout to tag; set one in the project settings."
+		p.Problem = "Repository " + p.Repo.Name + " isn't cloned yet."
 		return p, nil
 	}
 	head, err := deploy.Head(ctx, p.Repo.LocalPath, p.Repo.DefaultBranch)
@@ -351,8 +372,8 @@ func (r *Releaser) ship(ctx context.Context, projectID, id, actorID int64) error
 	if err != nil {
 		return err
 	}
-	if p.Repo.LocalPath == "" {
-		return fail("no repository has an agent checkout to tag")
+	if p.Repo.LocalPath == "" || p.Commit == "" && p.Problem != "" {
+		return fail(p.Problem)
 	}
 	if err := tag(ctx, p.Repo.LocalPath, rel.Version, rel.Commit); err != nil {
 		return fail(err.Error())

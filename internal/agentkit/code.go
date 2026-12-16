@@ -63,8 +63,11 @@ func Snapshot(ctx context.Context, repos []store.Repository) (Code, error) {
 // export writes the default branch of r's agent checkout into target and
 // returns the commit, with a note when it may be out of date.
 func export(ctx context.Context, r store.Repository, target string) (commit, note string, err error) {
+	if r.CheckoutError != "" {
+		return "", "", errors.New("cloning it failed: " + r.CheckoutError)
+	}
 	if r.LocalPath == "" {
-		return "", "", errors.New("the repository has no agent checkout")
+		return "", "", errors.New("the repository isn't cloned yet")
 	}
 	if _, err := Git(ctx, r.LocalPath, "rev-parse", "--git-dir"); err != nil {
 		return "", "", errors.New("the agent checkout is not a Git checkout")

@@ -28,13 +28,16 @@ func TestRepositories(t *testing.T) {
 	if _, err := s.AddRepository(ctx, Repository{ProjectID: 1, Name: "docs", URL: "https://x/y", DefaultBranch: "main"}, wigy.ID); err != ErrDuplicateName {
 		t.Fatalf("duplicate: %v", err)
 	}
-	r.LocalPath = "/home/me/docs/"
+	// Only SetCheckout changes the checkout; saving the form doesn't.
+	if err := s.SetCheckout(ctx, id, "/data/docs", "no access"); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.UpdateRepository(ctx, r, wigy.ID); err != nil {
 		t.Fatal(err)
 	}
 	r, _ = s.Repository(ctx, 1, id)
-	if r.LocalPath != "/home/me/docs" {
-		t.Fatalf("path not cleaned: %q", r.LocalPath)
+	if r.LocalPath != "/data/docs" || r.CheckoutError != "no access" {
+		t.Fatalf("checkout: %+v", r)
 	}
 	r.Name = "shipwerk"
 	if err := s.UpdateRepository(ctx, r, wigy.ID); err != ErrDuplicateName {

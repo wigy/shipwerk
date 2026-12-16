@@ -38,6 +38,9 @@ func deployEnv(t *testing.T) (*testEnv, *deploy.Deployer, int64) {
 	e := workEnv(t)
 	d := &deploy.Deployer{Store: e.st, SSH: ssh}
 	e.srv.opts.Deployer = d
+	if err := e.st.DeleteRepository(ctx, 1, 1); err != nil { // the example one; releases use the first
+		t.Fatal(err)
+	}
 	repoID, err := e.st.AddRepository(ctx, store.Repository{ProjectID: 1, Name: "app", URL: "https://github.com/o/app",
 		DefaultBranch: "main", LocalPath: local}, e.actor.ID)
 	if err != nil {
