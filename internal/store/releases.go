@@ -32,8 +32,55 @@ type Release struct {
 	CreatedAt           string
 }
 
-// CreateRelease stores a release and the work items it ships.
-func (s *Store) CreateRelease(ctx context.Context, r Release, itemIDs []int64, actorID int64) (int64, error) {
+// ReleaseSpec is a spec built without a work item, as a release ships it:
+// by the job that merged it.
+type ReleaseSpec struct {
+	JobID, SpecID int64
+	Title, Module string
+	Commit        string // the merge
+	Tested        bool   // passed testing before it merged
+}
+
+const releaseSpecs = `SELECT j.id, j.spec_id, j.spec_title, s.module_title, j.merge_commit, j.test_status = 'passed'
+	FROM jobs j JOIN specs s ON s.id = j.spec_id `
+
+// unreleasedJobs are merged jobs (j) of specs (s) without a work item that
+// no release has shipped.
+const unreleasedJobs = `j.status = 'done' AND j.merge_commit != '' AND s.work_item_id IS NULL
+	AND NOT EXISTS (SELECT 1 FROM release_jobs rj WHERE rj.job_id = j.id)`
+
+func (s *Store) queryReleaseSpecs(ctx context.Context, where string, args ...any) ([]ReleaseSpec, error) {
+	rows, err := s.db.QueryContext(ctx, releaseSpecs+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ReleaseSpec
+	for rows.Next() {
+		var r ReleaseSpec
+		if err := rows.Scan(&r.JobID, &r.SpecID, &r.Title, &r.Module, &r.Commit, &r.Tested); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// UnreleasedSpecs returns the specs merged into a repository without a work
+// item and not released yet, in the order they merged.
+func (s *Store) UnreleasedSpecs(ctx context.Context, projectID, repositoryID int64) ([]ReleaseSpec, error) {
+	return s.queryReleaseSpecs(ctx, `WHERE j.project_id = ? AND j.repository_id = ? AND `+unreleasedJobs+` ORDER BY j.finished_at, j.id`,
+		projectID, repositoryID)
+}
+
+// ReleaseSpecs returns the specs without a work item that a release ships.
+func (s *Store) ReleaseSpecs(ctx context.Context, releaseID int64) ([]ReleaseSpec, error) {
+	return s.queryReleaseSpecs(ctx, `WHERE j.id IN (SELECT job_id FROM release_jobs WHERE release_id = ?) ORDER BY j.finished_at, j.id`, releaseID)
+}
+
+// CreateRelease stores a release with the work items it ships and the jobs
+// whose specs, built without a work item, it ships.
+func (s *Store) CreateRelease(ctx context.Context, r Release, itemIDs, jobIDs []int64, actorID int64) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -58,8 +105,13 @@ func (s *Store) CreateRelease(ctx context.Context, r Release, itemIDs []int64, a
 			return 0, err
 		}
 	}
+	for _, job := range jobIDs {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO release_jobs (release_id, job_id) VALUES (?, ?)`, id, job); err != nil {
+			return 0, err
+		}
+	}
 	return id, committed(ctx, tx, "release.created", r.ProjectID, instrument.KV{Key: "version", Value: r.Version},
-		instrument.KV{Key: "items", Value: len(itemIDs)})
+		instrument.KV{Key: "items", Value: len(itemIDs)}, instrument.KV{Key: "specs", Value: len(jobIDs)})
 }
 
 // SetReleaseError records why tagging failed; "" clears it for a retry.

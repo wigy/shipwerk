@@ -10,7 +10,8 @@
 // vX.Y.Z-rc.N+commit, numbered by the deployments since the last release.
 //
 // A release is a batch: it ships every work item waiting in the release
-// stage whose tested commit it contains.
+// stage whose tested commit it contains, and the specs that merged without a
+// work item (a module's), which were tested in their jobs before merging.
 package release
 
 import (
@@ -92,6 +93,9 @@ type Plan struct {
 	Commit  string
 	Items   []Item // shipped
 	Later   []Item // waiting to be released, but not contained in Commit
+	// Specs are those merged without a work item that Commit contains, and
+	// LaterSpecs those it doesn't.
+	Specs, LaterSpecs []store.ReleaseSpec
 	// Untested are items not through QA whose merged changes Commit
 	// already contains.
 	Untested []Item
@@ -165,12 +169,38 @@ func (r *Releaser) Plan(ctx context.Context, projectID int64) (Plan, error) {
 	if err != nil {
 		return p, err
 	}
-	if len(waiting) == 0 {
-		p.Problem = "No work item waits to be released."
+	specs, err := r.Store.UnreleasedSpecs(ctx, projectID, p.Repo.ID)
+	if err != nil {
+		return p, err
+	}
+	merged := map[string]bool{} // spec merges on the default branch
+	newest := ""
+	if len(specs) > 0 {
+		out, err := git(ctx, p.Repo.LocalPath, "rev-list", "--topo-order", head)
+		if err != nil {
+			return p, err
+		}
+		on := map[string]bool{}
+		for _, sp := range specs {
+			on[sp.Commit] = true
+		}
+		for _, c := range strings.Fields(out) { // newest first
+			if on[c] {
+				merged[c] = true
+				if newest == "" {
+					newest = c
+				}
+			}
+		}
+	}
+	if len(waiting) == 0 && newest == "" {
+		p.Problem = "Nothing waits to be released: no work item is in the release stage, and no other spec has merged since the last release."
 	}
 	// The release commit: the newest commit an item passed QA on (main is
 	// linear, so it contains the others), or the branch head when none was
-	// tested.
+	// tested. Without items it is the newest merge of a spec. Specs never
+	// move an items' release further: that could ship items still in QA when
+	// releases are automatic.
 	for _, it := range waiting {
 		if it.Commit == "" {
 			continue
@@ -185,10 +215,27 @@ func (r *Releaser) Plan(ctx context.Context, projectID int64) (Plan, error) {
 			p.Commit = it.Commit
 		}
 	}
+	if p.Commit == "" && len(waiting) == 0 {
+		p.Commit = newest
+	}
 	if p.Commit == "" {
 		p.Commit = head
 	}
 	feature := false
+	for _, sp := range specs {
+		in := merged[sp.Commit]
+		if in {
+			if in, err = isAncestor(ctx, p.Repo.LocalPath, sp.Commit, p.Commit); err != nil {
+				return p, err
+			}
+		}
+		if in {
+			p.Specs = append(p.Specs, sp)
+			feature = true // a module's spec adds to the product
+		} else {
+			p.LaterSpecs = append(p.LaterSpecs, sp)
+		}
+	}
 	for _, it := range waiting {
 		in := it.Commit == ""
 		if !in {
@@ -333,12 +380,15 @@ func (r *Releaser) Release(ctx context.Context, projectID int64, version string,
 			return 0, store.ValidationError("the version must be newer than " + p.Last.Version)
 		}
 	}
-	var ids []int64
+	var ids, jobs []int64
 	for _, it := range p.Items {
 		ids = append(ids, it.ID)
 	}
+	for _, sp := range p.Specs {
+		jobs = append(jobs, sp.JobID)
+	}
 	id, err := r.Store.CreateRelease(ctx, store.Release{ProjectID: projectID, Version: v.String(), Major: v.Major, Minor: v.Minor,
-		Patch: v.Patch, Repository: p.Repo.Name, Commit: p.Commit, Reason: reason}, ids, actorID)
+		Patch: v.Patch, Repository: p.Repo.Name, Commit: p.Commit, Reason: reason}, ids, jobs, actorID)
 	if err != nil {
 		return 0, err
 	}
@@ -416,6 +466,17 @@ func (r *Releaser) BuildVersion(ctx context.Context, projectID int64, commit str
 		if w.Type == store.WorkFeature && (w.Stage == "qa" || w.Stage == "release") && w.State != store.WorkDone && w.State != store.WorkCancelled {
 			feature = true
 		}
+	}
+	repos, err := r.Store.Repositories(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	for _, repo := range repos {
+		specs, err := r.Store.UnreleasedSpecs(ctx, projectID, repo.ID)
+		if err != nil {
+			return "", err
+		}
+		feature = feature || len(specs) > 0
 	}
 	next, _ := Next(base, len(done), feature, done)
 	n := 0

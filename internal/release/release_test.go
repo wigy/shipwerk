@@ -241,3 +241,74 @@ func TestReleaseDeploysToProduction(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// merged makes a module's spec, built without a work item, whose job merged
+// as commit.
+func (e *env) merged(t *testing.T, title, commit string) int64 {
+	t.Helper()
+	ctx := context.Background()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	agent, err := e.st.Agent(ctx, "module_to_specs")
+	must(err)
+	run, err := e.st.StartRun(ctx, 1, agent, 0, agent.ActorID, "p")
+	must(err)
+	must(e.st.ApplySpecs(ctx, 1, run, agent.ActorID, store.Module{Key: "m", Title: "M"}, []store.Spec{{Title: title, BodyMD: "x"}}, nil, "r", 0, 0))
+	specs, err := e.st.ModuleSpecs(ctx, 1, "m")
+	must(err)
+	spec := specs[len(specs)-1].ID
+	must(e.st.DecideSpec(ctx, 1, spec, store.SpecApprove, "", 0, e.wigy.ID))
+	job, err := e.st.CreateJob(ctx, 1, spec, e.repoID, e.wigy.ID)
+	must(err)
+	must(e.st.BeginStep(ctx, job))
+	must(e.st.UpdateJob(ctx, job, store.JobFields{"merge_commit": commit, "test_status": "passed"}))
+	if _, err = e.st.EndStep(ctx, job, e.wigy.ID, store.StepEnd{Status: store.JobDone, Stage: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	return job
+}
+
+func TestReleaseSpecsWithoutWorkItem(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	toRelease := func(want int) {
+		t.Helper()
+		if c, err := e.st.ProjectCounts(ctx, 1); err != nil || c.ToRelease != want {
+			t.Errorf("sidebar counts %d to release, want %d (%v)", c.ToRelease, want, err)
+		}
+	}
+	// On their own, specs release on the newest of their merges.
+	e.merged(t, "One", e.commits[0])
+	e.merged(t, "Two", e.commits[1])
+	toRelease(2)
+	p, err := e.r.Plan(ctx, 1)
+	if err != nil || p.Problem != "" || p.Commit != e.commits[1] || len(p.Specs) != 2 || !p.Specs[0].Tested || p.Version.String() != "v0.1.0" {
+		t.Fatalf("plan %+v %v", p, err)
+	}
+	id, err := e.r.Release(ctx, 1, "", e.wigy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel, _ := e.st.Release(ctx, 1, id); rel.Status != store.ReleaseDone || tgit(t, e.origin, "rev-list", "-n", "1", "v0.1.0") != e.commits[1] {
+		t.Fatalf("%+v", rel)
+	}
+	if specs, err := e.st.ReleaseSpecs(ctx, id); err != nil || len(specs) != 2 || specs[0].Title != "One" {
+		t.Errorf("shipped %+v %v", specs, err)
+	}
+	toRelease(0)
+	if p, _ := e.r.Plan(ctx, 1); p.Problem == "" {
+		t.Error("released specs still waiting")
+	}
+
+	// A work item decides the commit; a spec merged after it waits.
+	e.merged(t, "Three", e.commits[2])
+	e.waiting(t, store.WorkBug, "Fix", e.commits[1])
+	p, _ = e.r.Plan(ctx, 1)
+	if p.Commit != e.commits[1] || len(p.Items) != 1 || len(p.Specs) != 0 || len(p.LaterSpecs) != 1 || p.Version.String() != "v0.1.1" {
+		t.Fatalf("plan with an item %+v", p)
+	}
+}

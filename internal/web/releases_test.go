@@ -21,10 +21,10 @@ func TestReleasesPage(t *testing.T) {
 		e.st.UpdateItem(ctx, store.Milestones, 1, m.ID, m.Title, "planned", m.BodyMD, e.actor.ID)
 	}
 	e.srv.opts.Releaser = &release.Releaser{Store: e.st, Deploy: d}
-	if body := get(t, e.ts.URL+"/projects/1/releases"); !strings.Contains(body, "No work item waits to be released") {
+	if body := get(t, e.ts.URL+"/projects/1/releases"); !strings.Contains(body, "Nothing waits to be released") {
 		t.Fatal("empty plan not explained")
 	}
-	if res, body := e.post(t, "/projects/1/releases", url.Values{}); res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "No work item waits") {
+	if res, body := e.post(t, "/projects/1/releases", url.Values{}); res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Nothing waits to be released") {
 		t.Fatalf("release of nothing: %d", res.StatusCode)
 	}
 

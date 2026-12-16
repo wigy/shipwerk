@@ -137,7 +137,7 @@ type ProjectCounts struct {
 	WorkApprovals int // work items waiting for approval
 	OpenQuestions int // unanswered questions of any topic
 	PlanQuestions int // unanswered planning questions
-	ToRelease     int // work items waiting in the release stage
+	ToRelease     int // work items waiting in the release stage, and specs merged without one
 	Testing       int // active jobs in the qa stage
 	ToTest        int // of those, the ones waiting for a person
 }
@@ -153,7 +153,10 @@ func (s *Store) ProjectCounts(ctx context.Context, projectID int64) (ProjectCoun
 		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND state = 'waiting_approval'),
 		(SELECT COUNT(*) FROM questions WHERE project_id = ?1 AND TRIM(answer) = ''),
 		(SELECT COUNT(*) FROM questions WHERE project_id = ?1 AND TRIM(answer) = '' AND topic = ?2),
-		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND stage = 'release' AND state = 'running'),
+		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND stage = 'release' AND state = 'running') +
+			(SELECT COUNT(*) FROM jobs j JOIN specs s ON s.id = j.spec_id WHERE j.project_id = ?1 AND `+unreleasedJobs+`
+				AND j.repository_id = COALESCE((SELECT repository_id FROM deploy_targets WHERE project_id = ?1 AND env = 'production'),
+					(SELECT id FROM repositories WHERE project_id = ?1 ORDER BY position, id LIMIT 1))),
 		(SELECT COUNT(*) FROM jobs WHERE project_id = ?1 AND stage = 'qa' AND status IN ('queued', 'running', 'waiting')),
 		(SELECT COUNT(*) FROM jobs WHERE project_id = ?1 AND stage = 'qa' AND status = 'waiting')`, projectID, TopicPlanning).
 		Scan(&c.WaitingSpecs, &c.ActiveJobs, &c.OpenWork, &c.WorkAttention, &c.WorkApprovals, &c.OpenQuestions, &c.PlanQuestions, &c.ToRelease,

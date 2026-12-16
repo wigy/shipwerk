@@ -142,7 +142,7 @@ var All = []Checkpoint{
 		Options: []Option{{TestHuman, "Human"}, {TestAgent, "Agent"}, {TestNone, "No testing"}, {TestSkip, "Skip QA"}},
 		Warning: "Work items pass QA without anyone trying the change.", WarnOn: []string{TestNone, TestSkip}},
 	{Key: "release_live", Stage: "Release", Name: "Release to production",
-		Description: "Human: work that passed QA waits until a person releases it on the Releases page. Automatic: when an item reaches the release stage, everything waiting is released at once: the commit that passed QA is tagged with the next version and deployed to production.",
+		Description: "Human: work that passed QA waits until a person releases it on the Releases page. Automatic: when an item reaches the release stage, everything waiting is released at once: the commit that passed QA is tagged with the next version and deployed to production. Specs built without a work item go along; on their own they wait for a person.",
 		Default:     Human, InUse: true,
 		Warning: "Changes will reach production without a person deciding."},
 }

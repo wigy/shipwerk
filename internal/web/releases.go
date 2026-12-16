@@ -8,10 +8,11 @@ import (
 	"github.com/wigy/shipwerk/internal/store"
 )
 
-// releaseRow is a release with the items it shipped.
+// releaseRow is a release with the items and other specs it shipped.
 type releaseRow struct {
 	store.Release
 	Items []store.WorkItem
+	Specs []store.ReleaseSpec
 }
 
 func releasesURL(projectID int64) string {
@@ -50,7 +51,12 @@ func (s *Server) renderReleases(w http.ResponseWriter, r *http.Request, p store.
 			s.fail(w, err)
 			return
 		}
-		rows = append(rows, releaseRow{Release: rel, Items: items})
+		specs, err := s.store.ReleaseSpecs(ctx, rel.ID)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		rows = append(rows, releaseRow{Release: rel, Items: items, Specs: specs})
 		running = running || rel.Status == store.ReleaseDeploying
 	}
 	auto, err := s.store.ProjectCheckpoint(ctx, p.ID, "release_live")
