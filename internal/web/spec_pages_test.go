@@ -297,3 +297,40 @@ func TestCompleteModuleAndImplementedSpecs(t *testing.T) {
 		t.Error("spec page doesn't show the spec as implemented")
 	}
 }
+
+// The pages say what an approved spec waits for.
+func TestSpecsInLine(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, Options{})
+	o := orchestrator.New(e.st, runctl.New(e.st), t.TempDir())
+	o.Shutdown(ctx) // queue jobs without running them
+	e.srv.opts.Orchestrator = o
+	if err := e.st.SetCheckpoint(ctx, "start_coding", "auto", e.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.plan(t, "m")
+	sps := e.specs(t, "m", "One", "Two")
+	for _, sp := range sps {
+		if res, _ := e.post(t, specURL(1, sp.ID)+"/decision", url.Values{"action": {"approve"}, "version": {strconv.Itoa(sp.Version)}}); res.StatusCode != 303 {
+			t.Fatalf("approve: %s", res.Status)
+		}
+	}
+	jobs, _ := e.st.SpecJobs(ctx, 1, sps[0].ID)
+	if two, _ := e.st.SpecJobs(ctx, 1, sps[1].ID); len(jobs) != 1 || len(two) != 0 {
+		t.Fatalf("jobs: %d %d", len(jobs), len(two))
+	}
+	pages := []string{specURL(1, sps[1].ID), "/projects/1/specs/modules/m"}
+	for _, p := range pages {
+		if got := get(t, e.ts.URL+p); strings.Count(got, "In line: starts on its own after job 1") != 1 {
+			t.Errorf("%s doesn't say the spec is in line", p)
+		}
+	}
+	if _, err := o.Cancel(ctx, 1, jobs[0].ID, e.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range pages {
+		if got := get(t, e.ts.URL+p); !strings.Contains(got, "On hold: job 1 was cancelled") {
+			t.Errorf("%s doesn't say the spec is on hold", p)
+		}
+	}
+}

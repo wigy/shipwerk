@@ -226,8 +226,13 @@ func (s *Server) moduleSpecsPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	line, err := s.inLine(ctx, p.ID, specs)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	open, answered := splitQuestions(qs)
-	data := map[string]any{"Project": p, "Key": key, "Title": title, "InPlan": inPlan,
+	data := map[string]any{"Project": p, "InLine": line, "Key": key, "Title": title, "InPlan": inPlan,
 		"Specs": specs, "Open": open, "Answered": answered}
 	if inPlan {
 		var moduleID int64
@@ -329,6 +334,11 @@ func (s *Server) renderSpec(w http.ResponseWriter, r *http.Request, p store.Proj
 		s.fail(w, err)
 		return
 	}
+	line, err := s.inLine(ctx, p.ID, []store.Spec{sp})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	testing, err := s.store.ProjectCheckpoint(ctx, p.ID, "manual_testing")
 	if err != nil {
 		s.fail(w, err)
@@ -342,7 +352,7 @@ func (s *Server) renderSpec(w http.ResponseWriter, r *http.Request, p store.Proj
 		actions[a] = true
 	}
 	s.renderStatus(w, code, "spec", map[string]any{"Project": p, "Spec": sp, "HTML": s.renderHTML(sp.BodyMD),
-		"TestHTML": s.renderHTML(sp.TestMD), "Testing": checkpoint.ManualTests(testing.Mode), "Jobs": jobs, "ModuleJob": moduleJob, "Repos": repos, "AutoStart": startCoding.IsAuto(),
+		"TestHTML": s.renderHTML(sp.TestMD), "Testing": checkpoint.ManualTests(testing.Mode), "Jobs": jobs, "ModuleJob": moduleJob, "Repos": repos, "AutoStart": startCoding.IsAuto(), "InLine": line[sp.ID],
 		"CanStart": s.opts.Orchestrator != nil, "OpenQuestions": len(open),
 		"Form": form, "Message": msg, "Actions": actions, "Editing": r.URL.Query().Has("edit") || code != http.StatusOK})
 }

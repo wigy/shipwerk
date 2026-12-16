@@ -455,3 +455,4 @@ fieldset.plain[disabled] { opacity:.75; }
 .checkout { display:flex; align-items:center; gap:.75rem; margin-top:.6rem; flex-wrap:wrap; }
 .checkout p, .checkout form { margin:0; }
 .checkout p { overflow-wrap:anywhere; }
+.in-line { color:var(--muted); font-style:italic; }

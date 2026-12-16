@@ -46,6 +46,7 @@
       <span class="pill pill-{{.Label}}">{{label .Label}}</span>
       <a href="/projects/{{.ProjectID}}/specs/{{.ID}}"><strong>{{.Title}}</strong></a>
       {{if .Summary}}<div class="muted small">{{.Summary}}</div>{{end}}
+      {{with index $.InLine .ID}}<div class="in-line small">{{.}}</div>{{end}}
     </li>
     {{end}}
   </ul>

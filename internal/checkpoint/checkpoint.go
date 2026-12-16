@@ -111,7 +111,7 @@ var All = []Checkpoint{
 		Default:     Human, InUse: true,
 		Warning: "Specs will go to implementation without anyone reading them."},
 	{Key: "start_coding", Stage: "Coding", Name: "Start coding",
-		Description: "Human: an approved spec starts when a person presses Start coding. Automatic: when a spec is approved, the module's next approved spec is queued for a coding agent (one job per module at a time).",
+		Description: "Human: an approved spec starts when a person presses Start coding. Automatic: each module's approved specs are queued for a coding agent one at a time, in order: the next starts when the one before is merged, and none while that one's job has failed or was cancelled.",
 		Default:     Human, InUse: true},
 	{Key: "automated_tests", Stage: "Coding", Name: "Automated tests",
 		Description: "Unit: every spec names the unit tests for the logic it adds or changes, the coding agent writes them, and the repository's test command must pass before the change is reviewed; failures go back to the coding agent. Unit + integration: also tests across real components (database, HTTP handlers, files), with outside services faked. No tests: none are required and the test command doesn't run.",

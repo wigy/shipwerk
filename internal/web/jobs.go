@@ -43,8 +43,9 @@ func (s *Server) startJob(w http.ResponseWriter, r *http.Request) {
 }
 
 // autoStart queues the next approved spec of a module when the start_coding
-// checkpoint is automatic, the module has no active job and the project has
-// a repository. It uses the first one.
+// checkpoint is automatic, no job holds the module and the project has a
+// repository. It uses the first one. Later specs of the module are started
+// by the orchestrator, after each merge.
 func (s *Server) autoStart(ctx context.Context, projectID int64, moduleKey string) {
 	if s.opts.Orchestrator == nil {
 		return
@@ -57,24 +58,60 @@ func (s *Server) autoStart(ctx context.Context, projectID int64, moduleKey strin
 	if err != nil || len(repos) == 0 {
 		return
 	}
-	specs, err := s.store.ModuleSpecs(ctx, projectID, moduleKey)
-	if err != nil {
-		return
+	sp, err := s.store.NextSpec(ctx, projectID, moduleKey)
+	if err == nil {
+		_, err = s.store.CreateJob(ctx, projectID, sp.ID, repos[0].ID, s.who(ctx).ID)
 	}
-	for _, sp := range specs {
-		if sp.Status != store.SpecApproved || sp.Implemented() {
-			continue
-		}
-		if jobs, err := s.store.SpecJobs(ctx, projectID, sp.ID); err != nil || len(jobs) > 0 {
-			continue
-		}
-		_, err := s.store.CreateJob(ctx, projectID, sp.ID, repos[0].ID, s.who(ctx).ID)
-		if err != nil && !errors.Is(err, store.ErrModuleBusy) {
-			log.Printf("auto start (project %d, spec %d): %v", projectID, sp.ID, err)
-		}
-		break
+	if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrModuleBusy) {
+		log.Printf("auto start (project %d, module %s): %v", projectID, moduleKey, err)
 	}
 	s.opts.Orchestrator.Dispatch(ctx)
+}
+
+// inLine tells which of a module's specs wait for their turn to start on
+// their own, and what they wait for.
+func (s *Server) inLine(ctx context.Context, projectID int64, specs []store.Spec) (map[int64]string, error) {
+	if s.opts.Orchestrator == nil {
+		return nil, nil
+	}
+	cp, err := s.store.ProjectCheckpoint(ctx, projectID, "start_coding")
+	if err != nil || !cp.IsAuto() {
+		return nil, err
+	}
+	mods, err := s.store.Modules(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	open := map[int64]bool{} // modules still being built
+	for _, m := range mods {
+		open[m.ID] = m.Status != "complete"
+	}
+	out := map[int64]string{}
+	for _, sp := range specs {
+		if sp.Status != store.SpecApproved || sp.Implemented() || sp.WorkItemID != 0 || !open[sp.ModuleID] {
+			continue
+		}
+		if jobs, err := s.store.SpecJobs(ctx, projectID, sp.ID); err != nil {
+			return nil, err
+		} else if len(jobs) > 0 {
+			continue
+		}
+		j, err := s.store.HoldingJob(ctx, projectID, sp.ModuleKey)
+		switch {
+		case errors.Is(err, store.ErrNotFound): // it or one before it starts now
+			out[sp.ID] = "In line: starts on its own."
+		case err != nil:
+			return nil, err
+		case j.Active():
+			out[sp.ID] = fmt.Sprintf("In line: starts on its own after job %d and any specs before it are merged.", j.ID)
+		default:
+			out[sp.ID] = fmt.Sprintf("On hold: job %d was %s, and this spec may build on it. Retry that job, or start this one yourself.", j.ID, j.Status)
+			if j.Status == store.JobFailed {
+				out[sp.ID] = fmt.Sprintf("On hold: job %d failed, and this spec may build on it. Retry that job, or start this one yourself.", j.ID)
+			}
+		}
+	}
+	return out, nil
 }
 
 func (s *Server) loadJob(w http.ResponseWriter, r *http.Request) (store.Project, store.Job, bool) {

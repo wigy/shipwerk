@@ -73,6 +73,7 @@
       <p><a href="/projects/{{$.Project.ID}}/jobs/{{.ID}}">Job {{.ID}}</a> <span class="pill pill-job-{{.Status}}">{{.Status}}</span>
       <span class="muted small">{{if .Commits}}{{.Commits}} commit(s) on <code>{{.Branch}}</code>{{else if .Error}}{{.Error}}{{end}}</span></p>
     {{end}}
+    {{with .InLine}}<p class="in-line small">{{.}}</p>{{end}}
     {{if .Spec.Implemented}}
       <p class="implemented-note"><span class="pill pill-implemented">implemented</span>
         {{if .Spec.ImplementedJob}}by <a href="/projects/{{.Project.ID}}/jobs/{{.Spec.ImplementedJob}}">job {{.Spec.ImplementedJob}}</a>, merged{{else}}marked by {{.Spec.ImplementedBy}}{{end}} {{.Spec.ImplementedAt}}</p>

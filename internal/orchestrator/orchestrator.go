@@ -14,6 +14,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"runtime/debug"
@@ -115,7 +116,8 @@ func (o *Orchestrator) Start(ctx context.Context, interval time.Duration) {
 func (o *Orchestrator) Wait() { o.wg.Wait() }
 
 // Dispatch starts a step for each due queued job, oldest first, while fewer
-// than MaxSteps run. Call it after queueing or resuming a job; steps call it
+// than MaxSteps run. Before that it queues the specs whose turn it is
+// (startNext). Call it after queueing or resuming a job; steps call it
 // when they end.
 func (o *Orchestrator) Dispatch(ctx context.Context) {
 	o.mu.Lock()
@@ -123,6 +125,7 @@ func (o *Orchestrator) Dispatch(ctx context.Context) {
 	if o.stopping {
 		return
 	}
+	o.startNext(ctx)
 	jobs, err := o.store.DueJobs(ctx, o.Now())
 	if err != nil {
 		log.Printf("orchestrator: %v", err)
@@ -150,6 +153,38 @@ func (o *Orchestrator) Dispatch(ctx context.Context) {
 			o.mu.Unlock()
 			o.Dispatch(context.Background())
 		}()
+	}
+}
+
+// startNext queues each module's next approved spec in the projects whose
+// start_coding checkpoint is automatic, in the project's first repository:
+// when the module's previous job was merged, and whatever was left waiting,
+// for example by a restart.
+func (o *Orchestrator) startNext(ctx context.Context) {
+	specs, err := o.store.NextSpecs(ctx)
+	if err != nil {
+		log.Printf("orchestrator: next specs: %v", err)
+		return
+	}
+	repo := map[int64]int64{} // by project; 0: nothing starts there
+	for _, sp := range specs {
+		repoID, seen := repo[sp.ProjectID]
+		if !seen {
+			cp, err := o.store.ProjectCheckpoint(ctx, sp.ProjectID, "start_coding")
+			if err == nil && cp.IsAuto() {
+				if repos, err := o.store.Repositories(ctx, sp.ProjectID); err == nil && len(repos) > 0 {
+					repoID = repos[0].ID
+				}
+			}
+			repo[sp.ProjectID] = repoID
+		}
+		if repoID == 0 {
+			continue
+		}
+		_, err := o.store.CreateJob(ctx, sp.ProjectID, sp.ID, repoID, o.systemActor(ctx))
+		if err != nil && !errors.Is(err, store.ErrModuleBusy) {
+			log.Printf("orchestrator: starting spec %d (project %d): %v", sp.ID, sp.ProjectID, err)
+		}
 	}
 }
 
