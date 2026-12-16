@@ -179,3 +179,29 @@ func TestComments(t *testing.T) {
 		t.Errorf("%+v", list[:2])
 	}
 }
+
+// Logs with colours are read with new and old versions of gh, and a log that
+// can't be read is never passed on as an empty one.
+func TestFailedJobLogs(t *testing.T) {
+	const ok = "printf 'HTTP/1.1 200 OK\\r\\nContent-Type: text/plain\\r\\n\\r\\n'\n"
+	const log = ok + "printf '\\033[31m--- FAIL: TestX\\033[0m\\n\\033]0;t\\007exit 1\\n'\n"
+	const refuse = ok + "echo 'the response contains terminal escape sequences' >&2; exit 1\n"
+	for name, tc := range map[string]struct{ with, without, want string }{
+		"new gh":     {log, refuse, "--- FAIL: TestX\nexit 1\n"},
+		"old gh":     {"echo 'unknown flag: --allow-escape-sequences' >&2; exit 1\n", log, "--- FAIL: TestX\nexit 1\n"},
+		"unreadable": {refuse, refuse, "(log not available: "},
+		"empty":      {ok, ok, "(GitHub returned an empty log)"},
+	} {
+		bin := filepath.Join(t.TempDir(), "gh")
+		script := "#!/bin/sh\ncase \"$*\" in\n*/runs/*) " + strings.Replace(ok, "text/plain", "application/json", 1) +
+			`echo '{"jobs":[{"id":7,"name":"test","conclusion":"failure"},{"id":8,"name":"lint","conclusion":"success"}]}'` + "\n;;\n" +
+			"*--allow-escape-sequences*)\n" + tc.with + ";;\n*)\n" + tc.without + ";;\nesac\n"
+		if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		logs, err := CLI{Bin: bin}.FailedJobLogs(context.Background(), repo, 3, 1000)
+		if err != nil || len(logs) != 1 || !strings.HasPrefix(logs[0].Tail, tc.want) {
+			t.Errorf("%s: %+v %v", name, logs, err)
+		}
+	}
+}

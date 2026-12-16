@@ -162,8 +162,9 @@ type CLI struct {
 	Timeout time.Duration // per call; default 2 minutes
 }
 
-// api calls one REST endpoint. body, if not nil, is sent as JSON.
-func (c CLI) api(ctx context.Context, method, path string, body any) ([]byte, error) {
+// api calls one REST endpoint. body, if not nil, is sent as JSON; flags are
+// more flags for gh api.
+func (c CLI) api(ctx context.Context, method, path string, body any, flags ...string) ([]byte, error) {
 	bin := c.Bin
 	if bin == "" {
 		bin = "gh"
@@ -174,7 +175,7 @@ func (c CLI) api(ctx context.Context, method, path string, body any) ([]byte, er
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	args := []string{"api", "--include", "--method", method, path}
+	args := append([]string{"api", "--include", "--method", method, path}, flags...)
 	cmd := exec.CommandContext(ctx, bin, args...)
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -216,6 +217,9 @@ func (c CLI) api(ctx context.Context, method, path string, body any) ([]byte, er
 			msg = strings.TrimSpace(string(respBody))
 		}
 		return nil, &Error{Status: status, Message: Redact(msg)}
+	}
+	if runErr != nil { // GitHub answered, but gh didn't pass it (all) on
+		return nil, fmt.Errorf("gh api %s %s: %w: %s", method, path, runErr, Redact(strings.TrimSpace(stderr.String())))
 	}
 	return respBody, nil
 }
@@ -370,10 +374,14 @@ func (c CLI) FailedJobLogs(ctx context.Context, r Repo, runID int64, maxBytes in
 			continue
 		}
 		l := JobLog{Name: j.Name, URL: j.HTMLURL}
-		if text, err := c.api(ctx, "GET", fmt.Sprintf("%s/actions/jobs/%d/logs", repoPath(r), j.ID), nil); err == nil {
-			l.Tail = Tail(string(text), maxBytes)
-		} else {
+		text, err := c.jobLog(ctx, r, j.ID)
+		switch {
+		case err != nil:
 			l.Tail = "(log not available: " + err.Error() + ")"
+		case strings.TrimSpace(text) == "":
+			l.Tail = "(GitHub returned an empty log)"
+		default:
+			l.Tail = Tail(text, maxBytes)
 		}
 		out = append(out, l)
 	}
@@ -392,6 +400,21 @@ func Tail(s string, max int) string {
 	}
 	return "…\n" + s
 }
+
+// jobLog is a job's log without terminal escape sequences. Newer versions
+// of gh refuse to print those without a flag that older ones don't know.
+func (c CLI) jobLog(ctx context.Context, r Repo, jobID int64) (string, error) {
+	path := fmt.Sprintf("%s/actions/jobs/%d/logs", repoPath(r), jobID)
+	b, err := c.api(ctx, "GET", path, nil, "--allow-escape-sequences")
+	if err != nil && strings.Contains(err.Error(), "unknown flag") {
+		b, err = c.api(ctx, "GET", path, nil)
+	}
+	return escapes.ReplaceAllString(string(b), ""), err
+}
+
+// escapes are terminal escape sequences: colours and other CSI sequences,
+// OSC sequences (titles, links), and a stray escape character.
+var escapes = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b\n]*(?:\x07|\x1b\\\\)|\x1b")
 
 func (c CLI) Merge(ctx context.Context, r Repo, number int, sha, title string) (string, error) {
 	b, err := c.api(ctx, "PUT", fmt.Sprintf("%s/pulls/%d/merge", repoPath(r), number),
