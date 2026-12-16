@@ -64,7 +64,7 @@
 
 <section class="card">
   <div class="bar"><h2>Spec</h2>
-    <span class="small"><a href="/projects/{{$id}}/specs/{{$j.SpecID}}">spec page</a> · <a href="/projects/{{$id}}/jobs/{{$j.ID}}">job {{$j.ID}}</a>{{if $j.PRURL}} · <a href="{{$j.PRURL}}">PR #{{$j.PRNumber}}</a>{{end}}</span></div>
+    <span class="small"><a href="/projects/{{$id}}/specs/{{$j.SpecID}}">spec page</a> · <a href="/projects/{{$id}}/jobs/{{$j.ID}}">job {{$j.ID}}</a>{{if $j.PRURL}} · <a href="{{$j.PRURL}}" target="_blank" rel="noopener">PR #{{$j.PRNumber}}</a>{{end}}</span></div>
   <p class="small muted">Module {{$j.ModuleKey}} · {{$j.RepoName}} · branch <code>{{$j.Branch}}</code> · {{$j.Commits}} commit(s)</p>
   <div class="md">{{.PlanHTML}}</div>
 </section>

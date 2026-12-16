@@ -8,7 +8,7 @@
   <li>
     <a href="/projects/{{.ProjectID}}/jobs/{{.ID}}"><strong>Job {{.ID}}: {{.SpecTitle}}</strong></a>
     <span class="pill pill-job-{{.Status}}">{{.Status}}</span>
-    <span class="muted small">· {{index $.StageLabels .Stage}} · module {{.ModuleKey}} · {{.CreatedAt}}{{if .PRURL}} · <a href="{{.PRURL}}">PR #{{.PRNumber}}</a>{{end}}</span>
+    <span class="muted small">· {{index $.StageLabels .Stage}} · module {{.ModuleKey}} · {{.CreatedAt}}{{if .PRURL}} · <a href="{{.PRURL}}" target="_blank" rel="noopener">PR #{{.PRNumber}}</a>{{end}}</span>
     {{if .Reason}}<div class="{{if eq .Status "waiting"}}warn{{else if eq .Status "failed"}}err{{else}}muted{{end}} small">{{.Reason}}</div>{{end}}
   </li>
   {{end}}

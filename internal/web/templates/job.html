@@ -54,7 +54,7 @@
   {{if .Job.Branch}}<tr><th>Branch</th><td><code>{{.Job.Branch}}</code></td></tr>{{end}}
   {{if .Job.Worktree}}<tr><th>Worktree</th><td><code>{{.Job.Worktree}}</code></td></tr>{{end}}
   {{if .Job.BaseCommit}}<tr><th>Commits</th><td>{{.Job.Commits}} on top of <code>{{printf "%.12s" .Job.BaseCommit}}</code>{{if .Job.HeadCommit}} → <code>{{printf "%.12s" .Job.HeadCommit}}</code>{{end}}</td></tr>{{end}}
-  {{if .Job.PRURL}}<tr><th>Pull request</th><td><a href="{{.Job.PRURL}}">#{{.Job.PRNumber}}</a> {{.Job.PRState}}</td></tr>{{end}}
+  {{if .Job.PRURL}}<tr><th>Pull request</th><td><a href="{{.Job.PRURL}}" target="_blank" rel="noopener">#{{.Job.PRNumber}}</a> {{.Job.PRState}}</td></tr>{{end}}
   {{if .Job.AutotestStatus}}<tr><th>Tests</th><td>{{.Job.AutotestStatus}} on <code>{{printf "%.12s" .Job.AutotestHead}}</code>{{if ne .Job.AutotestHead .Job.HeadCommit}} (an earlier commit){{end}}</td></tr>{{end}}
   {{if .Job.CIStatus}}<tr><th>CI</th><td>{{.Job.CIStatus}} on <code>{{printf "%.12s" .Job.CIHead}}</code>{{if .Job.FixAttempts}} · {{.Job.FixAttempts}} of {{.Job.FixLimit}} automatic fixes used{{end}}
     {{if .Job.CIDetails}}<pre class="log small">{{.Job.CIDetails}}</pre>{{end}}</td></tr>{{end}}
