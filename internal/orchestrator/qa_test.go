@@ -284,3 +284,29 @@ func TestQAMergesTheDefaultBranchFirst(t *testing.T) {
 		t.Fatalf("redeploy: %s %q deploys %d", j.Stage, j.Reason, q.deploys)
 	}
 }
+
+// QA's catch-up merge counts conflict rounds too; after the limit, Retry
+// gives the coding agent its rounds again.
+func TestQAConflictLimitRetry(t *testing.T) {
+	ctx := context.Background()
+	e, q := qaSetup(t, checkpoint.TestHuman)
+	q.fail = true
+	id := e.toQA(t, "store")
+	j := e.job(t, id)
+	files, _ := filepath.Glob(filepath.Join(j.Worktree, "f-*.txt"))
+	if len(files) != 1 {
+		t.Fatalf("files %v", files)
+	}
+	e.pushMain(t, filepath.Base(files[0]), "theirs\n")
+	e.st.UpdateJob(ctx, id, store.JobFields{"conflict_rounds": MaxConflictRounds})
+	e.act(t, id, ActDeployTest, "")
+	if j = e.settle(t, id, time.Minute); j.Stage != store.StageQA || j.Status != store.JobWaiting || !strings.Contains(j.Reason, "again after 3 rounds") {
+		t.Fatalf("%s %s %q\n%s", j.Stage, j.Status, j.Reason, e.events(id))
+	}
+	e.agentModes(t, "coder", "merge")
+	e.agentModes(t, "reviewer", "approve")
+	e.act(t, id, ActRetry, "")
+	if j = e.settle(t, id, time.Minute); j.Stage != store.StageCI || j.ConflictRounds != 1 {
+		t.Fatalf("%s %s %q rounds %d\n%s", j.Stage, j.Status, j.Reason, j.ConflictRounds, e.events(id))
+	}
+}

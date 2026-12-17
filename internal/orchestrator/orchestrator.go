@@ -467,8 +467,8 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 		if j.Stage == store.StageCI {
 			f["ci_since"] = isoTime(o.Now()) // wait for CI afresh
 		}
-		if j.Stage == store.StageCI || j.Stage == store.StageMerge {
-			f["conflict_rounds"] = 0
+		if j.Stage == store.StageCI || j.Stage == store.StageQA || j.Stage == store.StageMerge {
+			f["conflict_rounds"] = 0 // the coding agent gets MaxConflictRounds again
 		}
 		if (j.Stage == store.StageCI || j.Stage == store.StageTest) && j.FixAttempts >= j.FixLimit {
 			f["fix_limit"] = j.FixAttempts + 1
