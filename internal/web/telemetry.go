@@ -98,7 +98,7 @@ func TelemetrySource(st *store.Store) func(ctx context.Context, token string) (t
 }
 
 func keepMap(k store.TelemetryKinds) map[string]bool {
-	return map[string]bool{telemetry.KindHTTP: k.HTTP, telemetry.KindDB: k.DB, telemetry.KindEvent: k.Events}
+	return map[string]bool{telemetry.KindHTTP: k.HTTP, telemetry.KindDB: k.DB, telemetry.KindEvent: k.Events, telemetry.KindCrash: k.Crashes}
 }
 
 func telemetryURL(projectID int64) string {
@@ -162,7 +162,13 @@ func (s *Server) telemetryPage(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
-		data["Sections"], data["Events"] = sections, events
+		crashes, err := db.Samples(ctx, telemetry.Filter{ProjectID: p.ID, Since: q.since, Env: q.Env, Version: q.Version,
+			Kind: telemetry.KindCrash}, false, 30)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		data["Sections"], data["Events"], data["Crashes"] = sections, events, crashes
 	}
 	s.render(w, "telemetry", data)
 }
@@ -197,7 +203,7 @@ func (s *Server) telemetrySetup(r *http.Request, p store.Project, data map[strin
 	data["Collect"], data["Keep"] = kinds, keepMap(kinds)
 	data["Token"], data["TelemetryURL"], data["LocalTelemetryURL"] = tok, base, local
 	vars := deploy.TelemetryEnv(example, token, "<repository>", "production", "<version>")
-	if !kinds.Events {
+	if !kinds.Logs() {
 		vars = append(vars, "OTEL_LOGS_EXPORTER=none")
 	}
 	data["EnvVars"] = vars
@@ -225,7 +231,7 @@ func (s *Server) telemetryNamePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.Version = q.Version
-	slowest, err := s.opts.Telemetry.Samples(ctx, f, kind != telemetry.KindEvent, 20)
+	slowest, err := s.opts.Telemetry.Samples(ctx, f, telemetry.Timed(kind), 20)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -247,7 +253,7 @@ func (s *Server) saveTelemetryKinds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	k := store.TelemetryKinds{HTTP: r.PostForm.Has(telemetry.KindHTTP), DB: r.PostForm.Has(telemetry.KindDB),
-		Events: r.PostForm.Has(telemetry.KindEvent)}
+		Events: r.PostForm.Has(telemetry.KindEvent), Crashes: r.PostForm.Has(telemetry.KindCrash)}
 	if err := s.store.SetTelemetryKinds(r.Context(), p.ID, k, s.who(r.Context()).ID); err != nil {
 		s.fail(w, err)
 		return

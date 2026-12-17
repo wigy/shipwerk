@@ -129,7 +129,7 @@ func TestTelemetry(t *testing.T) {
 		t.Errorf("kinds = %+v", k)
 	}
 	p = page("/projects/1/telemetry")
-	if strings.Count(p, "not collected") != 2 || !strings.Contains(p, `name="event" checked`) || strings.Contains(p, `name="http" checked`) {
+	if strings.Count(p, "not collected") != 3 || !strings.Contains(p, `name="event" checked`) || strings.Contains(p, `name="http" checked`) {
 		t.Errorf("after unticking HTTP and queries:\n%s", p)
 	}
 	// The next export's HTTP span is dropped.

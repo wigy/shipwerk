@@ -17,6 +17,7 @@ import (
 	"github.com/wigy/shipwerk/internal/agentkit"
 	"github.com/wigy/shipwerk/internal/checkpoint"
 	"github.com/wigy/shipwerk/internal/store"
+	"github.com/wigy/shipwerk/internal/telemetry"
 )
 
 const AgentKey = "module_to_specs"
@@ -91,6 +92,9 @@ type Input struct {
 	// Telemetry is what the running app reported (telemetry.DB.Brief);
 	// empty: nothing.
 	Telemetry string
+	// Crashes: the project collects crashes, so the code reports every
+	// exception it catches (telemetry.CrashReporting).
+	Crashes bool
 	// OtherSpecs are the specs of other modules and work items that are
 	// still to be built (not rejected, not implemented): the spec writer
 	// builds on them and may name them in depends_on.
@@ -330,6 +334,11 @@ func Prompt(in Input) string {
 			"a route that already fails or got slower and that the work touches. Name the route or query in the spec when you do, " +
 			"and say what should change. Don't write specs only because something here is slow unless the work asks for it; " +
 			"mention it under \"Assumptions\" instead, as left out.\n")
+	}
+	if in.Crashes {
+		b.WriteString("\n" + telemetry.CrashReporting + "\n" +
+			"Specs follow this: a spec whose code catches errors says that it reports them, and when the code has no OpenTelemetry setup yet, " +
+			"the first spec that adds server-side code adds it, with the helper the catch clauses call.\n")
 	}
 	if m := in.QARunner; m != nil {
 		fmt.Fprintf(&b, "\n# QA Runner\n\nThe project's QA server is a QA Runner: it builds and runs each commit of the repository %s as the file qa-runner.yml in its root says, from a Dockerfile. ", m.Repository)

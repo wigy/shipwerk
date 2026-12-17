@@ -127,6 +127,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 	funcs := template.FuncMap{
 		"markdown": srv.renderHTML,
 		"links":    linkURLs,
+		"timed":    telemetry.Timed,
 		"label":    func(status string) string { return strings.ReplaceAll(status, "_", " ") },
 		// dict builds a map for passing several values to a template.
 		"dict": func(kv ...any) map[string]any {

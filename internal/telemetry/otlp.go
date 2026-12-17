@@ -18,10 +18,28 @@ const (
 	KindHTTP  = "http"  // an HTTP request the app served
 	KindDB    = "db"    // a database query the app made
 	KindEvent = "event" // a business event: a log record or span event with a name
+	KindCrash = "crash" // an exception the app caught or didn't: an exception span event or log record
 )
 
 // Kinds lists the kinds in the order pages show them.
-var Kinds = []string{KindHTTP, KindDB, KindEvent}
+var Kinds = []string{KindHTTP, KindDB, KindEvent, KindCrash}
+
+// Timed tells whether a kind's records have durations (rather than being
+// counted, with samples, like events).
+func Timed(kind string) bool { return kind == KindHTTP || kind == KindDB }
+
+// CrashReporting is what the agents that write and review code are told
+// when the project collects crashes.
+const CrashReporting = `# Crash reporting
+
+The project collects crashes: exceptions the app catches are reported to Shipwerk over OpenTelemetry, and people and agents see them by type and place.
+
+- Every catch clause (try/catch, except, rescue, recover, a promise's .catch, an error callback) and every top-level handler for unhandled errors reports the exception before it handles it: on the current span with the SDK's recordException (attributes exception.type, exception.message, exception.stacktrace) and the span's status set to error, or, outside a span, as a log record with those attributes. Add code.function.name when the stack trace doesn't say where it happened. Then the code handles the error as before: reporting never changes behaviour and never throws.
+- Errors returned as values (such as Go's err) count where the code handles or drops them instead of passing them on: report them there, once.
+- Keep personal data and secrets out of the message.
+- The OpenTelemetry SDK is configured by the standard OTEL_* variables deployments set; with none set it exports nothing, so tests and local runs need no collector. When the app has no OpenTelemetry setup yet, add a minimal one (traces and logs over OTLP/HTTP) with one small helper the catch clauses call.
+- Code that runs only in a browser, with no server of the app's own to send to, doesn't report.
+`
 
 // maxDetailLen bounds a sample's detail (e.g. the full SQL statement).
 const maxDetailLen = 4000
@@ -121,7 +139,11 @@ func fromSpan(projectID int64, res resourceInfo, sp *tracepb.Span) []Record {
 		out = append(out, r)
 	}
 	for _, ev := range sp.GetEvents() {
-		if ev.GetName() == "" || ev.GetName() == "exception" {
+		if ev.GetName() == "exception" {
+			out = append(out, crash(projectID, res, attrs(ev.GetAttributes()), unixNano(ev.GetTimeUnixNano()), trace, ""))
+			continue
+		}
+		if ev.GetName() == "" {
 			continue
 		}
 		r := Record{ProjectID: projectID, Env: res.env, Version: res.version, Kind: KindEvent, Name: truncate(ev.GetName(), maxNameLen),
@@ -144,6 +166,14 @@ func FromLogs(projectID int64, d *logspb.LogsData) []Record {
 		for _, sl := range rl.GetScopeLogs() {
 			for _, lr := range sl.GetLogRecords() {
 				a := attrs(lr.GetAttributes())
+				at := lr.GetTimeUnixNano()
+				if at == 0 {
+					at = lr.GetObservedTimeUnixNano()
+				}
+				if a["exception.type"] != "" || a["exception.message"] != "" || lr.GetEventName() == "exception" {
+					out = append(out, crash(projectID, res, a, unixNano(at), hex.EncodeToString(lr.GetTraceId()), value(lr.GetBody())))
+					continue
+				}
 				name := lr.GetEventName()
 				if name == "" {
 					name = a["event.name"]
@@ -152,10 +182,6 @@ func FromLogs(projectID int64, d *logspb.LogsData) []Record {
 					continue
 				}
 				delete(a, "event.name")
-				at := lr.GetTimeUnixNano()
-				if at == 0 {
-					at = lr.GetObservedTimeUnixNano()
-				}
 				out = append(out, Record{ProjectID: projectID, Env: res.env, Version: res.version, Kind: KindEvent,
 					Name: truncate(name, maxNameLen), At: unixNano(at), Attrs: a, Detail: truncate(value(lr.GetBody()), maxDetailLen),
 					Error: lr.GetSeverityNumber() >= logspb.SeverityNumber_SEVERITY_NUMBER_ERROR, TraceID: hex.EncodeToString(lr.GetTraceId())})
@@ -163,6 +189,35 @@ func FromLogs(projectID int64, d *logspb.LogsData) []Record {
 		}
 	}
 	return out
+}
+
+// crash is an exception as a record: named by its type and, when the
+// report says, the function it happened in; its message and stack trace
+// are the detail.
+func crash(projectID int64, res resourceInfo, a map[string]string, at time.Time, trace, body string) Record {
+	name := a["exception.type"]
+	if name == "" {
+		name = "exception"
+	}
+	if fn := first(a, "code.function.name", "code.function"); fn != "" {
+		name += " in " + fn
+	}
+	msg := first(a, "exception.message")
+	if msg == "" {
+		msg = body
+	}
+	detail := strings.TrimSpace(msg + "\n" + a["exception.stacktrace"])
+	kept := map[string]string{}
+	for k, v := range a {
+		if k != "exception.stacktrace" && k != "exception.message" && k != "event.name" {
+			kept[k] = v
+		}
+	}
+	if len(kept) == 0 {
+		kept = nil
+	}
+	return Record{ProjectID: projectID, Env: res.env, Version: res.version, Kind: KindCrash, Name: truncate(name, maxNameLen),
+		At: at, Attrs: kept, Detail: truncate(detail, maxDetailLen), Error: true, TraceID: trace}
 }
 
 func unixNano(n uint64) time.Time {

@@ -11,6 +11,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -75,7 +76,7 @@ func (rc *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		otlpError(w, mt, http.StatusServiceUnavailable, "try again later")
 		return
 	}
-	if !src.keeps(KindHTTP) && !src.keeps(KindDB) && !src.keeps(KindEvent) {
+	if !slices.ContainsFunc(Kinds, src.keeps) {
 		respond(w, mt, "this project keeps no telemetry")
 		return
 	}

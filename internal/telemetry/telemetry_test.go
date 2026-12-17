@@ -358,3 +358,46 @@ func TestCollectorMergesAndPrunes(t *testing.T) {
 		t.Fatalf("samples not pruned: %+v", s)
 	}
 }
+
+// Exceptions, as span events and as log records, are kept as crashes,
+// named by type and function, with message and stack trace as detail.
+func TestCrashes(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, 10, true)
+	at := e.now.UnixNano()
+	logs := fmt.Sprintf(`{"resourceLogs":[{"resource":{"attributes":[{"key":"service.version","value":{"stringValue":"v2.0.0"}}]},
+		"scopeLogs":[{"logRecords":[
+		 {"timeUnixNano":"%d","severityNumber":17,"attributes":[{"key":"exception.type","value":{"stringValue":"TypeError"}},
+		  {"key":"exception.message","value":{"stringValue":"x is undefined"}},{"key":"exception.stacktrace","value":{"stringValue":"at race.js:10"}},
+		  {"key":"code.function.name","value":{"stringValue":"startRace"}}]}]}]}]}`, at)
+	if res := e.post(t, "logs", "application/json", "good", []byte(logs), false); res.StatusCode != 200 {
+		t.Fatalf("logs: %s", res.Status)
+	}
+	traces := fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes":[{"key":"service.version","value":{"stringValue":"v2.0.0"}}]},
+		"scopeSpans":[{"spans":[{"traceId":"0102030405060708090a0b0c0d0e0f10","spanId":"0102030405060708","name":"work","kind":1,
+		 "startTimeUnixNano":"%d","endTimeUnixNano":"%d","events":[{"timeUnixNano":"%d","name":"exception",
+		  "attributes":[{"key":"exception.type","value":{"stringValue":"TypeError"}},{"key":"exception.message","value":{"stringValue":"y"}}]}]}]}]}]}`, at, at+1000, at)
+	if res := e.post(t, "traces", "application/json", "good", []byte(traces), false); res.StatusCode != 200 {
+		t.Fatalf("traces: %s", res.Status)
+	}
+	if err := e.c.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f := Filter{ProjectID: 7, Since: e.now.Add(-time.Hour), Kind: KindCrash}
+	stats, _ := e.db.Stats(ctx, f)
+	if len(stats) != 2 || stats[0].Count != 1 || stats[0].Errors != 1 {
+		t.Fatalf("crashes = %+v", stats)
+	}
+	f.Name = "TypeError in startRace"
+	cr, err := e.db.Samples(ctx, f, false, 10)
+	if err != nil || len(cr) != 1 || cr[0].Detail != "x is undefined\nat race.js:10" || cr[0].Attrs["exception.stacktrace"] != "" {
+		t.Fatalf("samples = %+v, %v", cr, err)
+	}
+	if ev, _ := e.db.Stats(ctx, Filter{ProjectID: 7, Since: e.now.Add(-time.Hour), Kind: KindEvent}); len(ev) != 0 {
+		t.Errorf("exceptions counted as events: %+v", ev)
+	}
+	brief, err := e.db.Brief(ctx, 7, BriefOptions{Since: e.now.Add(-time.Hour)})
+	if err != nil || !strings.Contains(brief, "### Crashes") || !strings.Contains(brief, "`TypeError in startRace`: 1") {
+		t.Errorf("brief: %v\n%s", err, brief)
+	}
+}

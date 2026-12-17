@@ -96,6 +96,11 @@ func (l *Launcher) context(ctx context.Context, projectID int64) (Input, error) 
 		return in, err
 	}
 	in.Telemetry = brief(ctx, l.Telemetry, projectID)
+	kinds, err := st.TelemetryKinds(ctx, projectID)
+	if err != nil {
+		return in, err
+	}
+	in.Crashes = kinds.Crashes
 	if in.QARunner, err = runnerManifest(ctx, st, projectID); err != nil {
 		return in, err
 	}

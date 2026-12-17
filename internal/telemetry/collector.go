@@ -199,7 +199,7 @@ func (c *Collector) add(recs []Record) {
 		if r.Error {
 			ru.errors++
 		}
-		if r.Kind == KindEvent {
+		if !Timed(r.Kind) {
 			if len(ru.events) < maxEvents {
 				ru.events = append(ru.events, r)
 			}

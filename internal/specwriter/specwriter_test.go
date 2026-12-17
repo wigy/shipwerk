@@ -303,3 +303,12 @@ func TestDependsOn(t *testing.T) {
 		t.Fatalf("%+v %v", out, err)
 	}
 }
+
+func TestCrashReportingPrompt(t *testing.T) {
+	if p := Prompt(Input{Crashes: true}); !strings.Contains(p, "# Crash reporting") || !strings.Contains(p, "Every catch clause") {
+		t.Error("prompt lacks crash reporting")
+	}
+	if strings.Contains(Prompt(Input{}), "# Crash reporting") {
+		t.Error("crash reporting without crashes collected")
+	}
+}

@@ -58,7 +58,7 @@ func (d *DB) Brief(ctx context.Context, projectID int64, o BriefOptions) (string
 			return "", err
 		}
 	}
-	if len(stats[KindHTTP])+len(stats[KindDB])+len(stats[KindEvent]) == 0 {
+	if len(stats[KindHTTP])+len(stats[KindDB])+len(stats[KindEvent])+len(stats[KindCrash]) == 0 {
 		return "", nil
 	}
 
@@ -115,6 +115,16 @@ func (d *DB) Brief(ctx context.Context, projectID int64, o BriefOptions) (string
 			return "", err
 		} else if len(lines) > 0 {
 			b.WriteString("\n### Slower in the latest version\n\n" + strings.Join(lines[:min(len(lines), o.Limit)], "\n") + "\n")
+		}
+	}
+
+	if cr := stats[KindCrash]; len(cr) > 0 {
+		b.WriteString("\n### Crashes (exceptions the app reported), by count\n\n")
+		for _, s := range cr[:min(len(cr), o.Limit)] {
+			fmt.Fprintf(&b, "- `%s`: %d\n", cell(s.Name), s.Count)
+		}
+		if len(cr) > o.Limit {
+			fmt.Fprintf(&b, "\n%d more not shown.\n", len(cr)-o.Limit)
 		}
 	}
 

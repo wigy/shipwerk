@@ -50,25 +50,30 @@ func (s *Store) ReplaceTelemetryToken(ctx context.Context, projectID, actorID in
 
 // TelemetryKinds are the kinds of telemetry a project keeps.
 type TelemetryKinds struct {
-	HTTP   bool // HTTP requests the app serves
-	DB     bool // database queries
-	Events bool // business events
+	HTTP    bool // HTTP requests the app serves
+	DB      bool // database queries
+	Events  bool // business events
+	Crashes bool // exceptions the app reports
 }
 
 // Any tells whether the project keeps any telemetry.
-func (k TelemetryKinds) Any() bool { return k.HTTP || k.DB || k.Events }
+func (k TelemetryKinds) Any() bool { return k.HTTP || k.DB || k.Events || k.Crashes }
+
+// Logs tells whether the app should export logs: for business events and
+// crashes.
+func (k TelemetryKinds) Logs() bool { return k.Events || k.Crashes }
 
 // AllTelemetry is what a project keeps until someone chooses.
-var AllTelemetry = TelemetryKinds{HTTP: true, DB: true, Events: true}
+var AllTelemetry = TelemetryKinds{HTTP: true, DB: true, Events: true, Crashes: true}
 
 // TelemetryProject is the project a token belongs to and what it keeps;
 // ErrNotFound for an unknown token.
 func (s *Store) TelemetryProject(ctx context.Context, token string) (int64, TelemetryKinds, error) {
 	var id int64
 	k := AllTelemetry
-	err := s.db.QueryRowContext(ctx, `SELECT t.project_id, COALESCE(k.http, 1), COALESCE(k.db, 1), COALESCE(k.events, 1)
+	err := s.db.QueryRowContext(ctx, `SELECT t.project_id, COALESCE(k.http, 1), COALESCE(k.db, 1), COALESCE(k.events, 1), COALESCE(k.crashes, 1)
 		FROM telemetry_tokens t LEFT JOIN telemetry_settings k ON k.project_id = t.project_id
-		WHERE t.token = ?`, token).Scan(&id, &k.HTTP, &k.DB, &k.Events)
+		WHERE t.token = ?`, token).Scan(&id, &k.HTTP, &k.DB, &k.Events, &k.Crashes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, k, ErrNotFound
 	}
@@ -78,8 +83,8 @@ func (s *Store) TelemetryProject(ctx context.Context, token string) (int64, Tele
 // TelemetryKinds returns what the project keeps.
 func (s *Store) TelemetryKinds(ctx context.Context, projectID int64) (TelemetryKinds, error) {
 	k := AllTelemetry
-	err := s.db.QueryRowContext(ctx, `SELECT http, db, events FROM telemetry_settings WHERE project_id = ?`, projectID).
-		Scan(&k.HTTP, &k.DB, &k.Events)
+	err := s.db.QueryRowContext(ctx, `SELECT http, db, events, crashes FROM telemetry_settings WHERE project_id = ?`, projectID).
+		Scan(&k.HTTP, &k.DB, &k.Events, &k.Crashes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AllTelemetry, nil
 	}
@@ -88,10 +93,10 @@ func (s *Store) TelemetryKinds(ctx context.Context, projectID int64) (TelemetryK
 
 // SetTelemetryKinds chooses what the project keeps.
 func (s *Store) SetTelemetryKinds(ctx context.Context, projectID int64, k TelemetryKinds, actorID int64) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO telemetry_settings (project_id, http, db, events, updated_by) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (project_id) DO UPDATE SET http = excluded.http, db = excluded.db, events = excluded.events,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO telemetry_settings (project_id, http, db, events, crashes, updated_by) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (project_id) DO UPDATE SET http = excluded.http, db = excluded.db, events = excluded.events, crashes = excluded.crashes,
 		updated_by = excluded.updated_by, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
-		projectID, k.HTTP, k.DB, k.Events, actorID)
+		projectID, k.HTTP, k.DB, k.Events, k.Crashes, actorID)
 	return err
 }
 

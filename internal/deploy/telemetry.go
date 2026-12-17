@@ -53,7 +53,7 @@ func (d *Deployer) telemetryEnv(ctx context.Context, t store.DeployTarget, ver s
 		return nil, "", err
 	}
 	env = TelemetryEnv(base, token, t.RepoName, t.Env, ver)
-	if !kinds.Events {
+	if !kinds.Logs() {
 		env = append(env, "OTEL_LOGS_EXPORTER=none")
 	}
 	return env, "", nil

@@ -7,13 +7,13 @@
 <h2>By version</h2>
 {{if .Versions}}
 <table class="counts telemetry">
-  <thead><tr><th>Version</th><th>Seen</th><th class="num">Count</th>{{if ne $kind "event"}}<th class="num">Errors</th><th class="num">Avg</th><th class="num">p50</th><th class="num">p95</th><th class="num">p99</th><th class="num">Max</th>{{end}}</tr></thead>
+  <thead><tr><th>Version</th><th>Seen</th><th class="num">Count</th>{{if timed $kind}}<th class="num">Errors</th><th class="num">Avg</th><th class="num">p50</th><th class="num">p95</th><th class="num">p99</th><th class="num">Max</th>{{end}}</tr></thead>
   <tbody>
   {{range .Versions}}
   <tr><td>{{if .Version}}<code>{{.Version}}</code>{{else}}<span class="muted">unnamed</span>{{end}}</td>
     <td class="small muted">{{.First.Format "01-02 15:04"}} – {{.Last.Format "01-02 15:04"}}</td>
     <td class="num">{{.Count}}</td>
-    {{if ne $kind "event"}}
+    {{if timed $kind}}
     <td class="num{{if .Errors}} err{{end}}">{{if .Errors}}{{.Errors}} <span class="small">({{pct .ErrorRate}})</span>{{else}}–{{end}}</td>
     <td class="num">{{ms .AvgMS}}</td><td class="num">{{ms (.Percentile 0.5)}}</td><td class="num"><strong>{{ms .P95MS}}</strong></td>
     <td class="num">{{ms (.Percentile 0.99)}}</td><td class="num">{{ms .MaxMS}}</td>
@@ -24,12 +24,12 @@
 <p class="muted small">Percentiles are estimated from a histogram per minute.</p>
 {{else}}<p class="muted">Nothing reported in this period.</p>{{end}}
 
-<h2>{{if eq $kind "event"}}Latest{{else}}Slowest and failed{{end}}{{with $q.Version}} in {{.}}{{end}}</h2>
-<p class="muted small">{{if eq $kind "event"}}Up to 20 events of each name are kept per minute.{{else}}The slowest record and the first error of each minute are kept.{{end}}</p>
+<h2>{{if not (timed $kind)}}Latest{{else}}Slowest and failed{{end}}{{with $q.Version}} in {{.}}{{end}}</h2>
+<p class="muted small">{{if not (timed $kind)}}Up to 20 of each name are kept per minute.{{else}}The slowest record and the first error of each minute are kept.{{end}}</p>
 {{if .Samples}}
 <ul class="list">
   {{range .Samples}}
-  <li>{{if ne $kind "event"}}<strong>{{ms .DurationMS}}</strong> {{end}}{{if .Error}}<span class="pill pill-failed">error</span> {{end}}
+  <li>{{if timed $kind}}<strong>{{ms .DurationMS}}</strong> {{end}}{{if .Error}}<span class="pill pill-failed">error</span> {{end}}
     <span class="muted small">{{.At.Format "2006-01-02 15:04:05"}} · {{if .Version}}{{.Version}}{{else}}unnamed{{end}}{{with .Env}} · {{.}}{{end}}{{with .TraceID}} · trace <code>{{.}}</code>{{end}}</span>
     {{if .Detail}}{{if eq $kind "db"}}<pre class="log small">{{.Detail}}</pre>{{else}}<div class="small">{{.Detail}}</div>{{end}}{{end}}
     {{if .Attrs}}<div class="small mono">{{range $k, $v := .Attrs}}{{$k}}={{$v}} {{end}}</div>{{end}}
