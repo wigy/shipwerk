@@ -2,7 +2,15 @@
 {{- if eq .Checkout "cloning"}}<span class="muted small">Cloning the repository…</span>
 {{- else if eq .Checkout "ok"}}<span class="ok small">✓ Cloned</span>
 {{- else}}
-{{- if eq .Checkout "failed"}}<p class="err small">Cloning failed: {{.CheckoutError}}</p>{{else}}<span class="muted small">Not cloned yet. Shipwerk clones it when it first needs the code.</span>{{end}}
+{{- if .CreateFailed}}<p class="err small">{{.CheckoutError}}</p>
+{{- else if eq .Checkout "failed"}}<p class="err small">Cloning failed: {{.CheckoutError}}</p>{{else}}<span class="muted small">Not cloned yet. Shipwerk clones it when it first needs the code.</span>{{end}}
 <form method="post" action="/projects/{{.ProjectID}}/repositories/{{.ID}}/checkout"><button type="submit" class="secondary">{{if eq .Checkout "failed"}}Try again{{else}}Clone now{{end}}</button></form>
+{{- if .CanCreate}}
+<form method="post" action="/projects/{{.ProjectID}}/repositories/{{.ID}}/create" class="actions">
+<span class="small">The repository doesn't exist on GitHub. Create it:</span>
+<button type="submit" name="visibility" value="private" class="secondary">Create private repository</button>
+<button type="submit" name="visibility" value="public" class="secondary">Create public repository</button>
+</form>
+{{- end}}
 {{- end}}
 {{end}}

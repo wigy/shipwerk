@@ -2,11 +2,15 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
+	"github.com/wigy/shipwerk/internal/checkout"
+	"github.com/wigy/shipwerk/internal/github"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -69,14 +73,78 @@ func (s *Server) renderProjectSettingsWith(w http.ResponseWriter, r *http.Reques
 type repoView struct {
 	store.Repository
 	Checkout string // checkout.OK, Cloning, Failed or Missing
+	// CanCreate: the clone found no repository on GitHub (or creating it
+	// failed), and a person may create it.
+	CanCreate bool
+	// CreateFailed: CheckoutError is why creating the repository failed.
+	CreateFailed bool
 }
 
 func (s *Server) repoViews(repos []store.Repository) []repoView {
 	views := make([]repoView, len(repos))
 	for i, r := range repos {
-		views[i] = repoView{Repository: r, Checkout: s.checkouts.State(r)}
+		v := repoView{Repository: r, Checkout: s.checkouts.State(r)}
+		if _, onGitHub := github.ParseRepo(r.URL); onGitHub && s.opts.Repos != nil && v.Checkout == checkout.Failed {
+			e := strings.ToLower(r.CheckoutError)
+			v.CreateFailed = strings.HasPrefix(r.CheckoutError, createFailed)
+			v.CanCreate = v.CreateFailed || strings.Contains(e, "not found")
+		}
+		views[i] = v
 	}
 	return views
+}
+
+// RepoCreator creates repositories on GitHub (github.CLI).
+type RepoCreator interface {
+	CreateRepo(ctx context.Context, r github.Repo, private bool) error
+}
+
+// createFailed starts the checkout error recorded when creating the
+// repository failed, so the card still offers to create it.
+const createFailed = "Creating the repository on GitHub failed: "
+
+// createRepository creates a repository the clone didn't find, private or
+// public as the person chose, and clones it.
+func (s *Server) createRepository(w http.ResponseWriter, r *http.Request) {
+	p, repo, ok := s.loadRepository(w, r)
+	if !ok {
+		return
+	}
+	gr, onGitHub := github.ParseRepo(repo.URL)
+	if s.opts.Repos == nil || !onGitHub {
+		http.Error(w, "Only repositories on github.com can be created here.", http.StatusUnprocessableEntity)
+		return
+	}
+	var private bool
+	switch r.PostFormValue("visibility") {
+	case "private":
+		private = true
+	case "public":
+	default:
+		http.Error(w, "Choose private or public.", http.StatusBadRequest)
+		return
+	}
+	ctx := r.Context()
+	if err := s.opts.Repos.CreateRepo(ctx, gr, private); err != nil {
+		if serr := s.store.SetCheckout(ctx, repo.ID, repo.LocalPath, createFailed+github.Redact(err.Error())); serr != nil {
+			s.fail(w, serr)
+			return
+		}
+	} else {
+		s.checkouts.Start(p.ID, repo.ID)
+	}
+	s.backToRepositories(w, r, p)
+}
+
+// backToRepositories returns to the page the repository's card was on: the
+// wizard's repository step or the project settings.
+func (s *Server) backToRepositories(w http.ResponseWriter, r *http.Request, p store.Project) {
+	setup := setupURL(p.ID, "repository")
+	if ref, err := url.Parse(r.Referer()); fromSetup(r) || (err == nil && ref.Path == setup) {
+		http.Redirect(w, r, setup, http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, projectSettingsURL(p.ID)+"#repositories", http.StatusSeeOther)
 }
 
 // repositoryCheckout is the live part of a repository's card: how its
@@ -102,11 +170,7 @@ func (s *Server) cloneRepository(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.checkouts.Start(p.ID, repo.ID)
-	if fromSetup(r) {
-		http.Redirect(w, r, setupURL(p.ID, "repository"), http.StatusSeeOther)
-		return
-	}
-	http.Redirect(w, r, projectSettingsURL(p.ID)+"#repositories", http.StatusSeeOther)
+	s.backToRepositories(w, r, p)
 }
 
 func repoFromForm(r *http.Request) store.Repository {

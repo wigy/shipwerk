@@ -1,6 +1,9 @@
 package web
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os/exec"
@@ -10,6 +13,7 @@ import (
 	"time"
 
 	"github.com/wigy/shipwerk/internal/checkout"
+	"github.com/wigy/shipwerk/internal/github"
 )
 
 // Adding a repository clones it; a failure shows on its card with a button
@@ -61,5 +65,73 @@ func TestRepositoryCheckout(t *testing.T) {
 	await("✓ Cloned")
 	if r, _ := e.st.Repository(t.Context(), 1, 2); r.LocalPath != filepath.Join(tmp, "repos", "p1-app") {
 		t.Errorf("cloned to %s", r.LocalPath)
+	}
+}
+
+type fakeCreator struct {
+	made   []string
+	refuse error
+}
+
+func (f *fakeCreator) CreateRepo(ctx context.Context, r github.Repo, private bool) error {
+	if f.refuse != nil {
+		return f.refuse
+	}
+	f.made = append(f.made, fmt.Sprintf("%s private=%v", r, private))
+	return nil
+}
+
+// A GitHub repository the clone didn't find can be created, private or
+// public as the person chooses; a failure shows on the card.
+func TestCreateRepository(t *testing.T) {
+	gh := &fakeCreator{}
+	e := newEnv(t, Options{Repos: gh})
+	ctx := t.Context()
+	const status, create = "/projects/1/repositories/1/checkout", "/projects/1/repositories/1/create"
+	if p := get(t, e.ts.URL+status); strings.Contains(p, "Create private") {
+		t.Errorf("offered before a clone failed: %s", p)
+	}
+	e.st.SetCheckout(ctx, 1, "", "git clone: exit status 128: remote: Repository not found.\nfatal: repository 'https://github.com/wigy/shipwerk/' not found")
+	for _, page := range []string{status, "/projects/1/settings", "/projects/1/setup/repository"} {
+		if p := get(t, e.ts.URL+page); !strings.Contains(p, "Create private repository") || !strings.Contains(p, "Create public repository") {
+			t.Errorf("%s doesn't offer creating", page)
+		}
+	}
+	if res, _ := e.post(t, create, nil); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("no visibility: %d", res.StatusCode)
+	}
+	if res, _ := e.post(t, create, url.Values{"visibility": {"public"}}); res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/projects/1/settings#repositories" {
+		t.Errorf("create: %d %s", res.StatusCode, res.Header.Get("Location"))
+	}
+	if res, _ := e.post(t, create, url.Values{"visibility": {"private"}, "back": {"setup"}}); res.Header.Get("Location") != "/projects/1/setup/repository" {
+		t.Errorf("from the wizard back to %s", res.Header.Get("Location"))
+	}
+	if got := strings.Join(gh.made, "; "); got != "wigy/shipwerk private=false; wigy/shipwerk private=true" {
+		t.Errorf("created %s", got)
+	}
+
+	gh.refuse = errors.New("GitHub API: name already exists on this account (HTTP 422)")
+	e.post(t, create, url.Values{"visibility": {"private"}})
+	if p := get(t, e.ts.URL+status); !strings.Contains(p, "Creating the repository on GitHub failed: GitHub API: name already exists") ||
+		strings.Contains(p, "Cloning failed") || !strings.Contains(p, "Create private repository") {
+		t.Errorf("failure: %s", p)
+	}
+
+	// Other failures and other hosts offer nothing.
+	e.st.SetCheckout(ctx, 1, "", "git clone: Permission denied (publickey)")
+	if p := get(t, e.ts.URL+status); strings.Contains(p, "Create private") {
+		t.Errorf("offered for another failure: %s", p)
+	}
+	e.st.SetCheckout(ctx, 1, "", "fatal: repository not found")
+	r, _ := e.st.Repository(ctx, 1, 1)
+	r.URL = "https://gitlab.com/wigy/shipwerk"
+	if err := e.st.UpdateRepository(ctx, r, e.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if p := get(t, e.ts.URL+status); strings.Contains(p, "Create private") {
+		t.Errorf("offered off GitHub: %s", p)
+	}
+	if res, _ := e.post(t, create, url.Values{"visibility": {"private"}}); res.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("created off GitHub: %d", res.StatusCode)
 	}
 }

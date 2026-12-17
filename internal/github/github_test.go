@@ -205,3 +205,37 @@ func TestFailedJobLogs(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateRepo(t *testing.T) {
+	for _, tc := range []struct {
+		owner, path string
+		private     bool
+	}{
+		{"Me", "user/repos", true},
+		{"acme", "orgs/acme/repos", false},
+	} {
+		dir := t.TempDir()
+		script := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"" + dir + "/args\"\n" +
+			"case \"$5\" in\n" +
+			"user) printf 'HTTP/2.0 200 OK\\r\\n\\r\\n{\"login\":\"me\"}' ;;\n" +
+			"*) cat > \"" + dir + "/stdin\"; printf 'HTTP/2.0 201 Created\\r\\n\\r\\n{}' ;;\n" +
+			"esac\n"
+		bin := filepath.Join(dir, "gh")
+		if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := (CLI{Bin: bin}).CreateRepo(context.Background(), Repo{tc.owner, "app"}, tc.private); err != nil {
+			t.Fatal(err)
+		}
+		if args := read(t, filepath.Join(dir, "args")); !strings.Contains(args, "POST\n"+tc.path+"\n") {
+			t.Errorf("%s: args:\n%s", tc.owner, args)
+		}
+		want := `{"name":"app","private":false}`
+		if tc.private {
+			want = `{"name":"app","private":true}`
+		}
+		if in := read(t, filepath.Join(dir, "stdin")); in != want {
+			t.Errorf("%s: stdin %s", tc.owner, in)
+		}
+	}
+}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/deploy"
+	"github.com/wigy/shipwerk/internal/github"
 	"github.com/wigy/shipwerk/internal/instrument"
 	"github.com/wigy/shipwerk/internal/llm/localdev"
 	"github.com/wigy/shipwerk/internal/orchestrator"
@@ -124,6 +125,7 @@ func main() {
 		Orchestrator:    orch,
 		Runs:            runs,
 		Checkouts:       checkouts,
+		Repos:           github.CLI{},
 		Work:            work,
 		Deployer:        deployer,
 		Releaser:        releaser,

@@ -500,3 +500,25 @@ func (c CLI) CanWrite(ctx context.Context, r Repo, login string) (bool, error) {
 	}
 	return resp.Permission == "admin" || resp.Permission == "write", nil
 }
+
+// CreateRepo creates an empty repository, private or public: under the
+// signed-in user's account when the owner is that user, else in the owner
+// organization.
+func (c CLI) CreateRepo(ctx context.Context, r Repo, private bool) error {
+	b, err := c.api(ctx, "GET", "user", nil)
+	if err != nil {
+		return err
+	}
+	var me struct {
+		Login string `json:"login"`
+	}
+	if err := json.Unmarshal(b, &me); err != nil {
+		return err
+	}
+	path := "orgs/" + url.PathEscape(r.Owner) + "/repos"
+	if strings.EqualFold(me.Login, r.Owner) {
+		path = "user/repos"
+	}
+	_, err = c.api(ctx, "POST", path, map[string]any{"name": r.Name, "private": private})
+	return err
+}

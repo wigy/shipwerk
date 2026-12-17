@@ -57,6 +57,9 @@ type Options struct {
 	// Checkouts clones the projects' repositories; nil means this server
 	// doesn't.
 	Checkouts *checkout.Checkouts
+	// Repos creates GitHub repositories that a clone didn't find; nil
+	// offers no creating.
+	Repos RepoCreator
 	// Runs starts and stops agent runs; New makes one if nil.
 	Runs *runctl.Controller
 	// Work carries work items through their workflows; nil disables them.
@@ -201,6 +204,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /projects/{id}/repositories/{repo}/delete", s.deleteRepository)
 	mux.HandleFunc("GET /projects/{id}/repositories/{repo}/checkout", s.repositoryCheckout)
 	mux.HandleFunc("POST /projects/{id}/repositories/{repo}/checkout", s.cloneRepository)
+	mux.HandleFunc("POST /projects/{id}/repositories/{repo}/create", s.createRepository)
 	mux.HandleFunc("POST /projects/{id}/deploy/{env}", s.saveDeployTarget)
 	mux.HandleFunc("POST /projects/{id}/deploy/{env}/run", s.deployNow)
 	mux.HandleFunc("GET /projects/{id}/deployments/{dep}", s.deploymentPage)
