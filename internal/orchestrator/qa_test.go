@@ -256,7 +256,7 @@ func TestQAMergesTheDefaultBranchFirst(t *testing.T) {
 	q.fail = true
 	id := e.toQA(t, "store")
 	j := e.job(t, id)
-	if j.Status != store.JobWaiting || !strings.Contains(j.Reason, "failed: build failed") || q.deploys != 1 {
+	if j.Status != store.JobWaiting || !strings.Contains(j.Reason, "failed: build failed") || j.Asks || q.deploys != 1 {
 		t.Fatalf("%s %q deploys %d", j.Status, j.Reason, q.deploys)
 	}
 	old := j.HeadCommit
@@ -271,7 +271,7 @@ func TestQAMergesTheDefaultBranchFirst(t *testing.T) {
 	}
 	e.passCI(t, id)
 	j = e.settle(t, id, time.Minute)
-	if j.Stage != store.StageQA || j.Status != store.JobWaiting || !strings.Contains(j.Reason, "accept it or decline it") || q.deploys != 2 {
+	if j.Stage != store.StageQA || j.Status != store.JobWaiting || !strings.Contains(j.Reason, "accept it or decline it") || !j.Asks || q.deploys != 2 {
 		t.Fatalf("%s %s %q deploys %d\n%s", j.Stage, j.Status, j.Reason, q.deploys, e.events(id))
 	}
 	dep, _ := e.st.Deployment(ctx, 1, j.QADeployment)

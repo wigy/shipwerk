@@ -77,19 +77,22 @@ func (e *ModuleBusyError) As(target any) bool {
 // Job is a coding agent implementing one spec, carried through review, a
 // pull request, CI and merge.
 type Job struct {
-	ID                 int64
-	ProjectID          int64
-	SpecID             int64
-	SpecTitle          string // snapshot taken when the job was created
-	SpecBody           string
-	SpecTest           string // the spec's manual testing section, also a snapshot
-	ModuleKey          string
-	RepositoryID       int64
-	RepoName           string
-	RunID              int64
-	Status             string
-	Stage              string
-	Reason             string
+	ID           int64
+	ProjectID    int64
+	SpecID       int64
+	SpecTitle    string // snapshot taken when the job was created
+	SpecBody     string
+	SpecTest     string // the spec's manual testing section, also a snapshot
+	ModuleKey    string
+	RepositoryID int64
+	RepoName     string
+	RunID        int64
+	Status       string
+	Stage        string
+	Reason       string
+	// Asks: the job waits for a person's planned step (confirm, review,
+	// deploy, test), not for one to fix a problem.
+	Asks               bool
 	NextCheckAt        string
 	Attempts           int
 	Branch             string
@@ -165,7 +168,7 @@ func (j Job) CanRetry() bool {
 }
 
 const jobColumns = `j.id, j.project_id, j.spec_id, j.spec_title, j.spec_body, j.spec_test, j.module_key, COALESCE(j.repository_id, 0),
-	COALESCE(r.name, ''), COALESCE(j.run_id, 0), j.status, j.stage, j.reason, COALESCE(j.next_check_at, ''), j.attempts,
+	COALESCE(r.name, ''), COALESCE(j.run_id, 0), j.status, j.stage, j.reason, j.asks, COALESCE(j.next_check_at, ''), j.attempts,
 	j.branch, j.worktree, j.base_commit, j.head_commit, j.commits, j.diffstat, j.summary, j.log, j.error, j.cost_usd,
 	j.review_rounds, j.reviewed_head, j.publish_confirmed, j.pr_number, j.pr_url, j.pr_state,
 	j.ci_head, j.ci_status, j.ci_details, COALESCE(j.ci_since, ''), j.fix_attempts, j.fix_limit, j.conflict_rounds,
@@ -186,7 +189,7 @@ func (s *Store) queryJobs(ctx context.Context, where string, args ...any) ([]Job
 	for rows.Next() {
 		var j Job
 		if err := rows.Scan(&j.ID, &j.ProjectID, &j.SpecID, &j.SpecTitle, &j.SpecBody, &j.SpecTest, &j.ModuleKey, &j.RepositoryID,
-			&j.RepoName, &j.RunID, &j.Status, &j.Stage, &j.Reason, &j.NextCheckAt, &j.Attempts,
+			&j.RepoName, &j.RunID, &j.Status, &j.Stage, &j.Reason, &j.Asks, &j.NextCheckAt, &j.Attempts,
 			&j.Branch, &j.Worktree, &j.BaseCommit, &j.HeadCommit, &j.Commits, &j.Diffstat, &j.Summary, &j.Log, &j.Error, &j.CostUSD,
 			&j.ReviewRounds, &j.ReviewedHead, &j.PublishConfirmed, &j.PRNumber, &j.PRURL, &j.PRState,
 			&j.CIHead, &j.CIStatus, &j.CIDetails, &j.CISince, &j.FixAttempts, &j.FixLimit, &j.ConflictRounds,
@@ -325,7 +328,7 @@ type StepEnd struct {
 	Stage   string    // the stage to continue in
 	Next    time.Time // for JobQueued: when to check again (zero: now)
 	Reason  string    // shown on the job: why it waits or fails, or what it waits for
-	Kind    string    // event kind, e.g. advance, back, later, wait, fail, done
+	Kind    string    // event kind, e.g. advance, back, later, wait, ask (a person's planned step), fail, done
 	Message string    // event message; empty records no event
 	// Attempts is the stage's new count of transient failures.
 	Attempts int
@@ -362,9 +365,9 @@ func (s *Store) EndStep(ctx context.Context, id, actorID int64, e StepEnd) (bool
 	if e.Status == JobFailed {
 		errText = e.Reason
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE jobs SET status = ?, stage = ?, reason = ?, next_check_at = ?, attempts = ?,
+	res, err := tx.ExecContext(ctx, `UPDATE jobs SET status = ?, stage = ?, reason = ?, asks = ?, next_check_at = ?, attempts = ?,
 		error = ?, finished_at = CASE WHEN ? IN ('done', 'failed') THEN `+isoNow+` ELSE NULL END
-		WHERE id = ? AND status = 'running'`, e.Status, e.Stage, e.Reason, next, e.Attempts, errText, e.Status, id)
+		WHERE id = ? AND status = 'running'`, e.Status, e.Stage, e.Reason, e.Kind == "ask", next, e.Attempts, errText, e.Status, id)
 	if err != nil {
 		return false, err
 	}

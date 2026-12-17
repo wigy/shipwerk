@@ -358,7 +358,7 @@ func (o *Orchestrator) review(ctx context.Context, s *step) outcome {
 		}
 		return advance(j, "No review: the review checkpoint is set to no review.")
 	case checkpoint.ReviewHuman:
-		return wait(j, "Waiting for a person to review "+short(j.HeadCommit)+": read the changes below, then accept them or send the work back with a note.")
+		return ask(j, "Waiting for a person to review "+short(j.HeadCommit)+": read the changes below, then accept them or send the work back with a note.")
 	}
 	if err := s.worktree(ctx); err != nil {
 		return fail(s.j, err.Error())
@@ -462,7 +462,7 @@ func (o *Orchestrator) applyReview(ctx context.Context, s *step, r store.JobRevi
 	}
 	if j.ReviewRounds >= reviewer.ReviewRounds {
 		if reviewer.ReviewRounds == 0 {
-			return wait(j, "The review agent "+verdict+". Read the review, then accept the change or send it back.")
+			return ask(j, "The review agent "+verdict+". Read the review, then accept the change or send it back.")
 		}
 		return wait(j, fmt.Sprintf("The review agent requested changes again after %d rounds. Accept the change despite the findings, or send it back once more.", j.ReviewRounds))
 	}

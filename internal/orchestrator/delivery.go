@@ -50,7 +50,7 @@ func (o *Orchestrator) publish(ctx context.Context, s *step) outcome {
 			return fail(j, err.Error())
 		}
 		if !cp.IsAuto() {
-			return wait(j, "Ready to push "+j.Branch+" and open a pull request. Confirm to go ahead.")
+			return ask(j, "Ready to push "+j.Branch+" and open a pull request. Confirm to go ahead.")
 		}
 	}
 	s.logf("Pushing %s to origin", j.Branch)
@@ -316,7 +316,7 @@ func (o *Orchestrator) merge(ctx context.Context, s *step) outcome {
 		return fail(j, err.Error())
 	}
 	if !cp.IsAuto() && j.MergeConfirmedHead != j.HeadCommit {
-		return wait(j, fmt.Sprintf("Ready to merge pull request #%d: reviewed, and CI %s. Confirm to merge.", pr.Number, j.CIStatus))
+		return ask(j, fmt.Sprintf("Ready to merge pull request #%d: reviewed, and CI %s. Confirm to merge.", pr.Number, j.CIStatus))
 	}
 	if pr.Mergeable == nil {
 		if j.Attempts+1 >= MaxTransient {

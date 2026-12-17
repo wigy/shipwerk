@@ -79,7 +79,7 @@ func (o *Orchestrator) qa(ctx context.Context, s *step) outcome {
 		return wait(j, "The test deployment runs no more: "+dep.Ended+". Deploy it again to test it, or continue without testing.")
 	}
 	if cp.Mode == checkpoint.TestHuman {
-		return wait(j, fmt.Sprintf("Deployed %s to %s%s. Test it by the spec's testing steps, then accept it or decline it with a comment.",
+		return ask(j, fmt.Sprintf("Deployed %s to %s%s. Test it by the spec's testing steps, then accept it or decline it with a comment.",
 			short(j.HeadCommit), target.Label(), at(dep.URL)))
 	}
 	return s.agentTest(ctx, dep)
@@ -126,7 +126,7 @@ func (s *step) deployForTest(ctx context.Context, target store.DeployTarget) out
 			auto = cp.IsAuto()
 		}
 		if !auto {
-			return wait(j, fmt.Sprintf("Ready for testing: deploy %s to %s, then test it.", short(j.HeadCommit), target.Label()))
+			return ask(j, fmt.Sprintf("Ready for testing: deploy %s to %s, then test it.", short(j.HeadCommit), target.Label()))
 		}
 		holder, err := s.o.store.QAHolder(ctx, j.ProjectID, target.Env)
 		if err != nil {

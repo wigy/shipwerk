@@ -8,7 +8,7 @@
   --green:#067647; --green-bg:#ecfdf3; --green-line:#abefc6;
   --amber:#b54708; --amber-bg:#fffaeb; --amber-line:#fedf89;
   --red:#b42318; --red-bg:#fef3f2; --red-line:#fecdca;
-  --blue:#175cd3; --blue-bg:#eff8ff;
+  --blue:#175cd3; --blue-bg:#eff8ff; --blue-line:#b2ddff;
   --violet:#6941c6; --violet-bg:#f4f3ff;
   --gray-bg:#f2f4f7;
   --radius:10px; --radius-sm:7px;
@@ -97,6 +97,8 @@ main { padding:1.75rem 2rem 3rem; min-width:0; }
 .empty, .working { background:var(--surface); border:1px dashed var(--line-2); border-radius:var(--radius); padding:2rem; text-align:center; }
 .working { border-color:var(--accent); color:var(--accent); background:var(--accent-soft); }
 .warn { background:var(--amber-bg); color:var(--amber); border:1px solid var(--amber-line); padding:.55rem .8rem; border-radius:var(--radius-sm); }
+/* A person's planned step (confirm, review, deploy, test): a request, not a warning. */
+.ask { background:var(--blue-bg); color:var(--fg); border:1px solid var(--blue-line); padding:.55rem .8rem; border-radius:var(--radius-sm); }
 p.err[role=alert], .test.err { background:var(--red-bg); border:1px solid var(--red-line); padding:.55rem .8rem; border-radius:var(--radius-sm); }
 
 /* Lists */

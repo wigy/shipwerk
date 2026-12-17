@@ -255,6 +255,14 @@ func wait(j store.Job, reason string) outcome {
 	return outcome{status: store.JobWaiting, stage: j.Stage, reason: reason, kind: "wait", message: reason}
 }
 
+// ask waits for a person's planned step (confirm, review, deploy, test),
+// not for one to fix a problem: pages show it as a request, not a warning.
+func ask(j store.Job, reason string) outcome {
+	o := wait(j, reason)
+	o.kind = "ask"
+	return o
+}
+
 func fail(j store.Job, reason string) outcome {
 	return outcome{status: store.JobFailed, stage: j.Stage, reason: reason, kind: "fail", message: reason}
 }
