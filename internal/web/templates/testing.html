@@ -5,7 +5,7 @@
   <h1>Testing</h1>
   <p class="lead">{{if .Testing.Tests}}After CI passes, each change is deployed to the test server and tested by its spec's testing steps before it merges.{{else}}Changes merge after CI passes, without being deployed or tested here.{{end}}
     Testing is <a href="/projects/{{$id}}/settings#cp-manual_testing"><strong>{{.Testing.ModeLabel}}</strong></a>{{if and .Testing.Tests .Testing.HasTarget}}, on
-    the <a href="/projects/{{$id}}/settings#deploy-{{.Testing.Target.Env}}">{{.Testing.Target.Label}}</a> server{{with .Testing.URL}} at <a href="{{.}}">{{.}}</a>{{end}}{{end}}.</p>
+    the <a href="/projects/{{$id}}/settings#deploy-{{.Testing.Target.Env}}">{{.Testing.Target.Label}}</a> server{{with .Testing.URL}} at <a href="{{.}}" target="_blank" rel="noopener">{{.}}</a>{{end}}{{end}}.</p>
 </div>
 {{if eq .Done "accepted"}}<p class="ok" role="status">Accepted: the change goes on to merge.</p>
 {{else if eq .Done "declined"}}<p class="ok" role="status">Declined: the change went back to the coding agent with your comment.</p>

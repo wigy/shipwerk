@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,6 +126,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 	srv.imports = &importer.Launcher{Store: s, Runs: opts.Runs, Runner: runner, Timeout: importTimeout, Checkouts: opts.Checkouts}
 	funcs := template.FuncMap{
 		"markdown": srv.renderHTML,
+		"links":    linkURLs,
 		"label":    func(status string) string { return strings.ReplaceAll(status, "_", " ") },
 		// dict builds a map for passing several values to a template.
 		"dict": func(kv ...any) map[string]any {
@@ -570,4 +572,23 @@ func num(v any) float64 {
 		return n
 	}
 	panic(fmt.Sprintf("num: unsupported %T", v))
+}
+
+// webURL finds http(s) addresses in plain text; a trailing full stop,
+// comma or bracket ends the sentence, not the address.
+var webURL = regexp.MustCompile(`https?://[^\s<>"']+[^\s<>"'.,;:!?)\]]`)
+
+// linkURLs escapes text and makes its web addresses links that open in a
+// new window (deployed servers, pull requests).
+func linkURLs(text string) template.HTML {
+	var b strings.Builder
+	last := 0
+	for _, m := range webURL.FindAllStringIndex(text, -1) {
+		b.WriteString(template.HTMLEscapeString(text[last:m[0]]))
+		u := template.HTMLEscapeString(text[m[0]:m[1]])
+		b.WriteString(`<a href="` + u + `" target="_blank" rel="noopener">` + u + `</a>`)
+		last = m[1]
+	}
+	b.WriteString(template.HTMLEscapeString(text[last:]))
+	return template.HTML(b.String())
 }
