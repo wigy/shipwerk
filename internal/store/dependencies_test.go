@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -117,5 +118,40 @@ func TestWaitsFor(t *testing.T) {
 	must(t, writeSpecs(t, s, "audio", Spec{Title: "Echo", BodyMD: "x", DependsOn: []int64{byTitle("Hooks").ID}}))
 	if why, _ := s.WaitsFor(ctx, byTitle("Hooks")); why != "" {
 		t.Errorf("hooks, needed by echo, waits: %q", why)
+	}
+}
+
+// With Jobs at a time reached, nothing more starts on its own.
+func TestMaxJobs(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if n, err := s.MaxJobs(ctx, 1); err != nil || n != 1 {
+		t.Fatalf("default %d %v", n, err)
+	}
+	must(t, writeSpecs(t, s, "a", Spec{Title: "A1", BodyMD: "x"}))
+	must(t, writeSpecs(t, s, "b", Spec{Title: "B1", BodyMD: "x"}))
+	all, _ := s.Specs(ctx, 1)
+	for _, sp := range all {
+		must(t, s.DecideSpec(ctx, 1, sp.ID, SpecApprove, "", 0, 1))
+	}
+	a1, b1 := all[0], all[1]
+	if a1.Title != "A1" {
+		a1, b1 = b1, a1
+	}
+	if why, _ := s.WaitsFor(ctx, b1); why != "" {
+		t.Fatalf("nothing active, yet: %q", why)
+	}
+	job, err := s.CreateJob(ctx, 1, a1.ID, 1, 1)
+	must(t, err)
+	if why, _ := s.WaitsFor(ctx, b1); !strings.Contains(why, "one spec at a time") || !strings.Contains(why, fmt.Sprintf("job %d", job)) {
+		t.Errorf("with one active: %q", why)
+	}
+	must(t, s.SetMaxJobs(ctx, 1, 2))
+	if why, _ := s.WaitsFor(ctx, b1); why != "" {
+		t.Errorf("with room for two: %q", why)
+	}
+	must(t, s.SetMaxJobs(ctx, 1, 0))
+	if err := s.SetMaxJobs(ctx, 1, MaxJobsLimit+1); err == nil {
+		t.Error("too many accepted")
 	}
 }

@@ -61,6 +61,16 @@
 </ul>
 {{end}}
 
+<h2 id="coding">Coding</h2>
+<section class="card">
+  <form data-autosave-url="/projects/{{.Project.ID}}/settings/jobs" data-status="jobs-status" onsubmit="return false">
+    <label><strong>Jobs at a time</strong>
+      <input type="number" name="max_jobs" min="0" max="{{.MaxJobsLimit}}" value="{{.MaxJobs}}" style="width:5em"></label>
+    <span id="jobs-status" class="muted small"></span>
+  </form>
+  <p class="muted small">How many of this project's specs Shipwerk codes at once (jobs queued, running or waiting for a person); 0 means no limit. Jobs that run side by side often change the same files and keep having to merge each other's work, so one at a time is the default. You can still start a spec yourself.</p>
+</section>
+
 <h2 id="checkpoints">Checkpoints</h2>
 <p class="muted small">Where this project's work waits for a person. Each checkpoint follows the <a href="/settings/checkpoints">global setting</a> unless you choose a mode for this project. Changes save immediately.</p>
 {{range .Checkpoints}}{{if .Checkpoints}}

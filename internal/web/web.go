@@ -206,6 +206,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /projects/{id}/work/{item}/deploy", s.workDeploy)
 	s.itemRoutes(mux)
 	mux.HandleFunc("GET /projects/{id}/settings", s.projectSettings)
+	mux.HandleFunc("PUT /projects/{id}/settings/jobs", s.saveMaxJobs)
 	mux.HandleFunc("POST /projects/{id}/repositories", s.addRepository)
 	mux.HandleFunc("PUT /projects/{id}/repositories/{repo}", s.saveRepository)
 	mux.HandleFunc("POST /projects/{id}/repositories/{repo}/delete", s.deleteRepository)

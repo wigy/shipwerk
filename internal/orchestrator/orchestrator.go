@@ -181,6 +181,10 @@ func (o *Orchestrator) startNext(ctx context.Context) {
 		if repoID == 0 {
 			continue
 		}
+		// Jobs started earlier in this loop count towards the project's limit.
+		if why, err := o.store.WaitsFor(ctx, sp); err != nil || why != "" {
+			continue
+		}
 		_, err := o.store.CreateJob(ctx, sp.ProjectID, sp.ID, repoID, o.systemActor(ctx))
 		if err != nil && !errors.Is(err, store.ErrModuleBusy) {
 			log.Printf("orchestrator: starting spec %d (project %d): %v", sp.ID, sp.ProjectID, err)

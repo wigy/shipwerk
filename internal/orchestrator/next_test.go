@@ -37,6 +37,9 @@ func TestNextSpecStartsAfterMerge(t *testing.T) {
 	}
 
 	e.setCheckpoint(t, "start_coding", checkpoint.Auto)
+	if err := e.st.SetMaxJobs(ctx, 1, 0); err != nil { // modules in parallel
+		t.Fatal(err)
+	}
 	e.agentModes(t, "coder", "commit", "commit", "commit", "commit")
 	e.agentModes(t, "reviewer", "approve", "approve", "approve", "approve")
 	e.o.Dispatch(ctx)

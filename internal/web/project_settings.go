@@ -59,6 +59,11 @@ func (s *Server) renderProjectSettingsWith(w http.ResponseWriter, r *http.Reques
 		s.fail(w, err)
 		return
 	}
+	maxJobs, err := s.store.MaxJobs(r.Context(), p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	code := http.StatusOK
 	if addErr != "" || deployErr != "" {
 		code = http.StatusUnprocessableEntity
@@ -66,8 +71,39 @@ func (s *Server) renderProjectSettingsWith(w http.ResponseWriter, r *http.Reques
 	s.renderStatus(w, code, "project_settings", map[string]any{
 		"Project": p, "Repos": s.repoViews(repos), "Draft": draft, "AddError": addErr,
 		"Checkpoints": groupProjectCheckpoints(cps), "Envs": envs, "Deployments": deployments,
-		"CanDeploy": s.opts.Deployer != nil,
+		"CanDeploy": s.opts.Deployer != nil, "MaxJobs": maxJobs, "MaxJobsLimit": store.MaxJobsLimit,
 	})
+}
+
+// saveMaxJobs sets the project's Jobs at a time (autosaved form: max_jobs).
+func (s *Server) saveMaxJobs(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("max_jobs")))
+	if err != nil {
+		http.Error(w, "jobs at a time must be a number", http.StatusUnprocessableEntity)
+		return
+	}
+	var invalid store.ValidationError
+	if err := s.store.SetMaxJobs(r.Context(), p.ID, n); errors.As(err, &invalid) {
+		http.Error(w, invalid.Error(), http.StatusUnprocessableEntity)
+		return
+	} else if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if s.opts.Orchestrator != nil {
+		s.opts.Orchestrator.Dispatch(context.Background()) // more room may start specs now
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Write([]byte("Saved"))
 }
 
 type repoView struct {

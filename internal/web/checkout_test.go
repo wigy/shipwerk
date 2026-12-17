@@ -135,3 +135,29 @@ func TestCreateRepository(t *testing.T) {
 		t.Errorf("created off GitHub: %d", res.StatusCode)
 	}
 }
+
+func TestSaveMaxJobs(t *testing.T) {
+	e := newEnv(t, Options{})
+	if p := get(t, e.ts.URL+"/projects/1/settings"); !strings.Contains(p, `name="max_jobs"`) || !strings.Contains(p, `value="1"`) {
+		t.Fatal("settings page lacks Jobs at a time")
+	}
+	put := func(v string) int {
+		req, _ := http.NewRequest(http.MethodPut, e.ts.URL+"/projects/1/settings/jobs", strings.NewReader("max_jobs="+v))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	if c := put("3"); c != 200 {
+		t.Fatalf("save: %d", c)
+	}
+	if n, _ := e.st.MaxJobs(t.Context(), 1); n != 3 {
+		t.Errorf("stored %d", n)
+	}
+	if put("x") != http.StatusUnprocessableEntity || put("11") != http.StatusUnprocessableEntity {
+		t.Error("bad values accepted")
+	}
+}

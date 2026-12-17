@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Which plan relations make a module wait for another: a module is coded
@@ -84,6 +85,54 @@ func OrderByPrerequisites(keys []string, rels []Relation) []string {
 // implemented.
 func stillToBuild(sp Spec) bool { return sp.Status != SpecRejected && !sp.Implemented() }
 
+// MaxJobsLimit is the most a project's Jobs at a time may be set to.
+const MaxJobsLimit = 10
+
+// MaxJobs is how many of the project's jobs may be active before no more
+// start on their own; 0 means no limit.
+func (s *Store) MaxJobs(ctx context.Context, projectID int64) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT max_jobs FROM projects WHERE id = ?`, projectID).Scan(&n)
+	return n, notFound(err)
+}
+
+// SetMaxJobs sets the project's Jobs at a time (0 to MaxJobsLimit).
+func (s *Store) SetMaxJobs(ctx context.Context, projectID int64, n int) error {
+	if n < 0 || n > MaxJobsLimit {
+		return ValidationError(fmt.Sprintf("jobs at a time must be between 0 (no limit) and %d", MaxJobsLimit))
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE projects SET max_jobs = ? WHERE id = ?`, n, projectID)
+	return err
+}
+
+// jobRoom tells why no more of the project's jobs may start now, or "".
+func (s *Store) jobRoom(ctx context.Context, projectID int64) (string, error) {
+	max, err := s.MaxJobs(ctx, projectID)
+	if err != nil || max == 0 {
+		return "", err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM jobs WHERE project_id = ? AND status IN ('queued', 'running', 'waiting') ORDER BY id`, projectID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return "", err
+		}
+		ids = append(ids, fmt.Sprint(id))
+	}
+	if err := rows.Err(); err != nil || len(ids) < max {
+		return "", err
+	}
+	if max == 1 {
+		return fmt.Sprintf("Waits for its turn: the project codes one spec at a time, and job %s is active.", ids[0]), nil
+	}
+	return fmt.Sprintf("Waits for its turn: the project codes %d specs at a time, and jobs %s are active.", max, strings.Join(ids, ", ")), nil
+}
+
 // SpecDependencies returns the specs sp depends on, in the order they
 // were named.
 func (s *Store) SpecDependencies(ctx context.Context, projectID, specID int64) ([]Spec, error) {
@@ -92,11 +141,14 @@ func (s *Store) SpecDependencies(ctx context.Context, projectID, specID int64) (
 }
 
 // WaitsFor tells what keeps an approved spec from being coded on its own,
-// or "" when nothing does: a spec it depends on that is still to be built,
+// or "" when nothing does: the project's Jobs at a time (MaxJobs), a spec it depends on that is still to be built,
 // or, for a module's spec no other open spec depends on, a module it
 // waits for (Prerequisites) that still has specs to build. A person may
 // still start it.
 func (s *Store) WaitsFor(ctx context.Context, sp Spec) (string, error) {
+	if why, err := s.jobRoom(ctx, sp.ProjectID); err != nil || why != "" {
+		return why, err
+	}
 	deps, err := s.SpecDependencies(ctx, sp.ProjectID, sp.ID)
 	if err != nil {
 		return "", err
