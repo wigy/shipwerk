@@ -103,4 +103,19 @@ func TestWaitsFor(t *testing.T) {
 	if got := next(); got != "Sounds,Loop" {
 		t.Fatalf("with hooks: %s", got)
 	}
+
+	// Core's Hooks is needed by Audio's Echo, so it doesn't wait for Audio.
+	must(t, s.DecideSpec(ctx, 1, byTitle("Loop").ID, SpecImplemented, "", 0, 1))
+	run, _ = s.StartRun(ctx, 1, planner, 0, 1, "p")
+	must(t, s.ApplyPlan(ctx, 1, run, planner.ActorID, Plan{
+		Modules:   []Module{{Key: "core", Title: "Core"}, {Key: "game", Title: "Game"}, {Key: "audio", Title: "Audio"}},
+		Relations: []Relation{{From: "game", To: "core", Kind: "depends_on"}, {From: "core", To: "audio", Kind: "uses"}},
+	}, "", 0, 0))
+	if why, _ := s.WaitsFor(ctx, byTitle("Hooks")); !strings.Contains(why, "module Audio") {
+		t.Fatalf("hooks before anyone needs it: %q", why)
+	}
+	must(t, writeSpecs(t, s, "audio", Spec{Title: "Echo", BodyMD: "x", DependsOn: []int64{byTitle("Hooks").ID}}))
+	if why, _ := s.WaitsFor(ctx, byTitle("Hooks")); why != "" {
+		t.Errorf("hooks, needed by echo, waits: %q", why)
+	}
 }

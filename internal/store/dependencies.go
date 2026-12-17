@@ -93,8 +93,9 @@ func (s *Store) SpecDependencies(ctx context.Context, projectID, specID int64) (
 
 // WaitsFor tells what keeps an approved spec from being coded on its own,
 // or "" when nothing does: a spec it depends on that is still to be built,
-// or, for a module's spec, a module it waits for (Prerequisites) that
-// still has specs to build. A person may still start it.
+// or, for a module's spec no other open spec depends on, a module it
+// waits for (Prerequisites) that still has specs to build. A person may
+// still start it.
 func (s *Store) WaitsFor(ctx context.Context, sp Spec) (string, error) {
 	deps, err := s.SpecDependencies(ctx, sp.ProjectID, sp.ID)
 	if err != nil {
@@ -106,6 +107,18 @@ func (s *Store) WaitsFor(ctx context.Context, sp Spec) (string, error) {
 		}
 	}
 	if sp.WorkItemID != 0 {
+		return "", nil
+	}
+	// Another spec still to be built needs this one merged first: the
+	// plan's relations don't hold it back, or they would wait for each
+	// other.
+	var needed bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM spec_dependencies sd
+		JOIN specs o ON o.id = sd.spec_id
+		WHERE sd.depends_on = ? AND o.status != 'rejected' AND o.implemented_at IS NULL)`, sp.ID).Scan(&needed); err != nil {
+		return "", err
+	}
+	if needed {
 		return "", nil
 	}
 	rels, err := s.Relations(ctx, sp.ProjectID)
