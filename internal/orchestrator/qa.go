@@ -63,6 +63,9 @@ func (o *Orchestrator) qa(ctx context.Context, s *step) outcome {
 	}
 	dep, deployed := s.deployment(ctx, target.Env)
 	if !deployed {
+		if out, merged := o.catchUp(ctx, s); merged {
+			return out
+		}
 		return s.deployForTest(ctx, target)
 	}
 	switch dep.Status {

@@ -235,6 +235,7 @@ func TestDeployFailureAndSkip(t *testing.T) {
 		t.Fatalf("%s %q", j.Status, j.Reason)
 	}
 	q.fail = false
+	e.agentModes(t, "reviewer", "approve")
 	e.act(t, id, ActRetry, "") // deploys again
 	if j = e.settle(t, id, time.Minute); q.deploys != 2 || !strings.Contains(j.Reason, "accept it") {
 		t.Fatalf("after retry: %q deploys %d", j.Reason, q.deploys)
@@ -242,5 +243,44 @@ func TestDeployFailureAndSkip(t *testing.T) {
 	e.act(t, id, ActSkipTest, "")
 	if j = e.settle(t, id, time.Minute); j.Status != store.JobDone || j.TestStatus != store.TestSkipped {
 		t.Fatalf("after skip: %s %s", j.Status, j.TestStatus)
+	}
+}
+
+// Before a head is deployed for testing, what merged into the default
+// branch meanwhile is merged into the job's branch, so QA tests the change
+// as it will merge (and gets fixes to how it is deployed): a retry after a
+// failed deployment picks it up too.
+func TestQAMergesTheDefaultBranchFirst(t *testing.T) {
+	ctx := context.Background()
+	e, q := qaSetup(t, checkpoint.TestHuman)
+	q.fail = true
+	id := e.toQA(t, "store")
+	j := e.job(t, id)
+	if j.Status != store.JobWaiting || !strings.Contains(j.Reason, "failed: build failed") || q.deploys != 1 {
+		t.Fatalf("%s %q deploys %d", j.Status, j.Reason, q.deploys)
+	}
+	old := j.HeadCommit
+	main := e.pushMain(t, "Dockerfile", "fixed\n")
+	q.fail = false
+	e.agentModes(t, "reviewer", "approve")
+	e.act(t, id, ActRetry, "")
+	j = e.settle(t, id, time.Minute)
+	if j.Stage != store.StageCI || j.HeadCommit == old || j.BaseCommit != main ||
+		!strings.Contains(e.events(id), "were merged into the branch before testing") {
+		t.Fatalf("%s %s %q\n%s", j.Stage, j.Status, j.Reason, e.events(id))
+	}
+	e.passCI(t, id)
+	j = e.settle(t, id, time.Minute)
+	if j.Stage != store.StageQA || j.Status != store.JobWaiting || !strings.Contains(j.Reason, "accept it or decline it") || q.deploys != 2 {
+		t.Fatalf("%s %s %q deploys %d\n%s", j.Stage, j.Status, j.Reason, q.deploys, e.events(id))
+	}
+	dep, _ := e.st.Deployment(ctx, 1, j.QADeployment)
+	if _, err := git(ctx, j.Worktree, "merge-base", "--is-ancestor", main, dep.Commit); err != nil {
+		t.Errorf("deployed %s, which lacks main's %s", dep.Commit, main)
+	}
+	// Up to date: a redeploy doesn't merge again.
+	e.act(t, id, ActDeployTest, "")
+	if j = e.settle(t, id, time.Minute); j.Stage != store.StageQA || q.deploys != 3 {
+		t.Fatalf("redeploy: %s %q deploys %d", j.Stage, j.Reason, q.deploys)
 	}
 }
