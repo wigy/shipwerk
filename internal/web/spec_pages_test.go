@@ -139,7 +139,7 @@ func TestSpecsOverview(t *testing.T) {
 	if page := get(t, e.ts.URL+"/projects/1/specs/modules/gone"); !strings.Contains(page, "G1") || !strings.Contains(page, "no longer in the plan") {
 		t.Error("removed module page")
 	}
-	if page := get(t, e.ts.URL+"/projects/1/specs/modules/web"); !strings.Contains(page, "No specs yet") || !strings.Contains(page, "Write specs") {
+	if page := get(t, e.ts.URL+"/projects/1/specs/modules/web"); !strings.Contains(page, "No specs yet") || !strings.Contains(page, "Make Specs") {
 		t.Error("empty module page")
 	}
 }
@@ -259,7 +259,7 @@ func TestSpecReviewHandlers(t *testing.T) {
 	}
 }
 
-// A complete module offers no Implement or Write specs, and refuses one
+// A complete module offers no Make Specs, and refuses one
 // posted anyway; implemented specs say so.
 func TestCompleteModuleAndImplementedSpecs(t *testing.T) {
 	ctx := context.Background()
@@ -273,8 +273,8 @@ func TestCompleteModuleAndImplementedSpecs(t *testing.T) {
 	if body := get(t, e.ts.URL+"/projects/1/planning"); strings.Contains(body, "/modules/"+strconv.FormatInt(mods[0].ID, 10)+"/implement") {
 		t.Error("planning offers Implement for a complete module")
 	}
-	if body := get(t, e.ts.URL+"/projects/1/specs/modules/done"); strings.Contains(body, "Write specs</button>") || !strings.Contains(body, "This module is complete") {
-		t.Error("module specs page offers Write specs for a complete module")
+	if body := get(t, e.ts.URL+"/projects/1/specs/modules/done"); strings.Contains(body, "Make Specs</button>") || !strings.Contains(body, "This module is complete") {
+		t.Error("module specs page offers Make Specs for a complete module")
 	}
 	before, _ := e.st.Runs(ctx, 1, 100)
 	if res, body := e.post(t, "/projects/1/modules/"+strconv.FormatInt(mods[0].ID, 10)+"/implement", nil); res.StatusCode != http.StatusOK || !strings.Contains(body, "is complete") {

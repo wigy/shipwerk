@@ -11,6 +11,14 @@
           {{if .Running}}Agent is working…{{else if .Modules}}Continue planning{{else}}Launch planning{{end}}
         </button>
       </form>
+      {{if and .Modules (not .Running)}}
+      <form method="post" action="/projects/{{.Project.ID}}/planning/specs">
+        <button type="submit" class="secondary" {{if or .Queued (not .Needing)}}disabled{{end}}
+                title="The spec writer makes specs for every module that isn't complete and has none yet, one module after another">
+          {{if .Queued}}Making specs: {{.Queued}} queued{{else}}Make Specs for All{{if .Needing}} ({{.Needing}}){{end}}{{end}}
+        </button>
+      </form>
+      {{end}}
     </div>
     {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
     {{with .Runs}}{{with index . 0}}{{if eq .Outcome "stopped"}}<p class="warn">The last run was {{.Error}}.</p>{{else if eq .Outcome "interrupted"}}<p class="warn">The last run was interrupted: the server stopped during it.</p>{{else if eq .Status "failed"}}<p class="err">Last run failed: {{.Error}}</p>{{else if .Note}}<p class="muted small">{{.Note}}</p>{{end}}{{end}}{{end}}
@@ -91,9 +99,9 @@
         <p class="complete-note small"><span class="pill pill-complete">complete</span> No more specs are written for a complete module.</p>
         {{else}}
         <form method="post" action="/projects/{{$.Project.ID}}/modules/{{.ID}}/implement">
-          <button type="submit" {{if .Specifying}}disabled{{end}}
+          <button type="submit" {{if or .Specifying .Queued}}disabled{{end}}
                   title="The spec writer agent writes one or more implementation specs for this module">
-            {{if .Specifying}}Spec writer working…{{else}}Implement{{end}}
+            {{if .Specifying}}Spec writer working…{{else if .Queued}}Queued for specs{{else}}Make Specs{{end}}
           </button>
         </form>
         {{end}}

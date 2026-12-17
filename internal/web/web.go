@@ -89,6 +89,8 @@ type Server struct {
 	imports *importer.Launcher
 	// checkouts clones the projects' repositories.
 	checkouts *checkout.Checkouts
+	// specQueue feeds Make Specs for All to the spec writer.
+	specQueue *specQueue
 	// publishing holds the planning runs (run id → project id) whose vision
 	// may still be on its way to the repository.
 	publishing sync.Map
@@ -119,6 +121,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 	srv.specs = &specwriter.Launcher{Store: s, Runs: opts.Runs, Runner: runner, Timeout: runTimeout, After: srv.autoStart,
 		Telemetry: opts.Telemetry, Checkouts: opts.Checkouts}
 	srv.checkouts = opts.Checkouts
+	srv.specQueue = newSpecQueue()
 	srv.imports = &importer.Launcher{Store: s, Runs: opts.Runs, Runner: runner, Timeout: importTimeout, Checkouts: opts.Checkouts}
 	funcs := template.FuncMap{
 		"markdown": srv.renderHTML,
@@ -173,6 +176,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}/docs/{context}/history", s.history)
 	mux.HandleFunc("GET /projects/{id}/planning", s.planning)
 	mux.HandleFunc("POST /projects/{id}/planning/runs", s.startPlanning)
+	mux.HandleFunc("POST /projects/{id}/planning/specs", s.makeAllSpecs)
 	mux.HandleFunc("GET /projects/{id}/planning/status", s.planningStatus)
 	mux.HandleFunc("GET /projects/{id}/planning/questions", s.planningQuestions)
 	mux.HandleFunc("PUT /projects/{id}/questions/{qid}", s.answerQuestion)

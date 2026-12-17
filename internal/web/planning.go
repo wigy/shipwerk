@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,37 @@ type moduleView struct {
 	HTML       template.HTML
 	Specs      []store.Spec
 	Specifying bool // the spec writer is working on this module
+	Queued     bool // Make Specs for All queued it
+}
+
+// moduleViews is the plan's modules with their specs and whether the spec
+// writer works on them or has them queued.
+func (s *Server) moduleViews(ctx context.Context, projectID int64) ([]moduleView, error) {
+	mods, err := s.store.Modules(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	active, err := s.store.ActiveRuns(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	specifying := map[int64]bool{}
+	for _, run := range active {
+		if run.AgentKey == specwriter.AgentKey {
+			specifying[run.ModuleID] = true
+		}
+	}
+	queued := s.specQueue.Queued(projectID)
+	views := make([]moduleView, len(mods))
+	for i, m := range mods {
+		specs, err := s.store.ModuleSpecs(ctx, projectID, m.Key)
+		if err != nil {
+			return nil, err
+		}
+		views[i] = moduleView{Module: m, HTML: s.renderHTML(m.BodyMD), Specs: specs, Specifying: specifying[m.ID],
+			Queued: !specifying[m.ID] && slices.Contains(queued, m.ID)}
+	}
+	return views, nil
 }
 
 func (s *Server) planning(w http.ResponseWriter, r *http.Request) {
@@ -69,24 +101,24 @@ func (s *Server) renderPlanning(w http.ResponseWriter, r *http.Request, p store.
 		s.fail(w, err)
 		return
 	}
-	planning, specifying := false, map[int64]bool{}
+	planning := false
 	for _, run := range active {
-		switch run.AgentKey {
-		case planner.AgentKey:
+		if run.AgentKey == planner.AgentKey {
 			planning = true
-		case specwriter.AgentKey:
-			specifying[run.ModuleID] = true
 		}
 	}
-	views := make([]moduleView, len(mods))
-	for i, m := range mods {
-		specs, err := s.store.ModuleSpecs(ctx, p.ID, m.Key)
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
-		views[i] = moduleView{Module: m, HTML: s.renderHTML(m.BodyMD), Specs: specs, Specifying: specifying[m.ID]}
+	views, err := s.moduleViews(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
 	}
+	needing := 0
+	for _, m := range views {
+		if needsSpecs(m) {
+			needing++
+		}
+	}
+	queued := len(s.specQueue.Queued(p.ID))
 	open, _ := splitQuestions(qs)
 	s.render(w, "planning", map[string]any{
 		"Project":  p,
@@ -97,7 +129,9 @@ func (s *Server) renderPlanning(w http.ResponseWriter, r *http.Request, p store.
 		"Asked":    len(qs),
 		"Runs":     runs,
 		"Running":  planning,
-		"Active":   len(active) > 0 || s.isPublishing(p.ID),
+		"Needing":  needing,
+		"Queued":   queued,
+		"Active":   len(active) > 0 || queued > 0 || s.isPublishing(p.ID),
 		"Error":    errMsg,
 		"Statuses": store.ModuleStatuses,
 	})
