@@ -5,7 +5,7 @@
   {{if and .Suggestion (not .Answer)}}<p class="suggestion small" data-suggestion><span>Suggested answer: <span class="suggestion-text">{{.Suggestion}}</span></span> <button type="button" class="secondary">Use this</button></p>{{end}}
   <textarea rows="3" placeholder="Your answer…" data-autosave-url="/projects/{{.ProjectID}}/questions/{{.ID}}"
             data-status="qs-{{.ID}}">{{.Answer}}</textarea>
-  <p class="small muted">asked by {{.AskedBy}}{{if .AnsweredBy}} · answered by {{.AnsweredBy}}{{end}} <span id="qs-{{.ID}}"></span></p>
+  <p class="small muted">asked by {{.AskedBy}}{{if .AutoAnswered}} · answered automatically with its suggestion{{else if .AnsweredBy}} · answered by {{.AnsweredBy}}{{end}} <span id="qs-{{.ID}}"></span></p>
   {{template "answer-decision" .}}
 </div>
 {{end}}

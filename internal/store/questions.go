@@ -128,8 +128,9 @@ func normalizeQuestion(q string) string {
 }
 
 // addSourceQuestions stores the questions an agent asked about one source,
-// skipping those already asked about it on the same topic.
-func addSourceQuestions(ctx context.Context, tx *sql.Tx, projectID, runID, actorID int64, topic, kind, ref string, qs []Question) error {
+// skipping those already asked about it on the same topic. With auto, a
+// question's suggestion is its answer, by the agent.
+func addSourceQuestions(ctx context.Context, tx *sql.Tx, projectID, runID, actorID int64, topic, kind, ref string, qs []Question, auto bool) error {
 	if len(qs) == 0 {
 		return nil
 	}
@@ -164,7 +165,39 @@ func addSourceQuestions(ctx context.Context, tx *sql.Tx, projectID, runID, actor
 			return err
 		}
 	}
+	if auto {
+		return answerWithSuggestions(ctx, tx, projectID, topic, kind, ref)
+	}
 	return nil
+}
+
+// answerWithSuggestions answers a source's open questions that have a
+// suggestion with it, attributed to the agent that asked.
+func answerWithSuggestions(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, projectID int64, topic, kind, ref string) error {
+	_, err := db.ExecContext(ctx, `
+		UPDATE questions SET answer = suggestion, answered_by = asked_by, answered_at = `+isoNow+`
+		WHERE project_id = ? AND topic = ? AND source_kind = ? AND source_ref = ?
+		  AND answer = '' AND TRIM(suggestion) != '' AND decision_id IS NULL`, projectID, topic, kind, ref)
+	return err
+}
+
+// AnswerWithSuggestions answers the open spec questions about one source
+// (a module or work item) with their suggestions, when the project's
+// answer_questions checkpoint is automatic. It reports whether it is.
+func (s *Store) AnswerWithSuggestions(ctx context.Context, projectID int64, kind, ref string) (bool, error) {
+	cp, err := s.ProjectCheckpoint(ctx, projectID, "answer_questions")
+	if err != nil || !cp.IsAuto() {
+		return false, err
+	}
+	return true, answerWithSuggestions(ctx, s.db, projectID, TopicSpecs, kind, ref)
+}
+
+// AutoAnswered reports whether the question's answer is its asker's own
+// suggestion, given automatically.
+func (q Question) AutoAnswered() bool {
+	return q.Answer != "" && q.AnsweredBy == q.AskedBy && q.Answer == q.Suggestion
 }
 
 // AnswerQuestion stores (or clears, when empty) the answer to a question of

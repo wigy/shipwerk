@@ -281,6 +281,9 @@ func (l *Launcher) Module(ctx context.Context, projectID int64, m store.Module, 
 		return 0, err
 	}
 	in.Module = m
+	if in.AutoAnswers, err = l.Store.AnswerWithSuggestions(ctx, projectID, store.SourceModule, m.Key); err != nil {
+		return 0, err
+	}
 	if in.ExistingSpecs, err = l.Store.ModuleSpecs(ctx, projectID, m.Key); err != nil {
 		return 0, err
 	}
@@ -319,6 +322,9 @@ func (l *Launcher) WorkItem(ctx context.Context, w store.WorkItem, feedback []st
 		}
 	}
 	if in.ExistingSpecs, err = l.Store.WorkItemSpecs(ctx, w.ProjectID, w.ID); err != nil {
+		return 0, err
+	}
+	if in.AutoAnswers, err = l.Store.AnswerWithSuggestions(ctx, w.ProjectID, store.SourceWorkItem, strconv.FormatInt(w.ID, 10)); err != nil {
 		return 0, err
 	}
 	if in.Questions, err = l.Store.SourceQuestions(ctx, w.ProjectID, store.TopicSpecs, store.SourceWorkItem, strconv.FormatInt(w.ID, 10)); err != nil {

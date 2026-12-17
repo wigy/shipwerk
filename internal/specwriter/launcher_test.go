@@ -343,3 +343,63 @@ func TestSettleManifestEmptyRepository(t *testing.T) {
 		t.Errorf("no checkout: %+v", m)
 	}
 }
+
+// With answer_questions automatic, the spec writer's suggestions are the
+// answers: new questions at once, older open ones before the next run,
+// which is told to write every spec on its suggestions.
+func TestLauncherAutoAnswers(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	st.SeedExample(ctx)
+	wigy, _ := st.ActorByName(ctx, "wigy")
+	st.SetProjectCheckpoint(ctx, 1, "automated_tests", "none", wigy.ID)
+	specRun := func(replies ...string) agentCall {
+		t.Helper()
+		agent := &fakeAgent{replies: replies}
+		l := &Launcher{Store: st, Runs: runctl.New(st), Runner: agent}
+		if _, err := l.Module(ctx, 1, store.Module{Key: "x", Title: "X"}, wigy.ID); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if active, _ := st.ActiveRuns(ctx, 1); len(active) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the run did not end")
+			}
+		}
+		return agent.calls[0]
+	}
+	asked := `{"specs":[],"questions":[{"question":"How long are records kept?","suggestion":"30 days."},{"question":"Colour?"}]}`
+	if call := specRun(asked); strings.Contains(call.prompt, "# Your questions") {
+		t.Error("told of automatic answers while they are human")
+	}
+	qs, _ := st.SourceQuestions(ctx, 1, store.TopicSpecs, store.SourceModule, "x")
+	if len(qs) != 2 || qs[0].Answer != "" {
+		t.Fatalf("answered while human: %+v", qs)
+	}
+
+	if err := st.SetProjectCheckpoint(ctx, 1, "answer_questions", "auto", wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	call := specRun(`{"specs":[{"title":"Keep","plan":"Keep them.","manual_test":"Look."}],"questions":[{"question":"Who may delete?","suggestion":"Admins only."}]}`)
+	if !strings.Contains(call.prompt, "# Your questions\n\nThis project answers your questions") ||
+		!strings.Contains(call.prompt, "Q: How long are records kept?\nA (spec-writer): 30 days.") {
+		t.Errorf("prompt:\n%s", call.prompt)
+	}
+	qs, _ = st.SourceQuestions(ctx, 1, store.TopicSpecs, store.SourceModule, "x")
+	got := map[string]string{}
+	for _, q := range qs {
+		got[q.Question] = q.Answer
+		if q.Answer != "" && !q.AutoAnswered() {
+			t.Errorf("%q not marked as answered automatically: %+v", q.Question, q)
+		}
+	}
+	if got["How long are records kept?"] != "30 days." || got["Who may delete?"] != "Admins only." || got["Colour?"] != "" {
+		t.Errorf("answers: %v", got)
+	}
+}

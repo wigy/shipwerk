@@ -27,7 +27,7 @@
   <div class="question card">
     <p><strong>{{.Question.Question}}</strong></p>
     <p class="answer-text">{{.Answer}}</p>
-    <p class="small muted">about {{.About}} · asked by {{.AskedBy}}{{if .AnsweredBy}} · answered by {{.AnsweredBy}}{{end}}{{if not .DecisionID}} · <a href="{{.URL}}">Edit answer</a>{{end}}</p>
+    <p class="small muted">about {{.About}} · asked by {{.AskedBy}}{{if .AutoAnswered}} · answered automatically with its suggestion{{else if .AnsweredBy}} · answered by {{.AnsweredBy}}{{end}}{{if not .DecisionID}} · <a href="{{.URL}}">Edit answer</a>{{end}}</p>
     {{template "answer-decision" .Question}}
   </div>
   {{end}}

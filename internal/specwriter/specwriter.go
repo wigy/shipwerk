@@ -88,6 +88,9 @@ type Input struct {
 	// Telemetry is what the running app reported (telemetry.DB.Brief);
 	// empty: nothing.
 	Telemetry string
+	// AutoAnswers: the project answers the spec writer's questions with its
+	// own suggestions (the answer_questions checkpoint).
+	AutoAnswers bool
 	// QARunner is set when the project's QA server is a QA Runner, which
 	// builds each commit as the repository's qa-runner.yml says.
 	QARunner *RunnerManifest
@@ -279,6 +282,11 @@ func Prompt(in Input) string {
 	questions("Planning questions of the project (do not ask again)", in.PlanningQuestions)
 	if answers := agentkit.Answers(in.OtherAnswers); answers != "" {
 		fmt.Fprintf(&b, "\n# Answers about other parts of the project (do not ask again)\n\n%s\n\n%s", agentkit.AnswersGuide, answers)
+	}
+	if in.AutoAnswers {
+		b.WriteString("\n# Your questions\n\nThis project answers your questions with your own suggestion, at once: nobody reads them first. " +
+			"So don't leave any spec for a later run: write every spec now on your suggestions, and state them under \"Assumptions\". " +
+			"Still list each question with its suggestion, so people can see and change the choice; a changed answer reaches the coding agent.\n")
 	}
 	b.WriteString("\n# Automated tests\n\n")
 	if req := checkpoint.TestsRequirement(in.AutomatedTests); req == "" {

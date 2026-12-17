@@ -139,6 +139,10 @@ func (s *Store) applySpecs(ctx context.Context, b specBatch, response string, in
 	if err != nil {
 		return err
 	}
+	answers, err := s.ProjectCheckpoint(ctx, b.projectID, "answer_questions")
+	if err != nil {
+		return err
+	}
 	for _, sp := range b.specs {
 		if err := sp.Validate(); err != nil {
 			return err
@@ -169,7 +173,7 @@ func (s *Store) applySpecs(ctx context.Context, b specBatch, response string, in
 			return err
 		}
 	}
-	if err := addSourceQuestions(ctx, tx, b.projectID, b.runID, b.actorID, TopicSpecs, b.sourceKind, b.sourceRef, b.questions); err != nil {
+	if err := addSourceQuestions(ctx, tx, b.projectID, b.runID, b.actorID, TopicSpecs, b.sourceKind, b.sourceRef, b.questions, answers.IsAuto()); err != nil {
 		return err
 	}
 	if len(b.specs) > 0 && progress.IsAuto() && m.ID != 0 {
