@@ -57,6 +57,7 @@ const QADeployWait = qaDeployWait
 const (
 	qaSkip       = "skip"
 	qaTested     = "tested"
+	qaUnit       = "unit" // no spec has anything to test by hand
 	qaDeployWait = "deploy-wait"
 	qaDeploy     = "deploy:"
 	qaAwait      = "await:"
@@ -84,6 +85,11 @@ func (h QAStage) Start(ctx context.Context, run Run) (string, error) {
 	}
 	if !checkpoint.ManualTests(mode) {
 		return qaSkip, nil
+	}
+	if specs, err := h.testable(ctx, run.Item); err != nil {
+		return "", err
+	} else if len(specs) == 0 {
+		return qaUnit, nil
 	}
 	if tested, err := h.Store.ItemTestedInJobs(ctx, run.Item.ID); err != nil {
 		return "", err
@@ -152,6 +158,8 @@ func (h QAStage) Poll(ctx context.Context, run Run, ref string) (Outcome, error)
 		return Outcome{Status: Succeeded, Message: "Manual testing is off for this project."}, nil
 	case qaTested:
 		return Outcome{Status: Succeeded, Message: "Each spec was tested before its change merged."}, nil
+	case qaUnit:
+		return Outcome{Status: Succeeded, Message: "No spec has anything to test by hand: their automated tests check them."}, nil
 	case qaDeployWait:
 		dep, err := h.Store.RunDeployment(ctx, run.ID)
 		if errors.Is(err, store.ErrNotFound) {

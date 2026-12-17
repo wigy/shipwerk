@@ -151,7 +151,7 @@ func TestQASkippedCompletely(t *testing.T) {
 
 func TestQANoServer(t *testing.T) {
 	q := qaSetup(t, "human")
-	id := q.toQA(t)
+	id := q.toQA(t, store.Spec{Title: "Login", BodyMD: "b", TestMD: "1. Log in"})
 	w := q.item(t, id)
 	is(t, w, StageQA, store.WorkFailed)
 	if !strings.Contains(w.Message, "No server to test on") {
@@ -238,7 +238,7 @@ func TestQAProductionWaitsForDeploy(t *testing.T) {
 	ctx := context.Background()
 	q := qaSetup(t, "human")
 	q.target(t, store.EnvProduction)
-	id := q.toQA(t)
+	id := q.toQA(t, store.Spec{Title: "Login", BodyMD: "b", TestMD: "1. Log in"})
 	w := q.item(t, id)
 	if len(q.d.starts) != 0 || !strings.Contains(w.Message, "Waiting for a person to deploy to Production") {
 		t.Fatalf("starts %v, %q", q.d.starts, w.Message)
@@ -259,5 +259,21 @@ func TestQAProductionWaitsForDeploy(t *testing.T) {
 	q.tick(1)
 	if w := q.item(t, id); w.State != store.WorkFailed || !strings.Contains(w.Message, "connection refused") {
 		t.Fatalf("%s %q", w.State, w.Message)
+	}
+}
+
+// An item whose specs have nothing to test by hand passes QA without
+// deploying: their automated tests check them.
+func TestQANothingToTestByHand(t *testing.T) {
+	q := qaSetup(t, "human")
+	q.target(t, store.EnvQA)
+	id := q.toQA(t, store.Spec{Title: "Rules", BodyMD: "b"})
+	q.tick(1)
+	w := q.item(t, id)
+	if w.Stage == StageQA && w.State == store.WorkRunning || len(q.d.starts) != 0 {
+		t.Fatalf("item at %s/%s (%s), deployments %v", w.Stage, w.State, w.Message, q.d.starts)
+	}
+	if !strings.Contains(w.Message, "No spec has anything to test by hand") {
+		t.Errorf("%q", w.Message)
 	}
 }

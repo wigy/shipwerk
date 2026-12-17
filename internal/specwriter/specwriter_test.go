@@ -72,6 +72,14 @@ func TestParseManualTest(t *testing.T) {
 	if p := Prompt(Input{}); !strings.Contains(p, "leave manual_test empty") {
 		t.Error("prompt asks for testing sections without testing")
 	}
+	// With automated tests, a spec with nothing to see goes without one.
+	withTests := `{"specs":[{"title":"A","plan":"p\n\n## Automated tests\n\nt","manual_test":"1. Open /x"},{"title":"B","plan":"p\n\n## Automated tests\n\nt"}]}`
+	if _, err := Parser(Rules{ManualTest: true, AutomatedTests: true})(withTests); err != nil {
+		t.Errorf("logic-only spec refused: %v", err)
+	}
+	if p := Prompt(Input{ManualTesting: true, AutomatedTests: "unit"}); !strings.Contains(p, "is checked by its automated tests only: leave its manual_test empty") {
+		t.Errorf("prompt doesn't allow logic-only specs:\n%s", p)
+	}
 }
 
 func TestPrompt(t *testing.T) {

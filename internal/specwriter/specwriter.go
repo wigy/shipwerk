@@ -324,8 +324,15 @@ func Prompt(in Input) string {
 		}
 		b.WriteString("\n" + manifestFormat + "\n")
 	}
-	if in.ManualTesting {
-		b.WriteString("\n# Manual testing\n\nEvery spec is tested by hand on a running server (QA, or production without one) after it is merged. " +
+	if in.ManualTesting && checkpoint.TestsRequirement(in.AutomatedTests) != "" {
+		b.WriteString("\n# Manual testing\n\nA spec with something a tester can see or try on a running server (a page, a screen, a route, a command) is tested by hand there " +
+			"(QA, or production without one) before it merges. Give it a manual_test section: numbered steps a tester follows from the outside (browser, HTTP requests, command line), " +
+			"each with the result that shows the spec works. Include how to reach the feature and any data the test needs.\n\n" +
+			"A spec with nothing to see or try from outside (logic only other code reaches, such as a model, rules or calculations not yet shown anywhere) " +
+			"is checked by its automated tests only: leave its manual_test empty, and make its \"## Automated tests\" section cover what it does. " +
+			"Don't invent pages or debug views just to have something to test by hand.\n")
+	} else if in.ManualTesting {
+		b.WriteString("\n# Manual testing\n\nEvery spec is tested by hand on a running server (QA, or production without one) before it merges. " +
 			"Give each spec a manual_test section: numbered steps a tester follows from the outside (browser, HTTP requests, command line), " +
 			"each with the result that shows the spec works. Include how to reach the feature and any data the test needs. " +
 			"For changes nobody can observe from outside, say how their effect shows.\n")
@@ -349,7 +356,9 @@ func Parse(text string) (Output, error) { return parse(text, Rules{}) }
 
 // Rules are what every spec of a reply must have.
 type Rules struct {
-	ManualTest     bool // a manual_test section
+	// ManualTest: a manual_test section; with AutomatedTests, only specs
+	// with something to see from outside have one (the agent decides).
+	ManualTest     bool
 	AutomatedTests bool // an "Automated tests" section in its plan
 	// RunnerManifest: the first spec creates qa-runner.yml (its title,
 	// summary or plan names it).
@@ -395,7 +404,7 @@ func parse(text string, rules Rules) (Output, error) {
 			return Output{}, fmt.Errorf("spec %d has no title or plan", i+1)
 		}
 		test := strings.TrimSpace(sp.Test)
-		if rules.ManualTest && test == "" {
+		if rules.ManualTest && !rules.AutomatedTests && test == "" {
 			return Output{}, fmt.Errorf("spec %d (%s) has no manual_test section; every spec needs one", i+1, title)
 		}
 		if rules.AutomatedTests && !automatedTests.MatchString(plan) {
