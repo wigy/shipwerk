@@ -221,3 +221,125 @@ func TestLauncherUnusableTwice(t *testing.T) {
 		t.Errorf("prompt:\n%s", p)
 	}
 }
+
+// When the QA server is a QA Runner and the repository has no
+// qa-runner.yml, the first spec must create it; once one is written, other
+// runs are told so; with the file in the code, specs keep it up to date.
+func TestLauncherRunnerManifest(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	upstream, checkout := filepath.Join(tmp, "upstream"), filepath.Join(tmp, "checkout")
+	run(t, tmp, "git", "init", "-q", "-b", "main", upstream)
+	os.WriteFile(filepath.Join(upstream, "main.go"), []byte("package main"), 0o644)
+	run(t, upstream, "git", "add", ".")
+	run(t, upstream, "git", "commit", "-qm", "first")
+	run(t, tmp, "git", "clone", "-q", upstream, checkout)
+
+	st, err := store.Open(ctx, filepath.Join(tmp, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	st.SeedExample(ctx)
+	wigy, _ := st.ActorByName(ctx, "wigy")
+	repos, _ := st.Repositories(ctx, 1)
+	st.SetCheckout(ctx, repos[0].ID, checkout, "")
+	if err := st.SetProjectCheckpoint(ctx, 1, "automated_tests", "none", wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	specRun := func(key string, replies ...string) (agentCall, store.Run) {
+		t.Helper()
+		agent := &fakeAgent{replies: replies}
+		l := &Launcher{Store: st, Runs: runctl.New(st), Runner: agent}
+		if _, err := l.Module(ctx, 1, store.Module{Key: key, Title: key}, wigy.ID); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if active, _ := st.ActiveRuns(ctx, 1); len(active) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the run did not end")
+			}
+		}
+		runs, _ := st.Runs(ctx, 1, 1)
+		return agent.calls[0], runs[0]
+	}
+	feature := `{"specs":[{"title":"Feature","plan":"Do it.","manual_test":"Look."}]}`
+
+	// No QA Runner: no section.
+	if call, _ := specRun("a", feature); strings.Contains(call.prompt, "qa-runner.yml") {
+		t.Errorf("QA Runner section without a QA Runner:\n%s", call.prompt)
+	}
+
+	tg := store.DeployTarget{ProjectID: 1, Env: store.EnvQA, Kind: store.TargetRunner, RepositoryID: repos[0].ID,
+		RunnerAPI: "https://qa.example.com", RunnerToken: "secret"}
+	if err := st.SetDeployTarget(ctx, tg, wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	call, r := specRun("b", feature, feature)
+	if r.Status != "failed" || !strings.Contains(r.Error, "spec 1 (Feature) doesn't create qa-runner.yml") {
+		t.Errorf("run: %s %q", r.Status, r.Error)
+	}
+	if !strings.Contains(call.prompt, "# QA Runner") || !strings.Contains(call.prompt, "has no qa-runner.yml yet") || !strings.Contains(call.prompt, "version: 1") {
+		t.Errorf("prompt:\n%s", call.prompt)
+	}
+	_, r = specRun("b", `{"specs":[{"title":"Build and run it on QA Runner","summary":"Adds qa-runner.yml and a Dockerfile.","plan":"Write them.","manual_test":"Deploy."},`+
+		`{"title":"Feature","plan":"Do it.","manual_test":"Look."}]}`)
+	if r.Status != "done" {
+		t.Fatalf("run: %s %q", r.Status, r.Error)
+	}
+
+	// Another module's run is told which spec creates it, and may write
+	// specs without it.
+	call, r = specRun("c", feature)
+	if r.Status != "done" || !strings.Contains(call.prompt, `The spec "Build and run it on QA Runner" creates qa-runner.yml: don't create it again.`) {
+		t.Errorf("run %s %q, prompt:\n%s", r.Status, r.Error, call.prompt)
+	}
+
+	// Merged: the code has it.
+	os.WriteFile(filepath.Join(upstream, "qa-runner.yml"), []byte("version: 1\n"), 0o644)
+	run(t, upstream, "git", "add", ".")
+	run(t, upstream, "git", "commit", "-qm", "manifest")
+	specs, _ := st.ModuleSpecs(ctx, 1, "b")
+	for _, sp := range specs {
+		if sp.Title == "Build and run it on QA Runner" {
+			if err := st.DecideSpec(ctx, 1, sp.ID, "approve", "", sp.Version, wigy.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.DecideSpec(ctx, 1, sp.ID, "implemented", "", sp.Version+1, wigy.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	call, r = specRun("d", feature)
+	if r.Status != "done" || !strings.Contains(call.prompt, "The repository has qa-runner.yml.") {
+		t.Errorf("run %s %q, prompt:\n%s", r.Status, r.Error, call.prompt)
+	}
+}
+
+// An empty repository (just created) has no qa-runner.yml; without a
+// checkout nobody knows.
+func TestSettleManifestEmptyRepository(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	upstream, checkout := filepath.Join(tmp, "upstream"), filepath.Join(tmp, "checkout")
+	run(t, tmp, "git", "init", "-q", "--bare", "-b", "main", upstream)
+	run(t, tmp, "git", "clone", "-q", upstream, checkout)
+	repos := []store.Repository{{Name: "app", LocalPath: checkout, DefaultBranch: "main"}}
+	code, err := agentkit.Snapshot(ctx, repos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer code.Remove()
+	m := &RunnerManifest{Repository: "app"}
+	settleManifest(ctx, m, code, repos)
+	if m.Have != ManifestMissing || !m.MustCreate() {
+		t.Errorf("empty repository: %+v", m)
+	}
+	m = &RunnerManifest{Repository: "app"}
+	settleManifest(ctx, m, agentkit.Code{}, []store.Repository{{Name: "app"}})
+	if m.Have != "" || m.MustCreate() {
+		t.Errorf("no checkout: %+v", m)
+	}
+}

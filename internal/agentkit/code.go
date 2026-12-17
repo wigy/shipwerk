@@ -21,6 +21,8 @@ import (
 type Code struct {
 	Dir   string   // the agent's working directory
 	Notes []string // one line per repository, for the prompt
+	// Repos is where each exported repository is, by name.
+	Repos map[string]string
 }
 
 // Remove deletes the copy.
@@ -35,7 +37,7 @@ func Snapshot(ctx context.Context, repos []store.Repository) (Code, error) {
 	if err != nil {
 		return Code{}, err
 	}
-	c := Code{Dir: dir}
+	c := Code{Dir: dir, Repos: map[string]string{}}
 	for _, r := range repos {
 		target, where := dir, "the working directory"
 		if len(repos) > 1 {
@@ -46,6 +48,7 @@ func Snapshot(ctx context.Context, repos []store.Repository) (Code, error) {
 			c.Notes = append(c.Notes, fmt.Sprintf("- %s: no code available (%s)", r.Name, err))
 			continue
 		}
+		c.Repos[r.Name] = target
 		line := fmt.Sprintf("- %s: %s at commit %s, in %s; ", r.Name, r.DefaultBranch, commit, where)
 		if cmd := strings.TrimSpace(r.TestCmd); cmd != "" {
 			line += fmt.Sprintf("its test command is `%s`", cmd)

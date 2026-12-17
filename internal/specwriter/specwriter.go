@@ -88,7 +88,63 @@ type Input struct {
 	// Telemetry is what the running app reported (telemetry.DB.Brief);
 	// empty: nothing.
 	Telemetry string
+	// QARunner is set when the project's QA server is a QA Runner, which
+	// builds each commit as the repository's qa-runner.yml says.
+	QARunner *RunnerManifest
 }
+
+// RunnerManifest is how a QA Runner project's qa-runner.yml stands.
+type RunnerManifest struct {
+	Repository string // the repository QA Runner deploys
+	// Have is ManifestPresent, ManifestMissing, or "" when Shipwerk has no
+	// checkout to look in.
+	Have string
+	// Pending names a spec, not yet implemented, that creates it.
+	Pending string
+}
+
+// RunnerManifest.Have values.
+const (
+	ManifestPresent = "present"
+	ManifestMissing = "missing"
+)
+
+// MustCreate tells whether this run's first spec must create the manifest.
+func (m *RunnerManifest) MustCreate() bool {
+	return m != nil && m.Have == ManifestMissing && m.Pending == ""
+}
+
+// manifestFormat is QA Runner's qa-runner.yml, for the spec writer.
+const manifestFormat = `The format (version 1; parsing is strict: unknown fields are refused):
+
+` + "```yaml" + `
+version: 1                 # required
+service:                   # exactly one service
+  build:
+    context: .             # default "."; inside the repository
+    dockerfile: Dockerfile # default "Dockerfile"; inside the repository
+    args: {KEY: value}     # optional build args
+  port: 8080               # required: the container port for HTTP traffic
+  env:                     # optional static variables (the QA_ prefix is reserved)
+    LOG_LEVEL: debug
+  ready:                   # optional readiness check, else the port accepting connections
+    path: /healthz         # HTTP GET on port
+    timeout: 60s           # max 10m
+  processes:               # optional extra processes in the same container
+    - name: worker
+      command: ["./worker"]
+  dependencies:
+    embedded: [sqlite]     # informational; sqlite is the only value
+    sidecars:              # databases QA Runner starts next to it
+      - name: db           # [a-z][a-z0-9_]{0,31}
+        type: postgres     # the only type
+        version: "16"      # "14", "15" or "16"
+  seed:
+    command: "./seed.sh"   # optional test data, run by sh -c
+    timeout: 5m            # max 30m
+` + "```" + `
+
+QA Runner builds the image from the Dockerfile and runs it with QA_PUBLIC_URL, QA_DEPLOYMENT_ID, QA_GIT_HASH and QA_PROJECT set, and for each sidecar <name> QA_SIDECAR_<NAME>_URL, _HOST, _PORT, _USER, _PASSWORD and _DATABASE (<NAME> uppercased). The app must listen on port on all interfaces and read its database settings from those variables.`
 
 // Output is what a reply asks to be stored.
 type Output struct {
@@ -242,6 +298,24 @@ func Prompt(in Input) string {
 			"and say what should change. Don't write specs only because something here is slow unless the work asks for it; " +
 			"mention it under \"Assumptions\" instead, as left out.\n")
 	}
+	if m := in.QARunner; m != nil {
+		fmt.Fprintf(&b, "\n# QA Runner\n\nThe project's QA server is a QA Runner: it builds and runs each commit of the repository %s as the file qa-runner.yml in its root says, from a Dockerfile. ", m.Repository)
+		switch {
+		case m.Pending != "":
+			fmt.Fprintf(&b, "The spec %q creates qa-runner.yml: don't create it again. When a spec changes how the app is built or started, its port, its readiness path or the database it needs, its plan updates qa-runner.yml to match.\n", m.Pending)
+		case m.Have == ManifestPresent:
+			b.WriteString("The repository has qa-runner.yml. When a spec changes how the app is built or started, its port, its readiness path or the database it needs, its plan updates qa-runner.yml (and the Dockerfile) to match.\n")
+		case m.Have == ManifestMissing:
+			b.WriteString("The repository has no qa-runner.yml yet, so nothing can be tested there. The first spec you write creates it, before anything else: " +
+				"qa-runner.yml and, if the repository has none, a Dockerfile that builds and runs the app, with the port, a readiness path if the app has one, " +
+				"the database it needs (sqlite embedded, or a postgres sidecar) and a seed command if testers need data. " +
+				"Name qa-runner.yml in that spec's title or summary. If there is no app to run yet, it creates the smallest server that answers on the port.\n")
+		default:
+			b.WriteString("If the code has no qa-runner.yml, the first spec you write creates it, and a Dockerfile if there is none. " +
+				"Otherwise, when a spec changes how the app is built or started, its port, its readiness path or the database it needs, its plan updates qa-runner.yml to match.\n")
+		}
+		b.WriteString("\n" + manifestFormat + "\n")
+	}
 	if in.ManualTesting {
 		b.WriteString("\n# Manual testing\n\nEvery spec is tested by hand on a running server (QA, or production without one) after it is merged. " +
 			"Give each spec a manual_test section: numbered steps a tester follows from the outside (browser, HTTP requests, command line), " +
@@ -269,6 +343,9 @@ func Parse(text string) (Output, error) { return parse(text, Rules{}) }
 type Rules struct {
 	ManualTest     bool // a manual_test section
 	AutomatedTests bool // an "Automated tests" section in its plan
+	// RunnerManifest: the first spec creates qa-runner.yml (its title,
+	// summary or plan names it).
+	RunnerManifest bool
 }
 
 // Parser returns a parser that also applies rules.
@@ -315,6 +392,9 @@ func parse(text string, rules Rules) (Output, error) {
 		}
 		if rules.AutomatedTests && !automatedTests.MatchString(plan) {
 			return Output{}, fmt.Errorf(`spec %d (%s) has no "## Automated tests" section in its plan; every spec needs one`, i+1, title)
+		}
+		if i == 0 && rules.RunnerManifest && !strings.Contains(title+"\n"+sp.Summary+"\n"+plan, "qa-runner.yml") {
+			return Output{}, fmt.Errorf("spec 1 (%s) doesn't create qa-runner.yml; the repository has none and the QA Runner needs it, so the first spec creates it", title)
 		}
 		out.Specs = append(out.Specs, store.Spec{Title: title, Summary: strings.TrimSpace(sp.Summary), BodyMD: plan, TestMD: test})
 	}

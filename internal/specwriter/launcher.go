@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"log"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/wigy/shipwerk/internal/agentkit"
@@ -93,7 +96,65 @@ func (l *Launcher) context(ctx context.Context, projectID int64) (Input, error) 
 		return in, err
 	}
 	in.Telemetry = brief(ctx, l.Telemetry, projectID)
+	if in.QARunner, err = runnerManifest(ctx, st, projectID); err != nil {
+		return in, err
+	}
 	return in, nil
+}
+
+// ManifestFile is QA Runner's manifest, in the repository's root.
+const ManifestFile = "qa-runner.yml"
+
+// runnerManifest is set when the project's QA server is a QA Runner: its
+// repository, and which spec, if any, is to create qa-runner.yml. Whether
+// the repository has one is found in the run's copy of the code
+// (settleManifest).
+func runnerManifest(ctx context.Context, st *store.Store, projectID int64) (*RunnerManifest, error) {
+	t, err := st.DeployTarget(ctx, projectID, store.EnvQA)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && !t.Runner()) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	m := &RunnerManifest{Repository: t.RepoName}
+	specs, err := st.Specs(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	for _, sp := range specs {
+		if sp.Status != store.SpecRejected && !sp.Implemented() && strings.Contains(sp.Title+"\n"+sp.Summary+"\n"+sp.BodyMD, ManifestFile) {
+			m.Pending = sp.Title
+			break
+		}
+	}
+	return m, nil
+}
+
+// settleManifest sets whether the QA Runner's repository has qa-runner.yml:
+// in the copy of its default branch, or missing when the repository is
+// still empty. Unknown when there is no code to look at.
+func settleManifest(ctx context.Context, m *RunnerManifest, code agentkit.Code, repos []store.Repository) {
+	if m == nil {
+		return
+	}
+	if dir, ok := code.Repos[m.Repository]; ok {
+		m.Have = ManifestMissing
+		if _, err := os.Stat(filepath.Join(dir, ManifestFile)); err == nil {
+			m.Have = ManifestPresent
+		}
+		return
+	}
+	for _, r := range repos {
+		if r.Name == m.Repository && r.LocalPath != "" && r.CheckoutError == "" {
+			if _, err := agentkit.Git(ctx, r.LocalPath, "rev-parse", "--git-dir"); err != nil {
+				return
+			}
+			if _, err := agentkit.Git(ctx, r.LocalPath, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+				m.Have = ManifestMissing // an empty repository
+			}
+		}
+	}
 }
 
 // brief is what the project's running app reported, for the prompt; a
@@ -164,7 +225,13 @@ func (l *Launcher) run(ctx context.Context, agent store.Agent, runID int64, in I
 	}
 	defer code.Remove()
 	in.Code = code.Notes
-	prompt, parse := Prompt(in), Parser(Rules{ManualTest: in.ManualTesting, AutomatedTests: checkpoint.TestsRequirement(in.AutomatedTests) != ""})
+	if in.QARunner != nil {
+		m := *in.QARunner // in is shared with the recorded prompt
+		settleManifest(ctx, &m, code, in.Repositories)
+		in.QARunner = &m
+	}
+	prompt, parse := Prompt(in), Parser(Rules{ManualTest: in.ManualTesting, AutomatedTests: checkpoint.TestsRequirement(in.AutomatedTests) != "",
+		RunnerManifest: in.QARunner.MustCreate()})
 	var text string
 	var inTok, outTok int
 	for attempt := 0; attempt < 2; attempt++ {
