@@ -92,6 +92,8 @@
       <span class="muted small">{{if .Commits}}{{.Commits}} commit(s) on <code>{{.Branch}}</code>{{else if .Error}}{{.Error}}{{end}}</span></p>
     {{end}}
     {{with .InLine}}<p class="in-line small">{{.}}</p>{{end}}
+    {{with .Deps}}<p class="small">Builds on, so starts on its own only after these are merged:</p>
+    <ul class="small">{{range .}}<li><a href="/projects/{{$.Project.ID}}/specs/{{.ID}}">{{.Title}}</a> <span class="muted">({{if .WorkItemID}}work item {{.WorkItemID}}{{else}}{{.ModuleKey}}{{end}})</span> <span class="pill pill-{{.Label}}">{{label .Label}}</span></li>{{end}}</ul>{{end}}
     {{if .Spec.Implemented}}
       <p class="implemented-note"><span class="pill pill-implemented">implemented</span>
         {{if .Spec.ImplementedJob}}by <a href="/projects/{{.Project.ID}}/jobs/{{.Spec.ImplementedJob}}">job {{.Spec.ImplementedJob}}</a>, merged{{else}}marked by {{.Spec.ImplementedBy}}{{end}} {{.Spec.ImplementedAt}}</p>

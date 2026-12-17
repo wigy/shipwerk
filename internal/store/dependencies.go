@@ -1,0 +1,152 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"slices"
+)
+
+// Which plan relations make a module wait for another: a module is coded
+// after the modules it depends on, uses or extends ("contains" doesn't
+// order them).
+var prerequisiteKinds = map[string]bool{"depends_on": true, "uses": true, "extends": true}
+
+// Prerequisites returns, by module key, the modules each must wait for:
+// those it depends on, uses or extends, leaving out relations in a cycle
+// (they would wait for each other forever).
+func Prerequisites(rels []Relation) map[string][]string {
+	edges := map[string][]string{}
+	for _, r := range rels {
+		if prerequisiteKinds[r.Kind] && r.From != r.To && !slices.Contains(edges[r.From], r.To) {
+			edges[r.From] = append(edges[r.From], r.To)
+		}
+	}
+	reaches := func(from, to string) bool {
+		seen := map[string]bool{}
+		stack := []string{from}
+		for len(stack) > 0 {
+			n := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if n == to {
+				return true
+			}
+			if seen[n] {
+				continue
+			}
+			seen[n] = true
+			stack = append(stack, edges[n]...)
+		}
+		return false
+	}
+	out := map[string][]string{}
+	for from, tos := range edges {
+		for _, to := range tos {
+			if !reaches(to, from) {
+				out[from] = append(out[from], to)
+			}
+		}
+	}
+	return out
+}
+
+// OrderByPrerequisites sorts module keys so that a module comes after the
+// ones it waits for; otherwise (and within cycles) the given order stays.
+func OrderByPrerequisites(keys []string, rels []Relation) []string {
+	pre := Prerequisites(rels)
+	in := map[string]bool{}
+	for _, k := range keys {
+		in[k] = true
+	}
+	var out []string
+	done := map[string]bool{}
+	var visit func(k string, path map[string]bool)
+	visit = func(k string, path map[string]bool) {
+		if done[k] || path[k] {
+			return
+		}
+		path[k] = true
+		for _, p := range pre[k] {
+			if in[p] {
+				visit(p, path)
+			}
+		}
+		delete(path, k)
+		done[k] = true
+		out = append(out, k)
+	}
+	for _, k := range keys {
+		visit(k, map[string]bool{})
+	}
+	return out
+}
+
+// stillToBuild tells whether a spec is still to be built: not rejected and not
+// implemented.
+func stillToBuild(sp Spec) bool { return sp.Status != SpecRejected && !sp.Implemented() }
+
+// SpecDependencies returns the specs sp depends on, in the order they
+// were named.
+func (s *Store) SpecDependencies(ctx context.Context, projectID, specID int64) ([]Spec, error) {
+	return s.querySpecs(ctx, `JOIN spec_dependencies sd ON sd.depends_on = s.id
+		WHERE s.project_id = ? AND sd.spec_id = ? ORDER BY sd.rowid`, projectID, specID)
+}
+
+// WaitsFor tells what keeps an approved spec from being coded on its own,
+// or "" when nothing does: a spec it depends on that is still to be built,
+// or, for a module's spec, a module it waits for (Prerequisites) that
+// still has specs to build. A person may still start it.
+func (s *Store) WaitsFor(ctx context.Context, sp Spec) (string, error) {
+	deps, err := s.SpecDependencies(ctx, sp.ProjectID, sp.ID)
+	if err != nil {
+		return "", err
+	}
+	for _, d := range deps {
+		if stillToBuild(d) {
+			return fmt.Sprintf("Waits for spec %q (%s) to be merged: it builds on it.", d.Title, d.ModuleKey), nil
+		}
+	}
+	if sp.WorkItemID != 0 {
+		return "", nil
+	}
+	rels, err := s.Relations(ctx, sp.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	pre := Prerequisites(rels)[sp.ModuleKey]
+	if len(pre) == 0 {
+		return "", nil
+	}
+	mods, err := s.Modules(ctx, sp.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	for _, key := range pre {
+		i := slices.IndexFunc(mods, func(m Module) bool { return m.Key == key })
+		if i < 0 || mods[i].Status == "complete" {
+			continue
+		}
+		specs, err := s.ModuleSpecs(ctx, sp.ProjectID, key)
+		if err != nil {
+			return "", err
+		}
+		for _, o := range specs {
+			if o.WorkItemID != 0 || !stillToBuild(o) {
+				continue
+			}
+			// A spec there that waits for one of this module's own
+			// specs comes after them, whatever the plan says.
+			waitsForUs := false
+			odeps, err := s.SpecDependencies(ctx, sp.ProjectID, o.ID)
+			if err != nil {
+				return "", err
+			}
+			for _, d := range odeps {
+				waitsForUs = waitsForUs || (stillToBuild(d) && d.WorkItemID == 0 && d.ModuleKey == sp.ModuleKey)
+			}
+			if !waitsForUs {
+				return fmt.Sprintf("Waits for module %s, which it builds on: its spec %q isn't merged yet.", mods[i].Title, o.Title), nil
+			}
+		}
+	}
+	return "", nil
+}

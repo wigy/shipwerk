@@ -263,6 +263,11 @@ func (h CodingStage) Poll(ctx context.Context, run Run, ref string) (Outcome, er
 				continue // merged in an earlier run
 			}
 			if active == 0 {
+				if why, err := h.Store.WaitsFor(ctx, sp); err != nil {
+					return Outcome{}, err
+				} else if why != "" {
+					return Outcome{Status: Pending, Message: fmt.Sprintf("%q: %s", sp.Title, why)}, nil
+				}
 				active, err = h.Coding.Submit(ctx, w.ProjectID, sp.ID, run.ActorID)
 				var invalid store.ValidationError
 				if errors.Is(err, store.ErrModuleBusy) {

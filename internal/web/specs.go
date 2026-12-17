@@ -354,6 +354,11 @@ func (s *Server) renderSpec(w http.ResponseWriter, r *http.Request, p store.Proj
 		s.fail(w, err)
 		return
 	}
+	deps, err := s.store.SpecDependencies(ctx, p.ID, sp.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	testing, err := s.store.ProjectCheckpoint(ctx, p.ID, "manual_testing")
 	if err != nil {
 		s.fail(w, err)
@@ -367,7 +372,7 @@ func (s *Server) renderSpec(w http.ResponseWriter, r *http.Request, p store.Proj
 		actions[a] = true
 	}
 	s.renderStatus(w, code, "spec", map[string]any{"Project": p, "Spec": sp, "HTML": s.renderHTML(plan), "Noted": s.specQuestionRows(noted),
-		"TestHTML": s.renderHTML(sp.TestMD), "Testing": checkpoint.ManualTests(testing.Mode), "Jobs": jobs, "ModuleJob": moduleJob, "Repos": repos, "AutoStart": startCoding.IsAuto(), "InLine": line[sp.ID],
+		"TestHTML": s.renderHTML(sp.TestMD), "Testing": checkpoint.ManualTests(testing.Mode), "Jobs": jobs, "ModuleJob": moduleJob, "Repos": repos, "AutoStart": startCoding.IsAuto(), "InLine": line[sp.ID], "Deps": deps,
 		"CanStart": s.opts.Orchestrator != nil, "OpenQuestions": len(open), "QuestionsURL": questionsAt, "WorkEnabled": s.opts.Work != nil,
 		"Form": form, "Message": msg, "Actions": actions, "Editing": r.URL.Query().Has("edit") || code != http.StatusOK})
 }

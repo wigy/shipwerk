@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 )
 
@@ -90,7 +91,7 @@ func TestSpecTransitions(t *testing.T) {
 		err := s.DecideSpec(ctx, 1, id, c.action, c.note, before.Version, wigy)
 		after, _ := s.Spec(ctx, 1, id)
 		if c.want == "" {
-			if err == nil || after != before {
+			if err == nil || !reflect.DeepEqual(after, before) {
 				t.Errorf("%s + %s: not refused (%v)", c.from, c.action, err)
 			}
 			continue

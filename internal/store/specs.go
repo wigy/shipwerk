@@ -49,6 +49,9 @@ type Spec struct {
 	ImplementedBy  string
 	ImplementedAt  string
 	ImplementedJob int64
+	// DependsOn are specs of other modules or work items this one builds
+	// on, when it is stored (ApplySpecs); see SpecDependencies.
+	DependsOn []int64
 }
 
 // Implemented reports whether the spec's code is done.
@@ -164,13 +167,24 @@ func (s *Store) applySpecs(ctx context.Context, b specBatch, response string, in
 		return err
 	}
 	for i, sp := range b.specs {
-		if _, err := tx.ExecContext(ctx, `
+		res, err := tx.ExecContext(ctx, `
 			INSERT INTO specs (project_id, module_id, module_key, module_title, work_item_id, run_id, position,
 			                   title, summary, body_md, test_md, status, decision_note, decided_by, decided_at, created_by)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IS NULL THEN NULL ELSE `+isoNow+` END, ?)`,
 			b.projectID, nullID(m.ID), m.Key, m.Title, nullID(b.workItemID), b.runID, i, sp.Title, sp.Summary, sp.BodyMD, sp.TestMD,
-			status, note, decidedBy, decidedBy, b.actorID); err != nil {
+			status, note, decidedBy, decidedBy, b.actorID)
+		if err != nil {
 			return err
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		for _, d := range sp.DependsOn {
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO spec_dependencies (spec_id, depends_on)
+				SELECT ?, id FROM specs WHERE id = ? AND project_id = ? AND id != ?`, id, d, b.projectID, id); err != nil {
+				return err
+			}
 		}
 	}
 	if err := addSourceQuestions(ctx, tx, b.projectID, b.runID, b.actorID, TopicSpecs, b.sourceKind, b.sourceRef, b.questions, answers.IsAuto()); err != nil {

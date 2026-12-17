@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/wigy/shipwerk/internal/agentkit"
@@ -41,7 +43,8 @@ Reply with one JSON object and nothing else (no Markdown fences, no commentary):
       "title": "short imperative name of the unit of work",
       "summary": "one or two sentences",
       "plan": "the full spec in Markdown",
-      "manual_test": "how a tester checks this spec on the running server, in Markdown (see Manual testing in the input)"
+      "manual_test": "how a tester checks this spec on the running server, in Markdown (see Manual testing in the input)",
+      "depends_on": [the numbers of specs listed under "Specs other work will deliver" that must be merged before this one; empty if none]
     }
   ],
   "questions": [
@@ -49,7 +52,7 @@ Reply with one JSON object and nothing else (no Markdown fences, no commentary):
   ]
 }
 
-Return only new specs, in implementation order. When you lack information, ask the human instead of guessing. Return specs, questions or both, but at least one of them; use an empty array for the other.
+Return only new specs, in implementation order. Your own specs are built one after another in that order, so don't list them in depends_on. When you lack information, ask the human instead of guessing. Return specs, questions or both, but at least one of them; use an empty array for the other.
 Questions:
 - Ask about every choice that is the person's to make: what users or operators would notice (behaviour, limits, how long data is kept, what happens on failure, what has to be set up around the app), what affects security or cost, and what is hard to change later. Give each a suggestion.
 - When you can write the spec on your suggestion, do, and say so under "Assumptions"; the person's answer reaches the coding agent and wins. When the answer would change the spec itself, ask and leave the spec for the next run.
@@ -88,6 +91,10 @@ type Input struct {
 	// Telemetry is what the running app reported (telemetry.DB.Brief);
 	// empty: nothing.
 	Telemetry string
+	// OtherSpecs are the specs of other modules and work items that are
+	// still to be built (not rejected, not implemented): the spec writer
+	// builds on them and may name them in depends_on.
+	OtherSpecs []store.Spec
 	// AutoAnswers: the project answers the spec writer's questions with its
 	// own suggestions (the answer_questions checkpoint).
 	AutoAnswers bool
@@ -255,6 +262,24 @@ func Prompt(in Input) string {
 			}
 		}
 	}
+	if len(in.OtherSpecs) > 0 {
+		b.WriteString("\n# Specs other work will deliver (not merged yet)\n\n" +
+			"Other modules and work items have these specs, written and not yet in the code. Build on them: " +
+			"don't specify again what one of them sets up (the project skeleton, test tooling, CI, build files, shared helpers), " +
+			"and write against the interfaces they describe. When a spec of yours needs one of them merged first, put its number in that spec's depends_on: " +
+			"Shipwerk then starts it only after that one is merged. Name only what it really needs.\n\n")
+		for _, sp := range in.OtherSpecs {
+			where := "module " + sp.ModuleKey
+			if sp.WorkItemID != 0 {
+				where = fmt.Sprintf("work item %d", sp.WorkItemID)
+			}
+			fmt.Fprintf(&b, "- %d: %s (%s, %s)", sp.ID, sp.Title, where, label(sp.Status))
+			if s := strings.TrimSpace(sp.Summary); s != "" {
+				b.WriteString(": " + strings.ReplaceAll(s, "\n", " "))
+			}
+			b.WriteString("\n")
+		}
+	}
 	questions := func(heading string, list []store.Question) {
 		if len(list) == 0 {
 			return
@@ -360,6 +385,9 @@ type Rules struct {
 	// with something to see from outside have one (the agent decides).
 	ManualTest     bool
 	AutomatedTests bool // an "Automated tests" section in its plan
+	// Known are the spec ids depends_on may name (Input.OtherSpecs);
+	// others are dropped.
+	Known map[int64]bool
 	// RunnerManifest: the first spec creates qa-runner.yml (its title,
 	// summary or plan names it).
 	RunnerManifest bool
@@ -384,6 +412,7 @@ func parse(text string, rules Rules) (Output, error) {
 			Summary string `json:"summary"`
 			Plan    string `json:"plan"`
 			Test    string `json:"manual_test"`
+			Deps    []any  `json:"depends_on"`
 		} `json:"specs"`
 		Questions []struct {
 			Question string `json:"question"`
@@ -413,7 +442,14 @@ func parse(text string, rules Rules) (Output, error) {
 		if i == 0 && rules.RunnerManifest && !strings.Contains(title+"\n"+sp.Summary+"\n"+plan, "qa-runner.yml") {
 			return Output{}, fmt.Errorf("spec 1 (%s) doesn't create qa-runner.yml; the repository has none and the QA Runner needs it, so the first spec creates it", title)
 		}
-		out.Specs = append(out.Specs, store.Spec{Title: title, Summary: strings.TrimSpace(sp.Summary), BodyMD: plan, TestMD: test})
+		var deps []int64
+		for _, d := range sp.Deps {
+			id, ok := specNumber(d)
+			if ok && rules.Known[id] && !slices.Contains(deps, id) {
+				deps = append(deps, id)
+			}
+		}
+		out.Specs = append(out.Specs, store.Spec{Title: title, Summary: strings.TrimSpace(sp.Summary), BodyMD: plan, TestMD: test, DependsOn: deps})
 	}
 	for _, q := range r.Questions {
 		if t := strings.TrimSpace(q.Question); t != "" {
@@ -424,4 +460,17 @@ func parse(text string, rules Rules) (Output, error) {
 		return Output{}, errors.New("reply has no specs and no questions")
 	}
 	return out, nil
+}
+
+// specNumber reads a depends_on entry: a number, or a string such as "57"
+// or "#57".
+func specNumber(v any) (int64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return int64(x), x == float64(int64(x)) && x > 0
+	case string:
+		n, err := strconv.ParseInt(strings.TrimPrefix(strings.TrimSpace(x), "#"), 10, 64)
+		return n, err == nil && n > 0
+	}
+	return 0, false
 }

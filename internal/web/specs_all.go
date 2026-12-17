@@ -75,11 +75,24 @@ func (s *Server) makeAllSpecs(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	var ids []int64
+	// Modules others build on go first, so the spec writer sees their specs
+	// when it writes the others'.
+	rels, err := s.store.Relations(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	var keys []string
+	byKey := map[string]int64{}
 	for _, m := range views {
 		if needsSpecs(m) {
-			ids = append(ids, m.ID)
+			keys = append(keys, m.Key)
+			byKey[m.Key] = m.ID
 		}
+	}
+	var ids []int64
+	for _, k := range store.OrderByPrerequisites(keys, rels) {
+		ids = append(ids, byKey[k])
 	}
 	s.queueSpecs(p.ID, ids, s.who(ctx).ID)
 	http.Redirect(w, r, planningURL(p.ID), http.StatusSeeOther)

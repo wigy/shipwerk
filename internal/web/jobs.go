@@ -100,6 +100,11 @@ func (s *Server) inLine(ctx context.Context, projectID int64, specs []store.Spec
 		switch {
 		case errors.Is(err, store.ErrNotFound): // it or one before it starts now
 			out[sp.ID] = "In line: starts on its own."
+			if why, err := s.store.WaitsFor(ctx, sp); err != nil {
+				return nil, err
+			} else if why != "" {
+				out[sp.ID] = "In line: " + why + " It starts on its own after that."
+			}
 		case err != nil:
 			return nil, err
 		case j.Active():

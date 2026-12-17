@@ -30,8 +30,15 @@ func (s *Store) NextSpecs(ctx context.Context) ([]Spec, error) {
 		return nil, err
 	}
 	var out []Spec
+	var last Spec // the module last looked at: only its first spec may start
 	for _, sp := range sps {
-		if n := len(out); n > 0 && out[n-1].ProjectID == sp.ProjectID && out[n-1].ModuleKey == sp.ModuleKey {
+		if last.ID != 0 && last.ProjectID == sp.ProjectID && last.ModuleKey == sp.ModuleKey {
+			continue
+		}
+		last = sp
+		if why, err := s.WaitsFor(ctx, sp); err != nil {
+			return nil, err
+		} else if why != "" {
 			continue
 		}
 		out = append(out, sp)
@@ -49,6 +56,11 @@ func (s *Store) NextSpec(ctx context.Context, projectID int64, moduleKey string)
 		return Spec{}, err
 	}
 	if len(sps) == 0 {
+		return Spec{}, ErrNotFound
+	}
+	if why, err := s.WaitsFor(ctx, sps[0]); err != nil {
+		return Spec{}, err
+	} else if why != "" {
 		return Spec{}, ErrNotFound
 	}
 	return sps[0], nil

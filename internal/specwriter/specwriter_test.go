@@ -3,6 +3,7 @@ package specwriter
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -278,5 +279,27 @@ func TestPromptOtherAnswers(t *testing.T) {
 	p := Prompt(Input{OtherAnswers: []store.Question{{Question: "Format?", Answer: "YAML.", SourceKind: store.SourceModule, SourceRef: "files"}}})
 	if !strings.Contains(p, "About module files\nQ: Format?\nA: YAML.") {
 		t.Errorf("prompt lacks the answer:\n%s", p)
+	}
+}
+
+// The prompt lists other work's specs, and depends_on keeps only their
+// numbers, once each.
+func TestDependsOn(t *testing.T) {
+	other := []store.Spec{
+		{ID: 57, Title: "Set up the project", ModuleKey: "core", Status: store.SpecApproved, Summary: "Vite and Vitest."},
+		{ID: 60, Title: "Fix input", WorkItemID: 4, Status: store.SpecWaiting},
+	}
+	p := Prompt(Input{OtherSpecs: other})
+	for _, want := range []string{"# Specs other work will deliver", "- 57: Set up the project (module core, approved): Vite and Vitest.", "- 60: Fix input (work item 4,"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(Prompt(Input{}), "Specs other work will deliver") {
+		t.Error("section without other specs")
+	}
+	out, err := Parser(Rules{Known: map[int64]bool{57: true, 60: true}})(`{"specs":[{"title":"A","plan":"p","depends_on":[57,"#60",57,3,"x",1.5]}],"questions":[]}`)
+	if err != nil || !slices.Equal(out.Specs[0].DependsOn, []int64{57, 60}) {
+		t.Fatalf("%+v %v", out, err)
 	}
 }

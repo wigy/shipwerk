@@ -102,6 +102,31 @@ func (l *Launcher) context(ctx context.Context, projectID int64) (Input, error) 
 	return in, nil
 }
 
+// otherSpecs are the project's specs still to be built (not rejected, not
+// implemented), but those of the run's own module or item (own).
+func (l *Launcher) otherSpecs(ctx context.Context, projectID int64, own func(store.Spec) bool) ([]store.Spec, error) {
+	all, err := l.Store.Specs(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	var out []store.Spec
+	for _, sp := range all {
+		if sp.Status != store.SpecRejected && !sp.Implemented() && !own(sp) {
+			out = append(out, sp)
+		}
+	}
+	return out, nil
+}
+
+// known are the ids depends_on may name.
+func known(specs []store.Spec) map[int64]bool {
+	m := map[int64]bool{}
+	for _, sp := range specs {
+		m[sp.ID] = true
+	}
+	return m
+}
+
 // ManifestFile is QA Runner's manifest, in the repository's root.
 const ManifestFile = "qa-runner.yml"
 
@@ -231,7 +256,7 @@ func (l *Launcher) run(ctx context.Context, agent store.Agent, runID int64, in I
 		in.QARunner = &m
 	}
 	prompt, parse := Prompt(in), Parser(Rules{ManualTest: in.ManualTesting, AutomatedTests: checkpoint.TestsRequirement(in.AutomatedTests) != "",
-		RunnerManifest: in.QARunner.MustCreate()})
+		RunnerManifest: in.QARunner.MustCreate(), Known: known(in.OtherSpecs)})
 	var text string
 	var inTok, outTok int
 	for attempt := 0; attempt < 2; attempt++ {
@@ -281,6 +306,9 @@ func (l *Launcher) Module(ctx context.Context, projectID int64, m store.Module, 
 		return 0, err
 	}
 	in.Module = m
+	if in.OtherSpecs, err = l.otherSpecs(ctx, projectID, func(sp store.Spec) bool { return sp.WorkItemID == 0 && sp.ModuleKey == m.Key }); err != nil {
+		return 0, err
+	}
 	if in.AutoAnswers, err = l.Store.AnswerWithSuggestions(ctx, projectID, store.SourceModule, m.Key); err != nil {
 		return 0, err
 	}
@@ -322,6 +350,9 @@ func (l *Launcher) WorkItem(ctx context.Context, w store.WorkItem, feedback []st
 		}
 	}
 	if in.ExistingSpecs, err = l.Store.WorkItemSpecs(ctx, w.ProjectID, w.ID); err != nil {
+		return 0, err
+	}
+	if in.OtherSpecs, err = l.otherSpecs(ctx, w.ProjectID, func(sp store.Spec) bool { return sp.WorkItemID == w.ID }); err != nil {
 		return 0, err
 	}
 	if in.AutoAnswers, err = l.Store.AnswerWithSuggestions(ctx, w.ProjectID, store.SourceWorkItem, strconv.FormatInt(w.ID, 10)); err != nil {

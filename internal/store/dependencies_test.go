@@ -1,0 +1,106 @@
+package store
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestPrerequisites(t *testing.T) {
+	rels := []Relation{
+		{From: "game", To: "core", Kind: "depends_on"},
+		{From: "game", To: "audio", Kind: "uses"},
+		{From: "core", To: "parts", Kind: "contains"}, // doesn't order
+		{From: "x", To: "y", Kind: "uses"},            // a cycle: ignored
+		{From: "y", To: "x", Kind: "depends_on"},
+	}
+	pre := Prerequisites(rels)
+	if got := pre["game"]; !slices.Equal(got, []string{"core", "audio"}) {
+		t.Errorf("game waits for %v", got)
+	}
+	if len(pre["core"]) != 0 || len(pre["x"]) != 0 || len(pre["y"]) != 0 {
+		t.Errorf("%v", pre)
+	}
+	got := OrderByPrerequisites([]string{"game", "x", "audio", "core", "y"}, rels)
+	if strings.Join(got, ",") != "core,audio,game,x,y" {
+		t.Errorf("order %v", got)
+	}
+}
+
+// A module's specs start once the modules it builds on have none left to
+// build, and a spec once the specs it names are merged; a spec there that
+// waits for this module's own doesn't hold it back.
+func TestWaitsFor(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	planner, _ := s.Agent(ctx, "vision_to_plan")
+	run, _ := s.StartRun(ctx, 1, planner, 0, 1, "p")
+	must(t, s.ApplyPlan(ctx, 1, run, planner.ActorID, Plan{
+		Modules:   []Module{{Key: "core", Title: "Core"}, {Key: "game", Title: "Game"}, {Key: "audio", Title: "Audio"}},
+		Relations: []Relation{{From: "game", To: "core", Kind: "depends_on"}},
+	}, "", 0, 0))
+	// Specs written for the plan's modules, as the spec writer stores them.
+	writeSpecs := func(t *testing.T, s *Store, key string, specs ...Spec) error {
+		mods, _ := s.Modules(ctx, 1)
+		i := slices.IndexFunc(mods, func(m Module) bool { return m.Key == key })
+		agent, _ := s.Agent(ctx, "module_to_specs")
+		run, err := s.StartRun(ctx, 1, agent, mods[i].ID, agent.ActorID, "p")
+		if err != nil {
+			return err
+		}
+		return s.ApplySpecs(ctx, 1, run, agent.ActorID, mods[i], specs, nil, "r", 0, 0)
+	}
+	must(t, writeSpecs(t, s, "core", Spec{Title: "Skeleton", BodyMD: "x"}))
+	must(t, writeSpecs(t, s, "game", Spec{Title: "Loop", BodyMD: "x"}))
+	byTitle := func(title string) Spec {
+		all, _ := s.Specs(ctx, 1)
+		for _, sp := range all {
+			if sp.Title == title {
+				return sp
+			}
+		}
+		t.Fatalf("no spec %q", title)
+		return Spec{}
+	}
+	skeleton := byTitle("Skeleton")
+	must(t, writeSpecs(t, s, "audio", Spec{Title: "Sounds", BodyMD: "x", DependsOn: []int64{skeleton.ID, 99999}}))
+	for _, title := range []string{"Skeleton", "Loop", "Sounds"} {
+		must(t, s.DecideSpec(ctx, 1, byTitle(title).ID, SpecApprove, "", 0, 1))
+	}
+	next := func() string {
+		sps, err := s.NextSpecs(ctx)
+		must(t, err)
+		var out []string
+		for _, sp := range sps {
+			out = append(out, sp.Title)
+		}
+		return strings.Join(out, ",")
+	}
+	if got := next(); got != "Skeleton" {
+		t.Fatalf("next: %s", got)
+	}
+	if why, _ := s.WaitsFor(ctx, byTitle("Loop")); !strings.Contains(why, `module Core`) || !strings.Contains(why, `"Skeleton"`) {
+		t.Errorf("loop: %q", why)
+	}
+	if why, _ := s.WaitsFor(ctx, byTitle("Sounds")); !strings.Contains(why, `spec "Skeleton" (core)`) {
+		t.Errorf("sounds: %q", why)
+	}
+	if deps, _ := s.SpecDependencies(ctx, 1, byTitle("Sounds").ID); len(deps) != 1 || deps[0].ID != skeleton.ID {
+		t.Errorf("dependencies %+v", deps) // the unknown id is dropped
+	}
+	must(t, s.DecideSpec(ctx, 1, skeleton.ID, SpecImplemented, "", 0, 1))
+	if got := next(); got != "Sounds,Loop" {
+		t.Fatalf("after the skeleton: %s", got)
+	}
+
+	// Core gets a spec that builds on Game's loop: Game doesn't wait for it.
+	must(t, writeSpecs(t, s, "core", Spec{Title: "Hooks", BodyMD: "x", DependsOn: []int64{byTitle("Loop").ID}}))
+	must(t, s.DecideSpec(ctx, 1, byTitle("Hooks").ID, SpecApprove, "", 0, 1))
+	if why, _ := s.WaitsFor(ctx, byTitle("Loop")); why != "" {
+		t.Errorf("loop waits for a spec that waits for it: %q", why)
+	}
+	if got := next(); got != "Sounds,Loop" {
+		t.Fatalf("with hooks: %s", got)
+	}
+}
