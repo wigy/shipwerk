@@ -122,6 +122,26 @@
     }
   });
 
+  // A form being submitted dims the button that sent it until the next
+  // page arrives, and refuses a second submit meanwhile. A class, not
+  // disabled: a disabled button would drop its name=value from the post.
+  // On window, so it runs after the handlers above (data-confirm) and
+  // sees whether one cancelled the submit.
+  window.addEventListener("submit", (e) => {
+    const f = e.target;
+    if (!(f instanceof HTMLFormElement) || f.dataset.autosaveUrl) return;
+    if (f.classList.contains("submitting")) { e.preventDefault(); return; }
+    if (e.defaultPrevented) return;
+    f.classList.add("submitting");
+    const b = e.submitter || f.querySelector("button[type=submit], button:not([type])");
+    if (b) b.classList.add("busy");
+  });
+  // Back/forward may show the page from cache as it was left.
+  window.addEventListener("pageshow", () => {
+    document.querySelectorAll("form.submitting").forEach((f) => f.classList.remove("submitting"));
+    document.querySelectorAll("button.busy").forEach((b) => b.classList.remove("busy"));
+  });
+
   // Live regions: replace the element's HTML with data-live-url every 5 s
   // while the tab is visible. Skipped while focus is inside it (keyboard
   // users keep their place) or a form in it is being submitted. A failed

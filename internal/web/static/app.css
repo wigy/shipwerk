@@ -121,6 +121,7 @@ p.err[role=alert], .test.err { background:var(--red-bg); border:1px solid var(--
 button, a.button { display:inline-flex; align-items:center; gap:.4rem; padding:.5rem 1rem; border:1px solid transparent; border-radius:var(--radius-sm); background:var(--accent); color:#fff; font:inherit; font-size:.92rem; font-weight:600; line-height:1.2; cursor:pointer; box-shadow:var(--shadow); transition:background .12s, border-color .12s; }
 button:hover, a.button:hover { background:var(--accent-hover); text-decoration:none; }
 button:disabled { background:#98a2b3; cursor:progress; box-shadow:none; }
+button.busy, button.busy:hover { opacity:.55; cursor:progress; box-shadow:none; }
 button.secondary, a.button.secondary { background:var(--surface); color:var(--fg-2); border-color:var(--line-2); }
 button.secondary:hover, a.button.secondary:hover { background:var(--gray-bg); }
 button.approve, .decision .approve { background:#079455; }
