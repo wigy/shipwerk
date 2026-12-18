@@ -6,6 +6,12 @@
   <p class="lead">A release tags the commit that passed QA with the next version, pushes the tag and deploys it to production. Versions are <code>vMAJOR.MINOR.PATCH</code>: the major number counts the <a href="/projects/{{$id}}/milestones">milestones</a> marked done, features bump the minor number and fixes the patch number. Builds deployed before release are called <code>vX.Y.Z-rc.N+commit</code>.</p>
 </div>
 {{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}
+{{if or .Production .QA}}
+<ul class="list compact app-servers">
+  {{with .Production}}<li>{{template "release-server" .}}</li>{{end}}
+  {{with .QA}}<li>{{template "release-server" .}}</li>{{end}}
+</ul>
+{{end}}
 
 {{with .Plan}}
 <section class="card release-next">
@@ -37,6 +43,14 @@
       <label>Version <span class="muted">(empty: {{.Version}})</span> <input name="version" placeholder="{{.Version}}" spellcheck="false"></label>
       <button type="submit" class="approve">Release</button>
     </form>
+    {{if $.QATarget}}
+    <form method="post" action="/projects/{{$id}}/releases/qa" class="release-qa"
+      {{if $.QAHolder}}data-confirm="Job {{$.QAHolder}} is being tested on QA. Deploy {{slice .Commit 0 12}} there in its place?"{{end}}>
+      <button type="submit" class="secondary">Deploy to QA</button>
+      <span class="muted small">{{with $.QA}}{{if eq .Commit $.Plan.Commit}}{{if .Up}}QA runs this commit.{{else if eq .Status "running"}}Deploying this commit to QA…{{end}}{{end}}{{end}}
+        Try <code>{{slice .Commit 0 12}}</code> on the QA server before releasing it.</span>
+    </form>
+    {{end}}
   {{end}}
 </section>
 {{else}}{{if not .Enabled}}<p class="muted">Releases are not available in this server.</p>{{end}}
@@ -61,4 +75,15 @@
   {{end}}
 </ul>
 {{else}}<p class="muted">No releases yet.</p>{{end}}
+{{end}}
+
+{{define "release-server"}}
+<strong>{{if eq .Env "qa"}}QA{{else}}Production{{end}}</strong>
+<span class="muted small">{{if .Version}}{{.Version}}{{else}}<code>{{slice .Commit 0 12}}</code>{{end}}</span>
+{{if eq .Status "running"}}<span class="pill pill-release-deploying">deploying</span>
+{{else if eq .Status "failed"}}<span class="pill pill-release-failed">failed</span>
+{{else if .Ended}}<span class="muted small">ended: {{.Ended}}</span>
+{{else}}<span class="pill pill-release-done">up</span>{{end}}
+<span class="small"><a href="/projects/{{.ProjectID}}/deployments/{{.ID}}">log</a></span>
+{{if and .Up .URL}}<a class="button small" href="{{.URL}}" target="_blank" rel="noopener">Open app ↗</a>{{end}}
 {{end}}

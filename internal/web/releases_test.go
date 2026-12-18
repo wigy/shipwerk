@@ -51,6 +51,36 @@ func TestReleasesPage(t *testing.T) {
 			t.Errorf("plan lacks %q", want)
 		}
 	}
+	// The release's commit can be tried on QA first, then opened there.
+	if strings.Contains(body, "Deploy to QA") {
+		t.Error("Deploy to QA offered without a QA server")
+	}
+	if res, body := e.post(t, "/projects/1/releases/qa", url.Values{}); res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "QA has no deployment configured") {
+		t.Fatalf("QA deploy without a server: %d", res.StatusCode)
+	}
+	repo, _ := e.st.Repositories(ctx, 1)
+	if err := e.st.SetDeployTarget(ctx, store.DeployTarget{ProjectID: 1, Env: store.EnvQA, RepositoryID: repo[0].ID,
+		Host: "h", Dir: "/srv/app", Container: "app", URL: e.ts.URL + "/healthz"}, e.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(t, e.ts.URL+"/projects/1/releases"); !strings.Contains(body, "Deploy to QA") || strings.Contains(body, "Open app") {
+		t.Fatal("Deploy to QA not offered")
+	}
+	if res, _ := e.post(t, "/projects/1/releases/qa", url.Values{}); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("QA deploy: %d", res.StatusCode)
+	}
+	d.Wait()
+	plan, _ := e.srv.opts.Releaser.Plan(ctx, 1)
+	if dep, err := e.st.LatestDeployment(ctx, 1, store.EnvQA); err != nil || dep.Commit != plan.Commit || !dep.Up() {
+		t.Fatalf("QA deployment %+v %v", dep, err)
+	}
+	body = get(t, e.ts.URL+"/projects/1/releases")
+	for _, want := range []string{"QA runs this commit", `href="` + e.ts.URL + `/healthz" target="_blank"`, "Open app"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("after QA deploy, page lacks %q", want)
+		}
+	}
+
 	if res, body := e.post(t, "/projects/1/releases", url.Values{"version": {"1.2"}}); res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "looks like v1.2.3") {
 		t.Fatalf("bad version: %d", res.StatusCode)
 	}

@@ -401,6 +401,9 @@ a.button .count-badge { margin-left:.15rem; }
 .release-next h3 { font-size:.9rem; margin:1rem 0 .3rem; }
 .release-form { display:flex; gap:.75rem; align-items:flex-end; margin-top:1rem; }
 .release-form label { max-width:16rem; }
+.release-qa { display:flex; gap:.75rem; align-items:center; flex-wrap:wrap; margin-top:.75rem; }
+.app-servers { margin-bottom:1rem; }
+.app-servers li { display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; }
 form.inline { display:inline; }
 .deploy[data-kind=local] :is(.only-ssh, .only-runner):not(.only-local),
 .deploy[data-kind=ssh] :is(.only-local, .only-runner):not(.only-ssh),

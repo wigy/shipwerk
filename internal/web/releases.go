@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/wigy/shipwerk/internal/deploy"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -64,6 +65,32 @@ func (s *Server) renderReleases(w http.ResponseWriter, r *http.Request, p store.
 		s.fail(w, err)
 		return
 	}
+	// What runs on the servers now, to open the app; QA also takes the
+	// release's commit for a look before it is released.
+	for _, env := range store.Envs {
+		if _, err := s.store.DeployTarget(ctx, p.ID, env); errors.Is(err, store.ErrNotFound) {
+			continue
+		} else if err != nil {
+			s.fail(w, err)
+			return
+		}
+		data[envKey(env)+"Target"] = true
+		dep, err := s.store.LatestDeployment(ctx, p.ID, env)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		} else if err != nil {
+			s.fail(w, err)
+			return
+		}
+		data[envKey(env)] = dep
+		running = running || dep.Status == store.DeployRunning
+	}
+	holder, err := s.store.QAHolder(ctx, p.ID, store.EnvQA)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	data["QAHolder"] = holder
 	data["Releases"], data["Active"], data["Auto"] = rows, running, auto.IsAuto()
 	s.renderStatus(w, code, "releases", data)
 }
@@ -82,6 +109,51 @@ func (s *Server) createRelease(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	_, err := s.opts.Releaser.Release(r.Context(), p.ID, r.PostFormValue("version"), s.who(r.Context()).ID)
 	s.afterRelease(w, r, p, err)
+}
+
+func envKey(env string) string {
+	if env == store.EnvQA {
+		return "QA"
+	}
+	return "Production"
+}
+
+// deployReleaseQA deploys the next release's commit to the QA server, so
+// people can try what would be released before it is.
+func (s *Server) deployReleaseQA(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	if s.opts.Releaser == nil {
+		http.NotFound(w, r)
+		return
+	}
+	ctx := r.Context()
+	plan, err := s.opts.Releaser.Plan(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	switch {
+	case plan.Problem != "":
+		err = store.ValidationError(plan.Problem)
+	case s.opts.Deployer == nil:
+		err = errNoDeployer
+	default:
+		_, err = s.opts.Deployer.Deploy(ctx, deploy.Request{ProjectID: p.ID, Env: store.EnvQA, Commit: plan.Commit, ActorID: s.who(ctx).ID})
+		if errors.Is(err, store.ErrNotFound) {
+			err = store.ValidationError("QA has no deployment configured: add one in the project's settings")
+		}
+	}
+	switch {
+	case isDeployRefusal(err):
+		s.renderReleases(w, r, p, err.Error(), http.StatusUnprocessableEntity)
+	case err != nil:
+		s.fail(w, err)
+	default:
+		http.Redirect(w, r, releasesURL(p.ID), http.StatusSeeOther)
+	}
 }
 
 // retryRelease tags and deploys a failed release again.
