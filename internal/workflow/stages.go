@@ -97,7 +97,7 @@ func (h SpecsStage) Poll(ctx context.Context, run Run, ref string) (Outcome, err
 			ref, err := h.Start(ctx, run)
 			var later LaterError
 			if errors.As(err, &later) {
-				return Outcome{Status: Pending, Message: later.Reason}, nil
+				return Outcome{Status: Pending, Waits: store.WaitsTurn, Message: later.Reason}, nil
 			}
 			if err != nil {
 				return Outcome{}, err
@@ -266,12 +266,12 @@ func (h CodingStage) Poll(ctx context.Context, run Run, ref string) (Outcome, er
 				if why, err := h.Store.WaitsFor(ctx, sp); err != nil {
 					return Outcome{}, err
 				} else if why != "" {
-					return Outcome{Status: Pending, Message: fmt.Sprintf("%q: %s", sp.Title, why)}, nil
+					return Outcome{Status: Pending, Waits: store.WaitsTurn, Message: fmt.Sprintf("%q: %s", sp.Title, why)}, nil
 				}
 				active, err = h.Coding.Submit(ctx, w.ProjectID, sp.ID, run.ActorID)
 				var invalid store.ValidationError
 				if errors.Is(err, store.ErrModuleBusy) {
-					return Outcome{Status: Pending, Message: busyMessage(err, sp)}, nil
+					return Outcome{Status: Pending, Waits: store.WaitsTurn, Message: busyMessage(err, sp)}, nil
 				}
 				if errors.As(err, &invalid) {
 					return Outcome{Status: Failed, Message: invalid.Error()}, nil
@@ -297,7 +297,7 @@ func (h CodingStage) Poll(ctx context.Context, run Run, ref string) (Outcome, er
 		case j.PRState == "closed":
 			return Outcome{Status: Failed, Message: fmt.Sprintf("The pull request of job %d for %q was closed without merging.", j.ID, sp.Title)}, nil
 		case j.Status == store.JobWaiting:
-			return Outcome{Status: Pending, Message: fmt.Sprintf("Job %d for %q waits for a person: %s", j.ID, sp.Title, j.Reason)}, nil
+			return Outcome{Status: Pending, Waits: store.WaitsPerson, Message: fmt.Sprintf("Job %d for %q waits for a person: %s", j.ID, sp.Title, j.Reason)}, nil
 		}
 		return Outcome{Status: Pending, Message: fmt.Sprintf("Job %d is coding %q (%s).", j.ID, sp.Title, j.Stage)}, nil
 	}

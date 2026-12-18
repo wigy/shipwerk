@@ -5,7 +5,7 @@
 <div class="bar">
   <span class="pill pill-type-{{.Item.Type}}">{{.Item.Type}}</span>
   <h1>{{.Item.Title}}</h1>
-  <span class="pill pill-work-{{.Item.State}}">{{label .Item.State}}</span>
+  <span class="pill pill-work-{{.Item.Status}}">{{label .Item.Status}}</span>
   {{if .Item.Paused}}<span class="pill pill-paused">paused</span>{{end}}
 </div>
 {{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}

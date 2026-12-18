@@ -63,10 +63,31 @@ type WorkItem struct {
 	State         string
 	Paused        bool
 	Message       string
+	Waits         string // what its active run waits for: WaitsTurn, WaitsPerson or empty
 	Version       int
 	CreatedBy     string
 	CreatedAt     string
 	UpdatedAt     string
+}
+
+// What an active stage run waits for.
+const (
+	WaitsTurn   = "turn"   // other work comes first
+	WaitsPerson = "person" // someone must act
+)
+
+// Status is the state as pages show it: a running stage that only waits
+// isn't called running.
+func (w WorkItem) Status() string {
+	if w.State == WorkRunning {
+		switch w.Waits {
+		case WaitsTurn:
+			return "waiting"
+		case WaitsPerson:
+			return "waiting_for_a_person"
+		}
+	}
+	return w.State
 }
 
 // SpecModuleKey is the module key the item's specs and jobs are filed under:
@@ -113,6 +134,7 @@ type WorkRun struct {
 	Status     string
 	Ref        string
 	Message    string
+	Waits      string // WaitsTurn, WaitsPerson or empty
 	StartedAt  string
 	FinishedAt string
 }
@@ -134,7 +156,8 @@ func (s *Store) CreateWorkItem(ctx context.Context, w WorkItem, firstStage strin
 
 const workItemColumns = `
 	w.id, w.project_id, w.type, w.title, w.description_md, COALESCE(w.module_id, 0),
-	COALESCE(m.key, ''), COALESCE(m.title, ''), w.stage, w.state, w.paused, w.message, w.version,
+	COALESCE(m.key, ''), COALESCE(m.title, ''), w.stage, w.state, w.paused, w.message,
+	COALESCE((SELECT r.waits FROM work_item_runs r WHERE r.work_item_id = w.id AND r.status = 'active'), ''), w.version,
 	c.name, w.created_at, w.updated_at
 	FROM work_items w
 	JOIN actors c ON c.id = w.created_by
@@ -143,7 +166,7 @@ const workItemColumns = `
 func scanWorkItem(sc interface{ Scan(...any) error }) (WorkItem, error) {
 	var w WorkItem
 	err := sc.Scan(&w.ID, &w.ProjectID, &w.Type, &w.Title, &w.DescriptionMD, &w.ModuleID, &w.ModuleKey,
-		&w.ModuleTitle, &w.Stage, &w.State, &w.Paused, &w.Message, &w.Version, &w.CreatedBy, &w.CreatedAt, &w.UpdatedAt)
+		&w.ModuleTitle, &w.Stage, &w.State, &w.Paused, &w.Message, &w.Waits, &w.Version, &w.CreatedBy, &w.CreatedAt, &w.UpdatedAt)
 	return w, err
 }
 
@@ -305,7 +328,7 @@ func (s *Store) WorkTransitions(ctx context.Context, itemID int64) ([]WorkTransi
 	return out, rows.Err()
 }
 
-const workRunColumns = `id, work_item_id, stage, attempt, status, external_ref, message, started_at, COALESCE(finished_at, '') FROM work_item_runs`
+const workRunColumns = `id, work_item_id, stage, attempt, status, external_ref, message, waits, started_at, COALESCE(finished_at, '') FROM work_item_runs`
 
 func (s *Store) queryWorkRuns(ctx context.Context, where string, args ...any) ([]WorkRun, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+workRunColumns+` `+where, args...)
@@ -316,7 +339,7 @@ func (s *Store) queryWorkRuns(ctx context.Context, where string, args ...any) ([
 	var out []WorkRun
 	for rows.Next() {
 		var r WorkRun
-		if err := rows.Scan(&r.ID, &r.WorkItemID, &r.Stage, &r.Attempt, &r.Status, &r.Ref, &r.Message,
+		if err := rows.Scan(&r.ID, &r.WorkItemID, &r.Stage, &r.Attempt, &r.Status, &r.Ref, &r.Message, &r.Waits,
 			&r.StartedAt, &r.FinishedAt); err != nil {
 			return nil, err
 		}
@@ -344,9 +367,9 @@ func (s *Store) ActiveWorkRun(ctx context.Context, itemID int64) (WorkRun, bool,
 	return runs[0], true, nil
 }
 
-// SetWorkRunProgress saves an active run's ref and message, and copies the
-// message to its item. It does nothing once the run has ended.
-func (s *Store) SetWorkRunProgress(ctx context.Context, runID int64, ref, message string) error {
+// SetWorkRunProgress saves an active run's ref, message and what it waits for
+// (WaitsTurn, WaitsPerson or empty), and copies the message to its item. It does nothing once the run has ended.
+func (s *Store) SetWorkRunProgress(ctx context.Context, runID int64, ref, message, waits string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -354,8 +377,8 @@ func (s *Store) SetWorkRunProgress(ctx context.Context, runID int64, ref, messag
 	defer tx.Rollback()
 	var itemID int64
 	err = tx.QueryRowContext(ctx, `
-		UPDATE work_item_runs SET external_ref = ?, message = ? WHERE id = ? AND status = 'active'
-		RETURNING work_item_id`, ref, message, runID).Scan(&itemID)
+		UPDATE work_item_runs SET external_ref = ?, message = ?, waits = ? WHERE id = ? AND status = 'active'
+		RETURNING work_item_id`, ref, message, waits, runID).Scan(&itemID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

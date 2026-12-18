@@ -161,12 +161,12 @@ form.inline { display:inline; margin-left:.5rem; }
 .pill-done, .pill-accepted, .pill-approved, .pill-complete, .pill-started, .pill-run-done, .pill-job-done,
 .pill-work-done, .pill-deploy-done, .pill-release-done, .pill-verdict-approve { background:var(--green-bg); color:var(--green); }
 .pill-in_progress, .pill-deploy-running, .pill-release-deploying, .pill-proposed, .pill-running, .pill-run-running, .pill-job-running, .pill-work-running { background:var(--blue-bg); color:var(--blue); }
-.pill-waiting_approval, .pill-job-waiting, .pill-work-waiting_approval, .pill-run-interrupted { background:var(--amber-bg); color:var(--amber); }
+.pill-waiting_approval, .pill-job-waiting, .pill-work-waiting_approval, .pill-work-waiting_for_a_person, .pill-run-interrupted { background:var(--amber-bg); color:var(--amber); }
 .pill-rejected, .pill-deploy-failed, .pill-release-failed, .pill-stopped, .pill-run-stopped, .pill-run-failed, .pill-job-failed, .pill-work-failed,
 .pill-verdict-changes_requested, .pill-type-bug { background:var(--red-bg); color:var(--red); }
 .pill-implemented { background:#079455; color:#fff; }
 .pill-superseded { color:#98a2b3; text-decoration:line-through; }
-.pill-job-cancelled, .pill-work-cancelled, .pill-paused, .pill-job-queued, .pill-work-new, .pill-work-ready { background:var(--gray-bg); color:#475467; }
+.pill-job-cancelled, .pill-work-cancelled, .pill-paused, .pill-job-queued, .pill-work-new, .pill-work-ready, .pill-work-waiting { background:var(--gray-bg); color:#475467; }
 .pill-review-agent { background:var(--violet-bg); color:var(--violet); }
 .pill-review-human { background:var(--amber-bg); color:var(--amber); }
 .pill-review-none { background:var(--red-bg); color:var(--red); }

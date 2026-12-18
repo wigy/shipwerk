@@ -43,6 +43,7 @@ const (
 type Outcome struct {
 	Status  string
 	Message string
+	Waits   string // for Pending: store.WaitsTurn or WaitsPerson when no work is going on
 	ActorID int64  // who did the work; 0 means the run's ActorID
 	Ref     string // for Pending: a new ref, if the handler restarted its work
 }
@@ -361,7 +362,7 @@ func (s *Service) dispatch(ctx context.Context, w store.WorkItem) error {
 		return err
 	}
 	if s.Manual(w.Stage) {
-		return nil
+		return s.st.SetWorkRunProgress(ctx, runID, "", msg, store.WaitsPerson)
 	}
 	w.Version, w.State = version, to.State
 	runs, err := s.st.WorkRuns(ctx, w.ID)
@@ -387,13 +388,13 @@ func (s *Service) start(ctx context.Context, w store.WorkItem, run store.WorkRun
 	var later LaterError
 	switch {
 	case errors.As(err, &later):
-		return s.st.SetWorkRunProgress(ctx, run.ID, "", later.Reason)
+		return s.st.SetWorkRunProgress(ctx, run.ID, "", later.Reason, store.WaitsTurn)
 	case err != nil:
 		return s.finish(ctx, w, run, Outcome{Status: Failed, Message: err.Error()}, r.ActorID)
 	case ref == "":
 		return s.finish(ctx, w, run, Outcome{Status: Failed, Message: "the stage handler returned no reference"}, r.ActorID)
 	}
-	return s.st.SetWorkRunProgress(ctx, run.ID, ref, "Started.")
+	return s.st.SetWorkRunProgress(ctx, run.ID, ref, "Started.", "")
 }
 
 // poll checks an active run of a stage that has a handler.
@@ -416,17 +417,17 @@ func (s *Service) poll(ctx context.Context, run store.WorkRun) error {
 	out, err := s.callPoll(ctx, h, r)
 	if err != nil {
 		// Possibly transient: keep the run and say so.
-		return errors.Join(err, s.st.SetWorkRunProgress(ctx, run.ID, run.Ref, "Checking failed, retrying: "+err.Error()))
+		return errors.Join(err, s.st.SetWorkRunProgress(ctx, run.ID, run.Ref, "Checking failed, retrying: "+err.Error(), ""))
 	}
 	if out.Status == Pending {
 		ref := run.Ref
 		if out.Ref != "" {
 			ref = out.Ref
 		}
-		if out.Message == run.Message && ref == run.Ref {
+		if out.Message == run.Message && out.Waits == run.Waits && ref == run.Ref {
 			return nil
 		}
-		return s.st.SetWorkRunProgress(ctx, run.ID, ref, out.Message)
+		return s.st.SetWorkRunProgress(ctx, run.ID, ref, out.Message, out.Waits)
 	}
 	return s.finish(ctx, w, run, out, r.ActorID)
 }

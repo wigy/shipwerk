@@ -50,7 +50,7 @@ func (h ReleaseStage) Start(ctx context.Context, run Run) (string, error) {
 func (h ReleaseStage) Poll(ctx context.Context, run Run, ref string) (Outcome, error) {
 	rel, err := h.Store.ItemRelease(ctx, run.Item.ID, run.StartedAt)
 	if errors.Is(err, store.ErrNotFound) {
-		return Outcome{Status: Pending, Message: "Waiting to be released: release it on the Releases page."}, nil
+		return Outcome{Status: Pending, Waits: store.WaitsPerson, Message: "Waiting to be released: release it on the Releases page."}, nil
 	}
 	if err != nil {
 		return Outcome{}, err
@@ -63,7 +63,7 @@ func (h ReleaseStage) Poll(ctx context.Context, run Run, ref string) (Outcome, e
 		if why == "" {
 			why = rel.DeployError
 		}
-		return Outcome{Status: Pending, Message: "Release " + rel.Version + " failed: " + why + ". Retry it on the Releases page."}, nil
+		return Outcome{Status: Pending, Waits: store.WaitsPerson, Message: "Release " + rel.Version + " failed: " + why + ". Retry it on the Releases page."}, nil
 	}
 	return Outcome{Status: Succeeded, Message: "Released in " + rel.Version + "."}, nil
 }

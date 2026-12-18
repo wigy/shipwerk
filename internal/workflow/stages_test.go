@@ -185,7 +185,7 @@ func TestSpecsStageInterrupted(t *testing.T) {
 		t.Fatalf("busy: %q", w.Message)
 	}
 	runs, _ := e.st.WorkRuns(ctx, id)
-	e.st.SetWorkRunProgress(ctx, runs[0].ID, "1", "")
+	e.st.SetWorkRunProgress(ctx, runs[0].ID, "1", "", "")
 	if run != 1 {
 		t.Fatalf("run %d", run)
 	}
@@ -283,10 +283,16 @@ func TestCodingStageSequential(t *testing.T) {
 	if len(c.submitted) != 1 || !strings.Contains(e.item(t, id).Message, `Job 1 is coding "Schema"`) {
 		t.Fatalf("submitted %v, %q", c.submitted, e.item(t, id).Message)
 	}
+	if st := e.item(t, id).Status(); st != "running" {
+		t.Errorf("coding shows %q", st)
+	}
 	c.set(1, func(j *store.Job) { j.Status, j.Reason = store.JobWaiting, "Confirm to merge." })
 	e.tick(1)
 	if m := e.item(t, id).Message; !strings.Contains(m, "waits for a person: Confirm to merge.") {
 		t.Errorf("waiting job message %q", m)
+	}
+	if w := e.item(t, id); w.State != store.WorkRunning || w.Status() != "waiting_for_a_person" {
+		t.Errorf("waiting job shows %q (state %s)", w.Status(), w.State)
 	}
 	c.set(1, merge)
 	e.tick(2)
@@ -347,6 +353,9 @@ func TestCodingStageBusyAndCancel(t *testing.T) {
 	if m := e.item(t, id).Message; !strings.Contains(m, "Waiting for another job") {
 		t.Fatalf("busy: %q", m)
 	}
+	if st := e.item(t, id).Status(); st != "waiting" {
+		t.Errorf("waiting for its turn shows %q", st)
+	}
 	// The job holding the module is named, with what it waits for.
 	c.busy = &store.ModuleBusyError{JobID: 6, SpecTitle: "Button", Status: store.JobWaiting, Reason: "The coding agent made no changes.\nMore."}
 	e.tick(1)
@@ -355,6 +364,9 @@ func TestCodingStageBusyAndCancel(t *testing.T) {
 	}
 	c.busy = nil
 	e.tick(1)
+	if st := e.item(t, id).Status(); st != "running" {
+		t.Errorf("once it has its turn it shows %q", st)
+	}
 	e.apply(t, id, EvCancel, "")
 	if len(c.cancelled) != 1 {
 		t.Fatal("job not cancelled")

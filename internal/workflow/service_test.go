@@ -315,7 +315,7 @@ func TestStartErrorsAndPanics(t *testing.T) {
 	}
 	e.h[StageSpecs].panicPoll = false
 	e.h[StageSpecs].startErr = errors.New("no provider")
-	e.st.SetWorkRunProgress(context.Background(), 1, "", "") // forget the ref: Start again
+	e.st.SetWorkRunProgress(context.Background(), 1, "", "", "") // forget the ref: Start again
 	e.tick(1)
 	if w := e.item(t, id); w.State != store.WorkFailed || w.Message != "no provider" {
 		t.Fatalf("start error: %s %q", w.State, w.Message)
@@ -328,7 +328,7 @@ func TestRestartWithoutRef(t *testing.T) {
 	e.tick(1)
 	runs, _ := e.st.WorkRuns(context.Background(), id)
 	// A crash before the ref was saved: Start is called again for the same run.
-	e.st.SetWorkRunProgress(context.Background(), runs[0].ID, "", "")
+	e.st.SetWorkRunProgress(context.Background(), runs[0].ID, "", "", "")
 	svc := New(e.st)
 	svc.Register(StageSpecs, e.h[StageSpecs])
 	svc.Tick(context.Background())

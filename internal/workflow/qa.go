@@ -167,7 +167,7 @@ func (h QAStage) Poll(ctx context.Context, run Run, ref string) (Outcome, error)
 			if err != nil {
 				return Outcome{Status: Failed, Message: ErrNoTestServer.Error()}, nil
 			}
-			return Outcome{Status: Pending, Message: "Waiting for a person to deploy to " + target.Label() +
+			return Outcome{Status: Pending, Waits: store.WaitsPerson, Message: "Waiting for a person to deploy to " + target.Label() +
 				": press Deploy, or report the outcome if it was tested otherwise."}, nil
 		}
 		if err != nil {
@@ -194,7 +194,7 @@ func (h QAStage) Poll(ctx context.Context, run Run, ref string) (Outcome, error)
 		if dep.Ended != "" {
 			return endedOutcome(dep), nil
 		}
-		return Outcome{Status: Pending, Message: awaitMessage(dep)}, nil
+		return Outcome{Status: Pending, Waits: store.WaitsPerson, Message: awaitMessage(dep)}, nil
 	case qaTest:
 		return h.pollTest(ctx, run, id)
 	}
@@ -235,7 +235,7 @@ func (h QAStage) afterDeploy(ctx context.Context, run Run, dep store.Deployment)
 	if err != nil {
 		return Outcome{}, err
 	}
-	await := Outcome{Status: Pending, Message: awaitMessage(dep), Ref: qaAwait + strconv.FormatInt(dep.ID, 10)}
+	await := Outcome{Status: Pending, Waits: store.WaitsPerson, Message: awaitMessage(dep), Ref: qaAwait + strconv.FormatInt(dep.ID, 10)}
 	switch mode {
 	case checkpoint.TestNone, checkpoint.TestSkip:
 		return Outcome{Status: Succeeded, Message: "Manual testing was turned off for this project."}, nil
@@ -256,11 +256,11 @@ func (h QAStage) afterDeploy(ctx context.Context, run Run, dep store.Deployment)
 	var stopped store.AgentStoppedError
 	switch {
 	case errors.Is(err, store.ErrRunActive):
-		return Outcome{Status: Pending, Message: "Waiting for the QA agent to finish testing another item."}, nil
+		return Outcome{Status: Pending, Waits: store.WaitsTurn, Message: "Waiting for the QA agent to finish testing another item."}, nil
 	case errors.As(err, &busy):
-		return Outcome{Status: Pending, Message: busy.Error()}, nil
+		return Outcome{Status: Pending, Waits: store.WaitsTurn, Message: busy.Error()}, nil
 	case errors.As(err, &stopped):
-		return Outcome{Status: Pending, Message: stopped.Error()}, nil
+		return Outcome{Status: Pending, Waits: store.WaitsPerson, Message: stopped.Error()}, nil
 	case err != nil:
 		return Outcome{}, err
 	}

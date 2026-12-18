@@ -17,7 +17,7 @@
   <li{{if .Attention}} class="attention"{{end}}>
     <span class="pill pill-type-{{.Type}}">{{.Type}}</span>
     <a href="/projects/{{$.Project.ID}}/work/{{.ID}}"><strong>{{.Title}}</strong></a>
-    <span class="pill pill-work-{{.State}}">{{label .Stage}} · {{label .State}}</span>
+    <span class="pill pill-work-{{.Status}}">{{label .Stage}} · {{label .Status}}</span>
     {{if .Paused}}<span class="pill pill-paused">paused</span>{{end}}
     {{if eq .Attention "approval"}}<span class="badge">needs approval</span>{{else if eq .Attention "failed"}}<span class="badge badge-err">failed</span>{{else if eq .Attention "report"}}<span class="badge">report outcome</span>{{end}}
     <span class="muted small">· updated {{.UpdatedAt}}</span>
