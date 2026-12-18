@@ -45,7 +45,7 @@
         <input type="number" name="max_parallel" value="{{.MaxParallel}}" min="1" max="{{$.MaxParallel}}" required>
       </label>
       {{if eq .Key "reviewer"}}
-      <label class="narrow" title="How many times requested changes go back to the coding agent automatically; after that a person decides. 0: every requested change waits for a person.">Review rounds
+      <label class="narrow" title="How many times in a row requested changes go back to the coding agent automatically; after that a person decides. 0: every requested change waits for a person.">Review rounds
         <input type="number" name="review_rounds" value="{{.ReviewRounds}}" min="0" max="{{$.MaxRounds}}" required>
       </label>
       {{end}}

@@ -28,7 +28,7 @@ type Agent struct {
 }
 
 // MaxReviewRounds bounds the review agent's review_rounds setting.
-const MaxReviewRounds = 10
+const MaxReviewRounds = 100
 
 // AgentStoppedError means a run was refused because its agent is stopped.
 type AgentStoppedError struct{ Agent string }

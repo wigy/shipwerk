@@ -466,7 +466,8 @@ Changed files:
 
 // applyReview acts on the review agent's review: an approval continues,
 // and requested changes go back to the coding agent at most the review
-// agent's ReviewRounds times; after that a person decides.
+// agent's ReviewRounds times in a row; after that a person decides. An
+// approval, or a person's Retry or Send back, starts the count over.
 func (o *Orchestrator) applyReview(ctx context.Context, s *step, r store.JobReview) outcome {
 	j := s.j
 	reviewer, err := o.store.Agent(ctx, ReviewerKey)
@@ -478,7 +479,7 @@ func (o *Orchestrator) applyReview(ctx context.Context, s *step, r store.JobRevi
 		verdict = fmt.Sprintf("requested changes (%d finding(s))", len(r.Findings))
 	}
 	if r.Verdict == store.VerdictApprove {
-		if err := s.update(ctx, store.JobFields{"reviewed_head": j.HeadCommit}); err != nil {
+		if err := s.update(ctx, store.JobFields{"reviewed_head": j.HeadCommit, "review_rounds": 0}); err != nil {
 			return fail(j, err.Error())
 		}
 		return advance(j, "The review agent approved "+short(j.HeadCommit)+".")
@@ -487,7 +488,7 @@ func (o *Orchestrator) applyReview(ctx context.Context, s *step, r store.JobRevi
 		if reviewer.ReviewRounds == 0 {
 			return ask(j, "The review agent "+verdict+". Read the review, then accept the change or send it back.")
 		}
-		return wait(j, fmt.Sprintf("The review agent requested changes again after %d rounds. Accept the change despite the findings, or send it back once more.", j.ReviewRounds))
+		return wait(j, fmt.Sprintf("The review agent requested changes again after %d rounds. Accept the change despite the findings, or send it back for as many rounds again.", j.ReviewRounds))
 	}
 	if err := o.store.AddFeedback(context.WithoutCancel(ctx), j.ID, "review", reviewFeedback(r)); err != nil {
 		return fail(j, err.Error())

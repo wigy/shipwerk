@@ -467,6 +467,9 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 		if j.Stage == store.StageCI {
 			f["ci_since"] = isoTime(o.Now()) // wait for CI afresh
 		}
+		if j.Stage == store.StageReview {
+			f["review_rounds"] = 0 // the review agent gets its rounds again
+		}
 		if j.Stage == store.StageCI || j.Stage == store.StageQA || j.Stage == store.StageMerge {
 			f["conflict_rounds"] = 0 // the coding agent gets MaxConflictRounds again
 		}
@@ -493,6 +496,7 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 		if err := o.store.AddFeedback(ctx, j.ID, "human", body); err != nil {
 			return err
 		}
+		f["review_rounds"] = 0
 		stage, msg = store.StageImplement, "Sent back to the coding agent."
 		if note != "" {
 			msg += " Note: " + note

@@ -493,12 +493,18 @@ func TestNoChangesWaitsAndSendBack(t *testing.T) {
 
 func TestReviewRoundsAndLimit(t *testing.T) {
 	e := setup(t)
+	if a, _ := e.st.Agent(context.Background(), "reviewer"); a.ReviewRounds != 10 {
+		t.Errorf("default review rounds %d", a.ReviewRounds)
+	}
+	if err := e.st.SetReviewRounds(context.Background(), "reviewer", 2, e.wigy.ID); err != nil {
+		t.Fatal(err)
+	}
 	sp := e.approvedSpec(t, "store", "One")
 	e.agentModes(t, "coder", "commit", "commit", "commit")
 	e.agentModes(t, "reviewer", "changes", "changes", "changes")
 	id := e.createJob(t, sp)
 	j := e.settle(t, id, time.Minute)
-	if j.Status != store.JobWaiting || j.Stage != store.StageReview || j.ReviewRounds != 2 { // the review agent's default
+	if j.Status != store.JobWaiting || j.Stage != store.StageReview || j.ReviewRounds != 2 {
 		t.Fatalf("after review rounds: %s %s rounds %d\n%s", j.Stage, j.Status, j.ReviewRounds, e.events(id))
 	}
 	if !strings.Contains(e.prompt("coder"), "a.go:3: no test") {
@@ -508,14 +514,39 @@ func TestReviewRoundsAndLimit(t *testing.T) {
 	if len(reviews) != 3 {
 		t.Fatalf("%d reviews", len(reviews))
 	}
-	// Retry doesn't review the same head again.
+	// Retry and Send back each give the coding agent its rounds again.
+	for i, act := range []string{ActRetry, ActSendBack} {
+		e.agentModes(t, "coder", "commit", "commit", "commit")
+		e.agentModes(t, "reviewer", "changes", "changes", "changes")
+		e.act(t, id, act, "")
+		j = e.settle(t, id, time.Minute)
+		if j.Status != store.JobWaiting || j.Stage != store.StageReview || j.ReviewRounds != 2 {
+			t.Fatalf("%s: %s %s rounds %d\n%s", act, j.Stage, j.Status, j.ReviewRounds, e.events(id))
+		}
+		// Retry applies the verdict there is; the same head isn't reviewed
+		// again. Send back codes first, so it takes one review more.
+		if reviews, _ = e.st.JobReviews(context.Background(), id); len(reviews) != []int{5, 8}[i] {
+			t.Fatalf("%s: %d reviews", act, len(reviews))
+		}
+	}
+	e.agentModes(t, "coder", "commit")
+	e.agentModes(t, "reviewer", "approve")
 	e.act(t, id, ActRetry, "")
-	if j = e.settle(t, id, time.Minute); j.Status != store.JobWaiting {
-		t.Fatalf("retry: %s", j.Status)
+	if j = e.settle(t, id, time.Minute); j.Stage != store.StageCI || j.ReviewRounds != 0 {
+		t.Fatalf("approved: %s %s rounds %d", j.Stage, j.Status, j.ReviewRounds)
 	}
-	if reviews, _ = e.st.JobReviews(context.Background(), id); len(reviews) != 3 {
-		t.Fatal("same head reviewed twice")
+}
+
+func TestAcceptDespiteFindings(t *testing.T) {
+	e := setup(t)
+	if err := e.st.SetReviewRounds(context.Background(), "reviewer", 1, e.wigy.ID); err != nil {
+		t.Fatal(err)
 	}
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit", "commit")
+	e.agentModes(t, "reviewer", "changes", "changes")
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, time.Minute)
 	e.act(t, id, ActAcceptReview, "")
 	j = e.settle(t, id, time.Minute)
 	if j.Stage != store.StageCI || j.ReviewedHead != j.HeadCommit {
@@ -555,8 +586,8 @@ func TestReviewModes(t *testing.T) {
 	if j := e2.settle(t, id2, time.Minute); j.Stage != store.StageReview || j.Status != store.JobWaiting || j.ReviewRounds != 0 {
 		t.Fatalf("zero rounds: %s %s rounds %d %s", j.Stage, j.Status, j.ReviewRounds, j.Reason)
 	}
-	if err := e2.st.SetReviewRounds(ctx, "reviewer", 11, e2.wigy.ID); err == nil {
-		t.Error("11 review rounds accepted")
+	if err := e2.st.SetReviewRounds(ctx, "reviewer", 101, e2.wigy.ID); err == nil {
+		t.Error("101 review rounds accepted")
 	}
 }
 
