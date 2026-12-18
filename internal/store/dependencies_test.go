@@ -143,8 +143,15 @@ func TestMaxJobs(t *testing.T) {
 	}
 	job, err := s.CreateJob(ctx, 1, a1.ID, 1, 1)
 	must(t, err)
-	if why, _ := s.WaitsFor(ctx, b1); !strings.Contains(why, "one spec at a time") || !strings.Contains(why, fmt.Sprintf("job %d", job)) {
+	if why, _ := s.WaitsFor(ctx, b1); !strings.Contains(why, "one spec at a time") || !strings.Contains(why, fmt.Sprintf("job %d is queued", job)) {
 		t.Errorf("with one active: %q", why)
+	}
+	// A job waiting for a person says so: nothing moves until someone acts.
+	if _, err := s.db.Exec(`UPDATE jobs SET status = 'waiting', reason = ? WHERE id = ?`, "Accept the change or send it back.\nMore.", job); err != nil {
+		t.Fatal(err)
+	}
+	if why, _ := s.WaitsFor(ctx, b1); !strings.HasSuffix(why, fmt.Sprintf("job %d waits for a person: Accept the change or send it back.", job)) {
+		t.Errorf("with one waiting: %q", why)
 	}
 	must(t, s.SetMaxJobs(ctx, 1, 2))
 	if why, _ := s.WaitsFor(ctx, b1); why != "" {

@@ -111,26 +111,46 @@ func (s *Store) jobRoom(ctx context.Context, projectID int64) (string, error) {
 	if err != nil || max == 0 {
 		return "", err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM jobs WHERE project_id = ? AND status IN ('queued', 'running', 'waiting') ORDER BY id`, projectID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, status, reason FROM jobs WHERE project_id = ? AND status IN ('queued', 'running', 'waiting') ORDER BY id`, projectID)
 	if err != nil {
 		return "", err
 	}
 	defer rows.Close()
-	var ids []string
+	var jobs []string
 	for rows.Next() {
 		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var status, reason string
+		if err := rows.Scan(&id, &status, &reason); err != nil {
 			return "", err
 		}
-		ids = append(ids, fmt.Sprint(id))
+		jobs = append(jobs, fmt.Sprintf("job %d %s", id, jobState(status, reason)))
 	}
-	if err := rows.Err(); err != nil || len(ids) < max {
+	if err := rows.Err(); err != nil || len(jobs) < max {
 		return "", err
 	}
 	if max == 1 {
-		return fmt.Sprintf("Waits for its turn: the project codes one spec at a time, and job %s is active.", ids[0]), nil
+		return fmt.Sprintf("Waits for its turn: the project codes one spec at a time, and %s.", jobs[0]), nil
 	}
-	return fmt.Sprintf("Waits for its turn: the project codes %d specs at a time, and jobs %s are active.", max, strings.Join(ids, ", ")), nil
+	return fmt.Sprintf("Waits for its turn: the project codes %d specs at a time, and %s.", max, strings.Join(jobs, "; ")), nil
+}
+
+// jobState says what an active job is doing, for messages about what
+// waits for it: a job waiting for a person holds up the rest until
+// someone acts, so its reason is given.
+func jobState(status, reason string) string {
+	switch status {
+	case JobWaiting:
+		if i := strings.IndexByte(reason, '\n'); i >= 0 {
+			reason = reason[:i]
+		}
+		if reason = strings.TrimSuffix(strings.TrimSpace(reason), "."); reason != "" {
+			return "waits for a person: " + reason
+		}
+		return "waits for a person"
+	case JobRunning:
+		return "is running"
+	}
+	return "is queued"
 }
 
 // SpecDependencies returns the specs sp depends on, in the order they
