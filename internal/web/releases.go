@@ -135,13 +135,43 @@ func (s *Server) deployReleaseQA(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	switch {
-	case plan.Problem != "":
-		err = store.ValidationError(plan.Problem)
-	case s.opts.Deployer == nil:
-		err = errNoDeployer
-	default:
-		_, err = s.opts.Deployer.Deploy(ctx, deploy.Request{ProjectID: p.ID, Env: store.EnvQA, Commit: plan.Commit, ActorID: s.who(ctx).ID})
+	if plan.Problem != "" {
+		s.renderReleases(w, r, p, plan.Problem, http.StatusUnprocessableEntity)
+		return
+	}
+	s.deployCommitQA(w, r, p, plan.Commit, "")
+}
+
+// deployOldReleaseQA deploys a release already made to the QA server.
+func (s *Server) deployOldReleaseQA(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("rel"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	rel, err := s.store.Release(r.Context(), p.ID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.deployCommitQA(w, r, p, rel.Commit, rel.Version)
+}
+
+// deployCommitQA deploys commit to the QA server and returns to the
+// releases page. An empty version is named by the deployer.
+func (s *Server) deployCommitQA(w http.ResponseWriter, r *http.Request, p store.Project, commit, version string) {
+	ctx := r.Context()
+	err := error(errNoDeployer)
+	if s.opts.Deployer != nil {
+		_, err = s.opts.Deployer.Deploy(ctx, deploy.Request{ProjectID: p.ID, Env: store.EnvQA, Commit: commit, Version: version, ActorID: s.who(ctx).ID})
 		if errors.Is(err, store.ErrNotFound) {
 			err = store.ValidationError("QA has no deployment configured: add one in the project's settings")
 		}

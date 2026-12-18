@@ -71,6 +71,11 @@
     {{if eq .Status "failed"}}
     <form method="post" action="/projects/{{$id}}/releases/{{.ID}}/retry" class="inline"><button type="submit" class="secondary small">Retry</button></form>
     {{end}}
+    {{if $.QATarget}}
+    <form method="post" action="/projects/{{$id}}/releases/{{.ID}}/qa" class="inline"
+      {{if $.QAHolder}}data-confirm="Job {{$.QAHolder}} is being tested on QA. Deploy {{.Version}} there in its place?"{{end}}><button type="submit" class="secondary small">Deploy to QA</button></form>
+    {{$commit := .Commit}}{{with $.QA}}{{if eq .Commit $commit}}{{if .Up}}<span class="muted small">On QA now.</span>{{if .URL}} <a class="button small" href="{{.URL}}" target="_blank" rel="noopener">Open app ↗</a>{{end}}{{else if eq .Status "running"}}<span class="muted small">Deploying to QA…</span>{{end}}{{end}}{{end}}
+    {{end}}
   </li>
   {{end}}
 </ul>

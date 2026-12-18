@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -90,6 +91,25 @@ func TestReleasesPage(t *testing.T) {
 	body = get(t, e.ts.URL+"/projects/1/releases")
 	if !strings.Contains(body, "<strong>v0.2.0</strong>") || !strings.Contains(body, "chosen by a person") || !strings.Contains(body, "tag only") {
 		t.Errorf("history:\n%s", body)
+	}
+	// A release made earlier can go to QA again, under its own version.
+	rels, _ := e.st.Releases(ctx, 1)
+	old := "/projects/1/releases/" + strconv.FormatInt(rels[0].ID, 10) + "/qa"
+	if !strings.Contains(body, `action="`+old+`"`) {
+		t.Error("history lacks Deploy to QA")
+	}
+	if res, _ := e.post(t, old, url.Values{}); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("old release to QA: %d", res.StatusCode)
+	}
+	d.Wait()
+	if dep, err := e.st.LatestDeployment(ctx, 1, store.EnvQA); err != nil || dep.Commit != rels[0].Commit || dep.Version != "v0.2.0" || !dep.Up() {
+		t.Errorf("old release on QA %+v %v", dep, err)
+	}
+	if body := get(t, e.ts.URL+"/projects/1/releases"); !strings.Contains(body, "On QA now.") {
+		t.Error("history doesn't say the release is on QA")
+	}
+	if res, _ := e.post(t, "/projects/1/releases/99/qa", url.Values{}); res.StatusCode != http.StatusNotFound {
+		t.Errorf("missing release to QA: %d", res.StatusCode)
 	}
 	if res, _ := e.post(t, "/projects/1/releases/99/retry", url.Values{}); res.StatusCode != http.StatusNotFound {
 		t.Errorf("retry of nothing: %d", res.StatusCode)
