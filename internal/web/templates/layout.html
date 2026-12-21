@@ -16,6 +16,7 @@
     <a href="/settings"{{if eq .Area "settings"}} class="active" aria-current="page"{{end}}>Settings</a>
   </nav>
   {{with .AppVersion}}<span class="build-version" title="Shipwerk {{.Full}}">{{.Short}}</span>{{end}}
+  <a class="source-link" href="https://github.com/wigy/shipwerk" target="_blank" rel="noopener" title="Shipwerk's source code, licensed under the GNU AGPL 3.0 or later">Source</a>
   {{if .Login}}{{if .User.ID}}<span class="actor" title="Signed in as {{.User.Email}}{{if .User.Admin}}, an admin{{end}}"><span class="avatar">{{printf "%.1s" .User.Name}}</span>{{.User.Name}}{{if .User.Admin}} <span class="pill small">admin</span>{{end}}</span>
   <form method="post" action="/logout" class="inline"><button type="submit" class="link-button">Sign out</button></form>{{end}}
   {{else}}<span class="actor" title="Every change is attributed to this {{.Actor.Kind}}"><span class="avatar">{{printf "%.1s" .Actor.Name}}</span>{{.Actor.Name}}</span>{{end}}

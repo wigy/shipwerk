@@ -398,6 +398,8 @@ a.button .count-badge { margin-left:.15rem; }
 
 /* Releases and versions */
 .build-version { font:12px var(--mono); color:#98a2b3; }
+.source-link { font-size:12px; color:#98a2b3; }
+.source-link:hover { color:#fff; }
 .release-next h3 { font-size:.9rem; margin:1rem 0 .3rem; }
 .release-form { display:flex; gap:.75rem; align-items:flex-end; margin-top:1rem; }
 .release-form label { max-width:16rem; }
