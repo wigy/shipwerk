@@ -481,6 +481,8 @@ form.inline { display:inline; }
 .pill-test-deploy { background:var(--amber-bg); color:var(--amber); }
 .pill-test-failed, .pill-tested-failed { background:var(--red-bg); color:var(--red); }
 .pill-test-queued { background:var(--gray-bg); color:#475467; }
+/* The spec's title has the first line to itself; the rest goes below. */
+.testing-list .test-title { display:block; margin-bottom:.25rem; font-weight:600; }
 .testing-list li.test-ready { border-left:3px solid var(--green); }
 .testing-list li.test-deploy { border-left:3px solid var(--amber); }
 .card.test-steps { border:1px solid var(--amber-line); background:linear-gradient(var(--amber-bg), var(--surface) 7rem); box-shadow:0 0 0 3px var(--amber-bg), var(--shadow); }

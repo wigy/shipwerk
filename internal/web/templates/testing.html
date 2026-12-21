@@ -21,9 +21,9 @@
 <ul class="list testing-list">
   {{range .Jobs}}
   <li class="test-{{.State}}">
-    <a href="/projects/{{$id}}/testing/{{.ID}}"><strong>{{.SpecTitle}}</strong></a>
+    <a class="test-title" href="/projects/{{$id}}/testing/{{.ID}}">{{.SpecTitle}}</a>
     <span class="pill pill-test-{{.State}}">{{.StateLabel}}</span>
-    <span class="muted small">· job {{.ID}} · module {{.ModuleKey}}{{if .PRURL}} · <a href="{{.PRURL}}" target="_blank" rel="noopener">PR #{{.PRNumber}}</a>{{end}} · <code>{{printf "%.12s" .HeadCommit}}</code></span>
+    <span class="muted small">job {{.ID}} · module {{.ModuleKey}}{{if .PRURL}} · <a href="{{.PRURL}}" target="_blank" rel="noopener">PR #{{.PRNumber}}</a>{{end}} · <code>{{printf "%.12s" .HeadCommit}}</code></span>
     {{if .Reason}}<div class="{{if and (eq .Status "waiting") .Asks}}ask{{else if eq .Status "waiting"}}warn{{else}}muted{{end}} small">{{.Reason}}</div>{{end}}
   </li>
   {{end}}
@@ -32,12 +32,12 @@
 
 <h2>Recently tested</h2>
 {{if .Recent}}
-<ul class="list compact">
+<ul class="list testing-list">
   {{range .Recent}}
   <li>
+    <a class="test-title" href="/projects/{{$id}}/testing/{{.JobID}}">{{.SpecTitle}}</a>
     <span class="pill pill-tested-{{if .Passed}}passed{{else}}failed{{end}}">{{if .Passed}}accepted{{else}}declined{{end}}</span>
-    <a href="/projects/{{$id}}/testing/{{.JobID}}">{{.SpecTitle}}</a>
-    <span class="muted small">· <code>{{printf "%.12s" .Head}}</code> · {{.Actor}}{{if eq .ActorKind "agent"}} (agent){{end}} · {{.CreatedAt}}</span>
+    <span class="muted small"><code>{{printf "%.12s" .Head}}</code> · {{.Actor}}{{if eq .ActorKind "agent"}} (agent){{end}} · {{.CreatedAt}}</span>
     {{if .Comment}}<div class="small clamp">{{.Comment}}</div>{{end}}
   </li>
   {{end}}
