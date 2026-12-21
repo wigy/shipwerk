@@ -6,7 +6,11 @@
 {{range .Projects}}
   <a class="card project-card" href="/projects/{{.ID}}">
     <span class="side-mark">{{printf "%.1s" .Name}}</span>
-    <span><strong>{{.Name}}{{if .Stopped}} <span class="pill pill-stopped">stopped</span>{{end}}</strong>{{if .Description}}<span class="muted small">{{.Description}}</span>{{end}}</span>
+    <span><strong>{{.Name}}{{if .Stopped}} <span class="pill pill-stopped">stopped</span>{{end}}</strong>{{if .Description}}<span class="muted small">{{.Description}}</span>{{end}}
+      {{with index $.Jobs .ID}}{{if .Total}}<span class="fleet">
+        <span class="boats" aria-hidden="true">{{range .Working}}<i class="boat sailing">{{template "icon" "logo"}}</i>{{end}}{{range .Needy}}<i class="boat needy">{{template "icon" "logo"}}</i>{{end}}{{range .InLine}}<i class="boat">{{template "icon" "logo"}}</i>{{end}}</span>
+        <span class="small">{{.Total}} job{{if ne .Total 1}}s{{end}}:{{if .Working}} <span>{{.Working}} working</span>{{end}}{{if .Needy}} <span class="needs-you">{{.Needy}} need{{if eq .Needy 1}}s{{end}} you</span>{{end}}{{if .InLine}} <span>{{.InLine}} in line</span>{{end}}</span>
+      </span>{{end}}{{end}}</span>
   </a>
 {{else}}
   <p class="empty muted">No projects yet. <a href="/projects/new">Start one</a>, or <a href="/projects/import">import one</a> that has code.</p>

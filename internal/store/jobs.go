@@ -163,6 +163,52 @@ func (j Job) Active() bool {
 	return j.Status == JobQueued || j.Status == JobRunning || j.Status == JobWaiting
 }
 
+// Working reports whether something is being done for the job now: a step
+// runs, or it checks on CI, a test deployment or the QA agent. Other queued
+// jobs wait for their turn.
+func (j Job) Working() bool {
+	return j.Status == JobRunning ||
+		j.Status == JobQueued && (j.Stage == StageCI || j.Stage == StageQA && j.QADeployment != 0)
+}
+
+// JobActivity counts a project's active jobs by what they do.
+type JobActivity struct {
+	Working int // being worked on (Job.Working)
+	Needy   int // waiting for a person
+	InLine  int // waiting for their turn
+}
+
+// Total is all active jobs.
+func (a JobActivity) Total() int { return a.Working + a.Needy + a.InLine }
+
+// JobActivities returns the activity of every project with active jobs.
+func (s *Store) JobActivities(ctx context.Context) (map[int64]JobActivity, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT project_id, status, stage, COALESCE(qa_deployment, 0) FROM jobs
+		WHERE status IN ('queued', 'running', 'waiting')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]JobActivity{}
+	for rows.Next() {
+		var j Job
+		if err := rows.Scan(&j.ProjectID, &j.Status, &j.Stage, &j.QADeployment); err != nil {
+			return nil, err
+		}
+		a := out[j.ProjectID]
+		switch {
+		case j.Working():
+			a.Working++
+		case j.Status == JobWaiting:
+			a.Needy++
+		default:
+			a.InLine++
+		}
+		out[j.ProjectID] = a
+	}
+	return out, rows.Err()
+}
+
 // CanRetry reports whether Retry may resume the job at its stage.
 func (j Job) CanRetry() bool {
 	return (j.Status == JobWaiting || j.Status == JobFailed || j.Status == JobCancelled) && j.Stage != StageDone

@@ -30,7 +30,7 @@ type boardCard struct {
 	Needs  string    // why it needs a person; empty when it doesn't
 	Asks   bool      // Needs is a planned step, not a problem
 	Sides  bool      // Needs has a line for each side of a disagreement
-	Moving bool      // a step runs, or it waits for CI
+	Moving bool      // something is being done for it (Job.Working)
 	// What a person can do from the card.
 	Actions []boardAction
 	Links   []boardLink
@@ -307,7 +307,7 @@ func (s *Server) boardJob(ctx context.Context, c *boardCard, tc testingContext) 
 		c.Status, c.Moving = boardDoing[j.Stage], true
 		return
 	case store.JobQueued:
-		c.Status, c.Moving = reason, j.Stage == store.StageCI
+		c.Status, c.Moving = reason, j.Working()
 		if c.Status == "" {
 			c.Status = "Waiting for its turn"
 		}

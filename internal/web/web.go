@@ -309,7 +309,12 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "projects", map[string]any{"Projects": ps})
+	jobs, err := s.store.JobActivities(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "projects", map[string]any{"Projects": ps, "Jobs": jobs})
 }
 
 func (s *Server) project(w http.ResponseWriter, r *http.Request) {
