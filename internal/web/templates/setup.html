@@ -4,7 +4,7 @@
 <ol class="steps">
   {{$cur := .Step}}{{$done := true}}
   {{range .Steps}}{{if eq .Key $cur}}{{$done = false}}<li class="current" aria-current="step">{{.Name}}</li>
-  {{else if and $done $.Project (ne .Key "name")}}<li class="done"><a href="/projects/{{$.Project.ID}}/setup/{{.Key}}">{{.Name}}</a></li>
+  {{else if and $.Project (ne .Key "name")}}<li class="{{if $done}}done{{end}}"><a href="/projects/{{$.Project.ID}}/setup/{{.Key}}">{{.Name}}</a></li>
   {{else}}<li class="{{if $done}}done{{end}}">{{.Name}}</li>{{end}}{{end}}
 </ol>
 

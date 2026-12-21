@@ -183,6 +183,11 @@ func TestNewProjectWizard(t *testing.T) {
 	contains(body, `name="tests" value="integration" required checked`)
 	get(t, ts.URL+loc)
 
+	// Without an import the wizard opens again at the repository.
+	body = get(t, ts.URL+"/projects/1/setup")
+	contains(body, "Add another repository")
+	contains(body, `href="/projects/1/setup/involvement"`)
+
 	// The settings page still saves to itself.
 	code, loc, _ = post("/projects/1/deploy/qa", url.Values{"action": {"remove"}})
 	if code != http.StatusSeeOther || loc != "/projects/1/settings#deploy-qa" {

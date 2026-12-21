@@ -171,6 +171,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/import", s.importProjectPage)
 	mux.HandleFunc("POST /projects/import", s.importProject)
 	mux.HandleFunc("POST /projects/{id}/import/runs", s.startImport)
+	mux.HandleFunc("GET /projects/{id}/setup", s.openSetup)
 	mux.HandleFunc("GET /projects/{id}/setup/{step}", s.setupPage)
 	mux.HandleFunc("POST /projects/{id}/setup/involvement", s.saveInvolvement)
 	mux.HandleFunc("GET /projects/{id}", s.project)

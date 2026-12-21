@@ -122,4 +122,10 @@ func TestImportWizard(t *testing.T) {
 		"tests <code>make test</code>", "asked 1 question:", `href="/projects/1/setup/deployment"`)
 	// The later steps follow the import's steps.
 	contains(get(t, ts.URL+"/projects/1/setup/involvement"), "Code analysis")
+	// The project's pages lead back to the wizard, which opens at the
+	// analysis and links to every later step.
+	for _, page := range []string{"/projects/1", "/projects/1/settings"} {
+		contains(get(t, ts.URL+page), `href="/projects/1/setup"`)
+	}
+	contains(get(t, ts.URL+"/projects/1/setup"), "The import agent has read the code", `href="/projects/1/setup/involvement"`)
 }

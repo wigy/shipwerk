@@ -74,6 +74,20 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, setupURL(id, "repository"), http.StatusSeeOther)
 }
 
+// openSetup returns to the project's wizard, at the step after its name.
+func (s *Server) openSetup(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	steps, err := s.wizardSteps(r.Context(), p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	http.Redirect(w, r, nextSetupURL(p.ID, steps, "name"), http.StatusSeeOther)
+}
+
 func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.loadProject(w, r)
 	if !ok {

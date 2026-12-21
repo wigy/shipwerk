@@ -6,6 +6,7 @@
     {{if .Project.Description}}<p class="lead">{{.Project.Description}}</p>{{end}}
   </div>
   <div class="page-actions">
+    <a class="button secondary" href="/projects/{{$id}}/setup">Setup wizard</a>
     <a class="button secondary" href="/projects/{{$id}}/work/new">New feature</a>
     <a class="button secondary" href="/projects/{{$id}}/work/new?type=bug">Report a bug</a>
     <form method="post" action="/projects/{{$id}}/planning/runs"

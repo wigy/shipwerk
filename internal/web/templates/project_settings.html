@@ -1,7 +1,7 @@
 {{define "title"}}Settings · {{.Project.Name}} · Shipwerk{{end}}
 {{define "content"}}
 <h1>Settings</h1>
-<p class="muted">Only for this project. Agent settings and the global checkpoints are under <a href="/settings">Settings</a>.</p>
+<p class="muted">Only for this project. Agent settings and the global checkpoints are under <a href="/settings">Settings</a>. The <a href="/projects/{{.Project.ID}}/setup">setup wizard</a> goes through the main choices step by step.</p>
 <nav class="tabs"><a href="#repositories">Git repositories</a><a href="#deployment">Deployment</a><a href="#checkpoints">Checkpoints</a></nav>
 
 <h2 id="repositories">Git repositories</h2>
