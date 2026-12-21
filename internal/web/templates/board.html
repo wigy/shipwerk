@@ -1,0 +1,55 @@
+{{define "title"}}{{.Project.Name}} · Shipwerk{{end}}
+{{define "content"}}{{$id := .Project.ID}}
+{{template "project-head" .}}
+{{$needs := or .Needy .Nav.WaitingSpecs .Nav.WorkAttention .Nav.OpenQuestions}}
+<p class="board-says{{if $needs}} needs{{end}}" id="board-says">
+  {{if $needs}}<strong>Needs you:</strong>
+    {{range .Needy}}<a href="#job-{{.Job.ID}}">job {{.Job.ID}}</a>{{end}}
+    {{with .Nav.WaitingSpecs}}<a href="/projects/{{$id}}/specs">{{.}} spec{{if ne . 1}}s{{end}} to approve</a>{{end}}
+    {{with .Nav.WorkAttention}}<a href="/projects/{{$id}}/work">{{.}} work item{{if ne . 1}}s{{end}}</a>{{end}}
+    {{if .Nav.OpenQuestions}}<a href="/projects/{{$id}}/{{if .Nav.PlanQuestions}}planning/questions{{else}}specs{{end}}">{{.Nav.OpenQuestions}} question{{if ne .Nav.OpenQuestions 1}}s{{end}} to answer</a>{{end}}
+  {{else}}Nothing needs you.
+  {{range $i, $c := .Moving}}{{if lt $i 3}}<span>Job {{$c.Job.ID}}: {{$c.Status}}.</span>{{end}}{{else}}<span>No job is moving.</span>{{end}}{{end}}
+</p>
+
+<div class="board">
+{{range .Lanes}}
+<section class="lane lane-{{.Key}}{{if not .Count}} folded{{end}}" id="lane-{{.Key}}">
+  <h2>{{.Title}} <span class="lane-count">{{.Count}}</span></h2>
+  {{if .Count}}{{with .Note}}<p class="lane-note">{{.}}</p>{{end}}{{end}}
+  {{if .Stacks}}<div class="lane-stacks">{{range .Stacks}}
+    <div class="lane-stack"><h3>{{.Module}}</h3>
+      {{range .Cards}}<a class="bcard hue-{{.Hue}}" href="{{.URL}}">{{.Title}}{{with .Status}}<span class="bcard-status">{{.}}</span>{{end}}</a>{{end}}
+    </div>{{end}}</div>{{end}}
+  {{$lane := .Key}}
+  {{range .Cards}}
+  <article class="bcard hue-{{.Hue}}{{if .Needs}} needs{{end}}{{if eq $lane "merged"}} is-merged{{end}}"{{if .Job.ID}} id="job-{{.Job.ID}}"{{end}}>
+    <div class="bcard-top"><span title="{{.Module}}">{{.Module}}</span>{{if .Job.PRURL}}<a href="{{.Job.PRURL}}" target="_blank" rel="noopener">PR #{{.Job.PRNumber}}</a>{{else if .Job.ID}}<span>Job {{.Job.ID}}</span>{{end}}</div>
+    <a class="bcard-title" href="{{.URL}}">{{.Title}}</a>
+    {{with .Status}}<div class="bcard-status">{{.}}</div>{{end}}
+    {{if .Moving}}<div class="bcard-run" aria-hidden="true"></div>{{end}}
+    {{if .Needs}}
+    <div class="bcard-ask{{if not .Asks}} problem{{end}}">
+      <p title="{{.Needs}}">{{.Needs}}</p>
+      <div class="bcard-do">
+        {{if .Actions}}<form method="post" action="/projects/{{$id}}/jobs/{{.Job.ID}}/actions">
+          <input type="hidden" name="back" value="board">
+          {{range .Actions}}<button type="submit" class="small" name="action" value="{{.Key}}"{{with .Confirm}} data-confirm="{{.}}"{{end}}>{{.Label}}</button>{{end}}
+        </form>{{end}}
+        {{range .Links}}<a class="button secondary small" href="{{.URL}}"{{if .Out}} target="_blank" rel="noopener"{{end}}>{{.Label}}</a>{{end}}
+      </div>
+    </div>{{end}}
+  </article>
+  {{end}}
+  {{if and (eq .Key "merged") (gt .Count (len .Cards))}}<a class="small" href="/projects/{{$id}}/jobs">All {{.Count}} on the jobs page</a>{{end}}
+</section>
+{{end}}
+</div>
+
+{{if .Modules}}
+<div class="board-foot">
+  <a href="/projects/{{$id}}/planning">{{.Complete}} of {{len .Modules}} modules complete</a>
+  <div class="mods">{{range .Modules}}<a href="/projects/{{$id}}/specs/modules/{{.Key}}" class="mod-{{.Status}}" title="{{.Title}}: {{label .Status}}"><span class="visually-hidden">{{.Title}}: {{label .Status}}</span></a>{{end}}</div>
+</div>
+{{else}}<p class="empty muted">There is no plan yet. <a href="/projects/{{$id}}/docs/vision">Write the vision</a>, then launch planning: the plan's specs move across this board.</p>{{end}}
+{{end}}

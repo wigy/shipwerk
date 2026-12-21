@@ -107,7 +107,7 @@
     {{else if not .Repos}}
       <p class="muted small">Add the project's repository in the <a href="/projects/{{.Project.ID}}/settings">project settings</a> first.</p>
     {{else if .Project.Stopped}}
-      <p class="muted small">The project is stopped: start it on its <a href="/projects/{{.Project.ID}}">summary</a> first.</p>
+      <p class="muted small">The project is stopped: start it on its <a href="/projects/{{.Project.ID}}">front page</a> first.</p>
     {{else if .CanStart}}
       <form method="post" action="/projects/{{.Project.ID}}/specs/{{.Spec.ID}}/jobs">
         {{if gt (len .Repos) 1}}

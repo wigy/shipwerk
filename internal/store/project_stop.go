@@ -7,7 +7,7 @@ import (
 
 // ErrProjectStopped means something new was refused because its project is
 // stopped (StopProject).
-var ErrProjectStopped = ValidationError("this project is stopped, so nothing new starts; press Start on its summary page first")
+var ErrProjectStopped = ValidationError("this project is stopped, so nothing new starts; press Start on its front page first")
 
 // startsWork are the agents whose runs begin new work, which a stopped
 // project refuses. The others carry on jobs and stages already started.

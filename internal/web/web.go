@@ -144,9 +144,9 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"ms":   formatMS,
 		"pct":  formatPct,
 	}
-	for _, page := range []string{"projects", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job", "login", "setup", "telemetry", "telemetry_name"} {
+	for _, page := range []string{"projects", "board", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job", "login", "setup", "telemetry", "telemetry_name"} {
 		t, err := template.New("layout.html").Funcs(funcs).
-			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/deploy_form.html", "templates/checkout_status.html", "templates/"+page+".html")
+			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/deploy_form.html", "templates/checkout_status.html", "templates/project_head.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
 		}
@@ -174,7 +174,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /projects/{id}/setup", s.openSetup)
 	mux.HandleFunc("GET /projects/{id}/setup/{step}", s.setupPage)
 	mux.HandleFunc("POST /projects/{id}/setup/involvement", s.saveInvolvement)
-	mux.HandleFunc("GET /projects/{id}", s.project)
+	mux.HandleFunc("GET /projects/{id}", s.board)
+	mux.HandleFunc("GET /projects/{id}/summary", s.project)
 	mux.HandleFunc("POST /projects/{id}/stop", s.stopProject)
 	mux.HandleFunc("POST /projects/{id}/start", s.startProject)
 	mux.HandleFunc("GET /projects/{id}/docs/{context}", s.document)
@@ -538,8 +539,10 @@ func pageArea(page string) string {
 // pageTab is the project section a page belongs to.
 func pageTab(page string, data map[string]any) string {
 	switch page {
-	case "project":
+	case "board":
 		return "home"
+	case "project":
+		return "summary"
 	case "planning_questions":
 		return "planning"
 	case "document", "history":

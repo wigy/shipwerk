@@ -263,5 +263,9 @@ func (s *Server) jobAction(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	if r.PostFormValue("back") == "board" {
+		http.Redirect(w, r, fmt.Sprintf("/projects/%d", p.ID), http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, jobURL(p.ID, j.ID), http.StatusSeeOther)
 }

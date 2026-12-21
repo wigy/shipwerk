@@ -15,7 +15,7 @@ import (
 // livePages refresh their whole content. Other pages of a project refresh
 // only the sidebar: they are for editing, or have their own live parts.
 var livePages = map[string]bool{
-	"projects": true, "project": true, "planning": true, "planning_questions": true, "items": true,
+	"projects": true, "board": true, "project": true, "planning": true, "planning_questions": true, "items": true,
 	"specs": true, "module_specs": true, "spec": true, "jobs": true, "job": true,
 	"work": true, "work_item": true, "workflows": true, "testing": true, "testing_job": true,
 	"releases": true, "deployment": true,

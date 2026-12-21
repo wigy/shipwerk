@@ -1,0 +1,28 @@
+{{/* The heading of a project's board and summary, with its main actions. */}}
+{{define "project-head"}}{{$id := .Project.ID}}
+<div class="page-head">
+  <div>
+    <h1>{{.Project.Name}}</h1>
+    {{if .Project.Description}}<p class="lead">{{.Project.Description}}</p>{{end}}
+  </div>
+  <div class="page-actions">
+    <a class="button secondary" href="/projects/{{$id}}/setup">Setup wizard</a>
+    <a class="button secondary" href="/projects/{{$id}}/work/new">New feature</a>
+    <a class="button secondary" href="/projects/{{$id}}/work/new?type=bug">Report a bug</a>
+    {{if not .Project.Stopped}}<form method="post" action="/projects/{{$id}}/planning/runs"
+          title="The {{.Agent.Name}} agent turns the vision into modules and asks questions where it needs more information">
+      <button type="submit">Launch planning</button>
+    </form>
+    <form method="post" action="/projects/{{$id}}/stop"
+          title="Nothing new starts in this project until you start it again. Jobs and agent runs already going are finished.">
+      <button type="submit" class="reject">STOP</button>
+    </form>{{else}}
+    <form method="post" action="/projects/{{$id}}/start"><button type="submit" class="approve">Start</button></form>{{end}}
+  </div>
+</div>
+{{if .Project.Stopped}}
+<p class="warn" id="project-stopped"><strong>{{if or .Nav.ActiveJobs .Summary.RunningRuns}}Stopping.{{else}}Stopped.{{end}}</strong>
+  {{.Project.StoppedBy}} stopped this project: no new jobs, planning, spec writing or work item stages start until it is started again.
+  {{if .Nav.ActiveJobs}}<a href="/projects/{{$id}}/jobs">{{.Nav.ActiveJobs}} active job(s)</a> will still be finished; those waiting for a person still need one.{{else if .Summary.RunningRuns}}{{.Summary.RunningRuns}} agent run(s) will still be finished.{{end}}</p>
+{{end}}
+{{end}}
