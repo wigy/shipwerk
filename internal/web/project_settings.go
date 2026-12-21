@@ -218,6 +218,20 @@ func repoFromForm(r *http.Request) store.Repository {
 	}
 }
 
+// checkBranch refuses a default branch the repository doesn't have. A
+// repository that can't be read passes: its card then shows why cloning
+// fails, and may offer to create it.
+func (s *Server) checkBranch(ctx context.Context, repo store.Repository) error {
+	if err := repo.Validate(); err != nil || s.checkouts == nil {
+		return err
+	}
+	remote, err := s.checkouts.Look(ctx, repo.URL)
+	if err != nil {
+		return nil
+	}
+	return remote.Check(repo.DefaultBranch)
+}
+
 func (s *Server) addRepository(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.loadProject(w, r)
 	if !ok {
@@ -230,7 +244,11 @@ func (s *Server) addRepository(w http.ResponseWriter, r *http.Request) {
 	}
 	repo := repoFromForm(r)
 	repo.ProjectID = p.ID
-	id, err := s.store.AddRepository(r.Context(), repo, s.who(r.Context()).ID)
+	var id int64
+	err := s.checkBranch(r.Context(), repo)
+	if err == nil {
+		id, err = s.store.AddRepository(r.Context(), repo, s.who(r.Context()).ID)
+	}
 	if err != nil {
 		if !isUserError(err) {
 			s.fail(w, err)
@@ -287,6 +305,12 @@ func (s *Server) saveRepository(w http.ResponseWriter, r *http.Request) {
 	}
 	upd := repoFromForm(r)
 	upd.ID, upd.ProjectID = repo.ID, repo.ProjectID
+	if strings.TrimSpace(upd.URL) != repo.URL || strings.TrimSpace(upd.DefaultBranch) != repo.DefaultBranch {
+		if err := s.checkBranch(r.Context(), upd); err != nil {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+	}
 	s.checkouts.Adopt(r.Context(), repo) // to tell later that the URL changed
 	if err := s.store.UpdateRepository(r.Context(), upd, s.who(r.Context()).ID); err != nil {
 		if !isUserError(err) {

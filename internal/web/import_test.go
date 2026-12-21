@@ -23,8 +23,8 @@ import (
 func TestImportWizard(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
-	upstream := filepath.Join(tmp, "upstream")
-	for _, args := range [][]string{{"init", "-q", "-b", "main", upstream}, {"-C", upstream, "commit", "-q", "--allow-empty", "-m", "first"}} {
+	upstream := filepath.Join(tmp, "shop.git")
+	for _, args := range [][]string{{"init", "-q", "-b", "master", upstream}, {"-C", upstream, "commit", "-q", "--allow-empty", "-m", "first"}} {
 		cmd := exec.Command("git", args...)
 		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 			"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com", "GIT_CONFIG_GLOBAL=/dev/null")
@@ -76,16 +76,32 @@ func TestImportWizard(t *testing.T) {
 	} else {
 		contains(body, "URL: expected")
 	}
+	// So do a repository that isn't there, one without commits and a
+	// branch it doesn't have; the refusal names the right branch.
+	if out, err := exec.Command("git", "init", "-q", filepath.Join(tmp, "empty")).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	for _, c := range []struct{ url, branch, want string }{
+		{"file://" + filepath.Join(tmp, "none"), "", "the repository can&#39;t be read"},
+		{"file://" + filepath.Join(tmp, "empty"), "", "the repository is empty"},
+		{"file://" + upstream, "main", "its default branch is &#34;master&#34;"},
+	} {
+		code, _, body := post("/projects/import", url.Values{"name": {"Shop"}, "url": {c.url}, "default_branch": {c.branch}})
+		if code != http.StatusUnprocessableEntity {
+			t.Errorf("%s %s: %d", c.url, c.branch, code)
+		}
+		contains(body, c.want, `value="`+c.url+`"`)
+	}
 	if ps, _ := st.Projects(ctx); len(ps) != 0 {
 		t.Fatalf("projects: %+v", ps)
 	}
 
-	code, loc, _ := post("/projects/import", url.Values{"name": {"Shop"}, "url": {"file://" + upstream + "/shop.git"}, "default_branch": {"main"}})
+	code, loc, _ := post("/projects/import", url.Values{"name": {"Shop"}, "url": {"file://" + upstream}, "default_branch": {""}})
 	if code != http.StatusSeeOther || loc != "/projects/1/setup/analysis" {
 		t.Fatalf("import: %d %s", code, loc)
 	}
-	// The URL names the repository. It doesn't exist, so the clone fails;
-	// with the URL fixed, Try again imports.
+	// The URL names the repository, which tells its branch. When the branch
+	// goes wrong later the analysis fails; with it fixed, Try again imports.
 	var run store.Run
 	wait := func() {
 		t.Helper()
@@ -102,12 +118,21 @@ func TestImportWizard(t *testing.T) {
 	}
 	wait()
 	repos, _ := st.Repositories(ctx, 1)
-	if len(repos) != 1 || repos[0].Name != "shop" || run.Status != "failed" {
+	if len(repos) != 1 || repos[0].Name != "shop" || repos[0].DefaultBranch != "master" || run.Status != "done" {
 		t.Fatalf("repos %+v, run %s %s", repos, run.Status, run.Error)
 	}
-	contains(get(t, ts.URL+"/projects/1/setup/analysis"), "The analysis failed", "Try again")
+	repos[0].DefaultBranch = "gone"
+	if err := st.UpdateRepository(ctx, repos[0], actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	post("/projects/1/import/runs", nil)
+	wait()
+	if run.Status != "failed" || !strings.Contains(run.Error, "no branch origin/gone") {
+		t.Fatalf("without the branch: %s %s", run.Status, run.Error)
+	}
+	contains(get(t, ts.URL+"/projects/1/setup/analysis"), "The analysis failed", "Try again", "Repository settings")
 
-	repos[0].URL = "file://" + upstream
+	repos[0].DefaultBranch = "master"
 	if err := st.UpdateRepository(ctx, repos[0], actor.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -118,8 +143,9 @@ func TestImportWizard(t *testing.T) {
 	if run.Status != "done" {
 		t.Fatalf("run: %s %s", run.Status, run.Error)
 	}
+	// Both analyses that succeeded asked their question.
 	contains(get(t, ts.URL+"/projects/1/setup/analysis"), "sketched one from the code", "1 modules: 1 complete", "Cart",
-		"tests <code>make test</code>", "asked 1 question:", `href="/projects/1/setup/deployment"`)
+		"tests <code>make test</code>", "asked 2 questions:", `href="/projects/1/setup/deployment"`)
 	// The later steps follow the import's steps.
 	contains(get(t, ts.URL+"/projects/1/setup/involvement"), "Code analysis")
 	// The project's pages lead back to the wizard, which opens at the

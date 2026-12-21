@@ -68,6 +68,55 @@ func TestRepositoryCheckout(t *testing.T) {
 	}
 }
 
+// Neither adding a repository nor changing one takes a branch it lacks.
+func TestRepositoryBranch(t *testing.T) {
+	e := newEnv(t, Options{})
+	tmp := t.TempDir()
+	e.srv.checkouts = &checkout.Checkouts{Store: e.st, Dir: filepath.Join(tmp, "repos")}
+	repo := filepath.Join(tmp, "app")
+	for _, args := range [][]string{{"init", "-q", "-b", "master", repo},
+		{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	form := url.Values{"name": {"app"}, "url": {"file://" + repo}, "default_branch": {"main"}}
+	for _, back := range []string{"", "setup"} {
+		form.Set("back", back)
+		if res, body := e.post(t, "/projects/1/repositories", form); res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "its default branch is &#34;master&#34;") {
+			t.Errorf("add (back=%q): %d", back, res.StatusCode)
+		}
+	}
+	form.Set("default_branch", "master")
+	if res, _ := e.post(t, "/projects/1/repositories", form); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("add: %d", res.StatusCode)
+	}
+	save := func(branch string) int {
+		form.Set("default_branch", branch)
+		req, _ := http.NewRequest("PUT", e.ts.URL+"/projects/1/repositories/2", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	if code := save("main"); code != http.StatusUnprocessableEntity {
+		t.Errorf("save main: %d", code)
+	}
+	if code := save("master"); code != http.StatusNoContent {
+		t.Errorf("save master: %d", code)
+	}
+	if r, _ := e.st.Repository(t.Context(), 1, 2); r.DefaultBranch != "master" {
+		t.Errorf("branch %s", r.DefaultBranch)
+	}
+	// Let the background clone end before the folder goes.
+	if _, err := e.srv.checkouts.Ensure(t.Context(), 1, 2); err != nil {
+		t.Error(err)
+	}
+}
+
 type fakeCreator struct {
 	made   []string
 	refuse error

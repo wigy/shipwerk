@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -261,6 +262,58 @@ func clone(ctx context.Context, url, path string) error {
 	}
 	os.Remove(path) // an empty directory, if any
 	return os.Rename(tmp, path)
+}
+
+// Remote is what a repository's server says about its branches.
+type Remote struct {
+	Default  string // the branch HEAD points to; empty when it has none
+	Branches []string
+}
+
+// lookTimeout bounds asking a remote for its branches: a person waits.
+const lookTimeout = 30 * time.Second
+
+// Look asks the repository at url for its branches, without cloning it.
+func (c *Checkouts) Look(ctx context.Context, url string) (Remote, error) {
+	ctx, cancel := context.WithTimeout(ctx, lookTimeout)
+	defer cancel()
+	out, err := git(ctx, os.TempDir(), "ls-remote", "--symref", "--", url, "HEAD", "refs/heads/*")
+	if ctx.Err() == context.DeadlineExceeded {
+		return Remote{}, errors.New("it didn't answer in time")
+	}
+	if err != nil {
+		return Remote{}, errors.New(github.Redact(err.Error()))
+	}
+	var r Remote
+	for _, line := range strings.Split(out, "\n") {
+		left, ref, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		if !ok {
+			continue // a warning from ssh, say
+		}
+		if target, ok := strings.CutPrefix(left, "ref: refs/heads/"); ok && ref == "HEAD" {
+			r.Default = target
+		} else if name, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+			r.Branches = append(r.Branches, name)
+		}
+	}
+	if !slices.Contains(r.Branches, r.Default) {
+		r.Default = "" // HEAD points to a branch that doesn't exist
+	}
+	return r, nil
+}
+
+// Check refuses (store.ValidationError) a branch the repository doesn't
+// have, naming the one it uses. An empty repository has no branch to be
+// wrong about.
+func (r Remote) Check(branch string) error {
+	if len(r.Branches) == 0 || slices.Contains(r.Branches, branch) {
+		return nil
+	}
+	msg := fmt.Sprintf("default branch: the repository has no branch %q", branch)
+	if r.Default != "" {
+		msg += fmt.Sprintf("; its default branch is %q", r.Default)
+	}
+	return store.ValidationError(msg)
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {

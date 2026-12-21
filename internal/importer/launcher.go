@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/wigy/shipwerk/internal/agentkit"
@@ -107,6 +108,16 @@ func (l *Launcher) run(ctx context.Context, agent store.Agent, runID int64, in I
 		return fail("", "copying the code: "+err.Error(), 0, 0)
 	}
 	defer code.Remove()
+	// Without the code the agent would make up a project from its name.
+	if len(code.Repos) < len(in.Repositories) {
+		var missing []string
+		for i, r := range in.Repositories {
+			if _, ok := code.Repos[r.Name]; !ok {
+				missing = append(missing, strings.TrimPrefix(code.Notes[i], "- "))
+			}
+		}
+		return fail("", strings.Join(missing, "; ")+". Correct the repository in the project's settings and try again.", 0, 0)
+	}
 	in.Code = code.Notes
 	prompt := Prompt(in)
 	var text string

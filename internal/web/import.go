@@ -22,7 +22,7 @@ const importTimeout = 30 * time.Minute
 
 func (s *Server) importProjectPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "setup", map[string]any{"Step": "name", "Steps": importSteps, "Import": true,
-		"Draft": store.Repository{DefaultBranch: "main"}})
+		"Draft": store.Repository{}})
 }
 
 // importProject creates the project with its repository and starts the
@@ -45,10 +45,36 @@ func (s *Server) importProject(w http.ResponseWriter, r *http.Request) {
 			"Import": true, "Error": msg, "Name": name, "Description": desc, "Draft": repo})
 	}
 	check := repo
+	if strings.TrimSpace(check.DefaultBranch) == "" {
+		check.DefaultBranch = "main" // until the repository tells
+	}
 	if err := check.Validate(); err != nil {
 		refuse(err.Error())
 		return
 	}
+	// Nothing is created before the repository and its branch are found.
+	if s.checkouts != nil {
+		remote, err := s.checkouts.Look(ctx, check.URL)
+		if err != nil {
+			refuse("URL: the repository can't be read: " + err.Error())
+			return
+		}
+		if len(remote.Branches) == 0 {
+			refuse("URL: the repository is empty, so there is nothing to import. Make a new project instead.")
+			return
+		}
+		if strings.TrimSpace(repo.DefaultBranch) == "" {
+			if remote.Default == "" {
+				refuse("default branch: the repository doesn't name one, so give it here")
+				return
+			}
+			check.DefaultBranch = remote.Default
+		} else if err := remote.Check(check.DefaultBranch); err != nil {
+			refuse(err.Error())
+			return
+		}
+	}
+	repo = check
 	who := s.who(ctx).ID
 	id, err := s.store.CreateProject(ctx, name, desc, who)
 	if isUserError(err) {

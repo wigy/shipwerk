@@ -18,8 +18,8 @@
   <input id="description" name="description" value="{{.Description}}">
   <label for="url">Repository URL</label>
   <input id="url" name="url" value="{{.Draft.URL}}" required placeholder="https://github.com/org/repo" spellcheck="false">
-  <label for="default_branch">Default branch</label>
-  <input id="default_branch" name="default_branch" value="{{.Draft.DefaultBranch}}" required spellcheck="false">
+  <label for="default_branch">Default branch <span class="muted small">(optional: the repository's own)</span></label>
+  <input id="default_branch" name="default_branch" value="{{.Draft.DefaultBranch}}" spellcheck="false">
   <label for="repo_name">Repository name <span class="muted small">(optional: the last part of the URL)</span></label>
   <input id="repo_name" name="name_repo" value="{{.Draft.Name}}" spellcheck="false" placeholder="app">
   <label for="test_cmd">Test command <span class="muted small">(optional: the import agent suggests one when the code shows it)</span></label>
@@ -73,7 +73,7 @@
 <div class="actions"><a class="button secondary" href="{{.Next}}">Continue meanwhile</a></div>
 {{else if ne $a.Run.Status "done"}}
 <p class="err" role="alert">The analysis {{$a.Run.Outcome}}: {{$a.Run.Error}}</p>
-<form method="post" action="/projects/{{.Project.ID}}/import/runs" class="actions"><button type="submit">Try again</button> <a href="{{.Next}}">Skip</a></form>
+<form method="post" action="/projects/{{.Project.ID}}/import/runs" class="actions"><button type="submit">Try again</button> <a href="/projects/{{.Project.ID}}/settings#repositories">Repository settings</a> <a href="{{.Next}}">Skip</a></form>
 {{else}}
 <p class="lead">The import agent has read the code. Check what it found: everything can be changed later.</p>
 <section class="card">
