@@ -20,15 +20,15 @@ func TestTestStepFixLoop(t *testing.T) {
 	fail := filepath.Join(e.dir, "tests-fail")
 	os.WriteFile(fail, nil, 0o644)
 	sp := e.approvedSpec(t, "store", "One")
-	e.agentModes(t, "coder", "commit") // its second attempt changes nothing: the job waits
+	e.agentModes(t, "coder", "commit") // its second attempt changes nothing: the tests run again
 	e.agentModes(t, "reviewer", "approve")
 	id := e.createJob(t, sp)
 
 	j := e.settle(t, id, time.Minute)
-	if j.Stage != store.StageImplement || j.FixAttempts != 1 || j.AutotestStatus != store.AutotestFailed {
+	if j.Stage != store.StageTest || j.Status != store.JobWaiting || j.FixAttempts != 1 || j.AutotestStatus != store.AutotestFailed {
 		t.Fatalf("after failing tests: %s %s attempts %d %s", j.Stage, j.Status, j.FixAttempts, j.AutotestStatus)
 	}
-	fb, _ := e.st.JobFeedback(context.Background(), id, true)
+	fb, _ := e.st.JobFeedback(context.Background(), id, false)
 	if len(fb) != 1 || fb[0].Source != "tests" || !strings.Contains(fb[0].Body, "FAIL: TestThing") {
 		t.Fatalf("feedback: %+v", fb)
 	}
@@ -46,8 +46,8 @@ func TestTestStepFixLoop(t *testing.T) {
 	if j.Stage != store.StageCI || j.AutotestStatus != store.AutotestPassed || j.AutotestHead != j.HeadCommit {
 		t.Fatalf("after passing tests: %s %s %s", j.Stage, j.Status, j.AutotestStatus)
 	}
-	if !strings.Contains(e.prompt("coder"), "FAIL: TestThing") {
-		t.Error("the coder didn't get the failure")
+	if !strings.Contains(e.prompt("coder"), "Try again.") {
+		t.Error("the coder didn't get the note")
 	}
 	if r := e.prompt("reviewer"); !strings.Contains(r, "passed on this change") || !strings.Contains(r, "hollow tests") {
 		t.Errorf("reviewer prompt:\n%s", r)
@@ -145,48 +145,26 @@ func TestMergeNeedsPassedTests(t *testing.T) {
 	}
 }
 
-// The tests fail for a reason outside the code, so the coding agent has
-// nothing to change: a person continues with the work and the tests run again.
+// A person's note that the coding agent has nothing to change for waits for
+// them; they may continue with the work as it is.
 func TestKeepWorkAfterNoChanges(t *testing.T) {
 	e := setup(t)
-	failing := filepath.Join(e.dir, "tests-fail")
-	os.WriteFile(failing, nil, 0o644)
 	e.setCheckpoint(t, "merge_pr", checkpoint.Auto)
+	e.setCheckpoint(t, "review", checkpoint.ReviewHuman)
 	sp := e.approvedSpec(t, "store", "One")
 	e.agentModes(t, "coder", "commit", "nothing")
-	e.agentModes(t, "reviewer", "approve")
 	id := e.createJob(t, sp)
+	e.settle(t, id, time.Minute)
+	e.act(t, id, ActSendBack, "Is this right?")
 	j := e.settle(t, id, time.Minute)
-	if j.Status != store.JobWaiting || j.Stage != store.StageImplement || !strings.Contains(j.Reason, "continue with the work") {
+	if j.Status != store.JobWaiting || j.Stage != store.StageImplement || !strings.Contains(j.Reason, "continue with the work") || j.DisputedBy != "" {
 		t.Fatalf("no changes: %s %s %s", j.Stage, j.Status, j.Reason)
 	}
-	os.Remove(failing)
 	e.act(t, id, ActKeepWork, "")
 	if fb, _ := e.st.JobFeedback(context.Background(), id, true); len(fb) != 0 {
 		t.Errorf("feedback still pending: %+v", fb)
 	}
-	e.passCI(t, id)
-	if j = e.settle(t, id, time.Minute); j.Status != store.JobDone || j.AutotestStatus != store.AutotestPassed {
-		t.Fatalf("kept work: %s %s %s %s", j.Stage, j.Status, j.Reason, j.AutotestStatus)
-	}
-}
-
-// Keeping the work also settles a review that requested changes, which would
-// otherwise send the same commit back again.
-func TestKeepWorkAfterReview(t *testing.T) {
-	e := setup(t)
-	e.setCheckpoint(t, "merge_pr", checkpoint.Auto)
-	sp := e.approvedSpec(t, "store", "One")
-	e.agentModes(t, "coder", "commit", "nothing")
-	e.agentModes(t, "reviewer", "changes")
-	id := e.createJob(t, sp)
-	j := e.settle(t, id, time.Minute)
-	if j.Status != store.JobWaiting || j.Stage != store.StageImplement {
-		t.Fatalf("no changes: %s %s %s", j.Stage, j.Status, j.Reason)
-	}
-	e.act(t, id, ActKeepWork, "")
-	e.passCI(t, id)
-	if j = e.settle(t, id, time.Minute); j.Status != store.JobDone {
+	if j = e.settle(t, id, time.Minute); j.Stage != store.StageReview {
 		t.Fatalf("kept work: %s %s %s", j.Stage, j.Status, j.Reason)
 	}
 }

@@ -19,7 +19,8 @@ type fakeQA struct {
 	mu      sync.Mutex
 	replies []string
 	deploys int
-	fail    bool // deployments fail
+	fail    bool        // deployments fail
+	tested  []store.Job // as the QA agent got them
 }
 
 func (f *fakeQA) DeployJob(ctx context.Context, j store.Job, env string, actorID int64) (int64, error) {
@@ -48,6 +49,7 @@ func (f *fakeQA) TestJob(ctx context.Context, j store.Job, dep store.Deployment,
 		return 0, err
 	}
 	f.mu.Lock()
+	f.tested = append(f.tested, j)
 	reply := "PASS all good"
 	if len(f.replies) > 0 {
 		reply, f.replies = f.replies[0], f.replies[1:]

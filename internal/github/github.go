@@ -101,6 +101,8 @@ type Client interface {
 	// FailedJobLogs returns the ends of the logs of a run's failed jobs,
 	// each at most maxBytes long.
 	FailedJobLogs(ctx context.Context, r Repo, runID int64, maxBytes int) ([]JobLog, error)
+	// RerunFailedJobs runs a finished run's failed jobs again.
+	RerunFailedJobs(ctx context.Context, r Repo, runID int64) error
 	// Merge squash-merges a pull request if its head is still sha.
 	Merge(ctx context.Context, r Repo, number int, sha, title string) (string, error)
 	// UpdateBranch merges the base into the pull request's branch.
@@ -415,6 +417,11 @@ func (c CLI) jobLog(ctx context.Context, r Repo, jobID int64) (string, error) {
 // escapes are terminal escape sequences: colours and other CSI sequences,
 // OSC sequences (titles, links), and a stray escape character.
 var escapes = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b\n]*(?:\x07|\x1b\\\\)|\x1b")
+
+func (c CLI) RerunFailedJobs(ctx context.Context, r Repo, runID int64) error {
+	_, err := c.api(ctx, "POST", fmt.Sprintf("%s/actions/runs/%d/rerun-failed-jobs", repoPath(r), runID), nil)
+	return err
+}
 
 func (c CLI) Merge(ctx context.Context, r Repo, number int, sha, title string) (string, error) {
 	b, err := c.api(ctx, "PUT", fmt.Sprintf("%s/pulls/%d/merge", repoPath(r), number),

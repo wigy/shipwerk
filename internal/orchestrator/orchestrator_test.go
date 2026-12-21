@@ -140,6 +140,11 @@ func (f *fakeGitHub) FailedJobLogs(ctx context.Context, r github.Repo, runID int
 	return []github.JobLog{{Name: "test", Tail: "--- FAIL: TestThing\nexpected 1, got 2"}}, nil
 }
 
+func (f *fakeGitHub) RerunFailedJobs(ctx context.Context, r github.Repo, runID int64) error {
+	f.call("rerun %d", runID)
+	return nil
+}
+
 func (f *fakeGitHub) Merge(ctx context.Context, r github.Repo, number int, sha, title string) (string, error) {
 	f.call("merge %d %s", number, sha)
 	f.mu.Lock()

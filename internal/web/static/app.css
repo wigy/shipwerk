@@ -215,6 +215,7 @@ a.bcard:hover { text-decoration:none; border-color:var(--line-2); background:var
 .bcard.needs { border-color:var(--amber-line); box-shadow:0 0 0 1px var(--amber-line); }
 .bcard-ask { margin:.55rem -.7rem -.65rem -1rem; padding:.55rem .7rem .6rem 1rem; background:var(--amber-bg); border-top:1px solid var(--amber-line); border-radius:0 0 5px 5px; }
 .bcard-ask p { margin:0 0 .5rem; font-size:.86rem; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; }
+.bcard-ask p.sides { white-space:pre-line; -webkit-line-clamp:28; }
 .bcard-ask.problem p { color:var(--amber); }
 .bcard-do, .bcard-do form { display:flex; flex-wrap:wrap; gap:.35rem; }
 a.button.small { padding:.25rem .6rem; font-size:.8rem; border-radius:6px; }
@@ -491,6 +492,7 @@ form.inline { display:inline; }
 .server-state { display:flex; gap:.5rem; align-items:baseline; flex-wrap:wrap; }
 .test-actions textarea { width:100%; }
 .pre-wrap { white-space:pre-wrap; }
+.pre-line { white-space:pre-line; }
 .shots { display:grid; grid-template-columns:repeat(auto-fill, minmax(11rem, 1fr)); gap:.6rem; margin-top:.6rem; }
 .shots a { display:block; font-size:12px; overflow-wrap:anywhere; }
 .shots img { display:block; width:100%; aspect-ratio:8/5; object-fit:cover; object-position:top; border:1px solid var(--line); border-radius:var(--radius-sm); margin-bottom:.2rem; }

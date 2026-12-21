@@ -75,6 +75,9 @@ func (o *Orchestrator) test(ctx context.Context, s *step) outcome {
 		if err := s.update(bg, store.JobFields{"autotest_head": j.HeadCommit, "autotest_status": store.AutotestPassed}); err != nil {
 			return fail(j, err.Error())
 		}
+		if err := s.settle(bg, disputeTests); err != nil {
+			return fail(j, err.Error())
+		}
 		msg := fmt.Sprintf("The tests passed on %s in %s.", short(j.HeadCommit), took)
 		if found {
 			set, err := o.store.SetMissingTestCmd(bg, j.ProjectID, s.repo.ID, command, o.systemActor(bg))
@@ -90,6 +93,10 @@ func (o *Orchestrator) test(ctx context.Context, s *step) outcome {
 	s.logf("The tests failed (%v); the end of their output:\n%s", runErr, clip(tail(output, 2000), 2000))
 	if err := s.update(bg, store.JobFields{"autotest_head": j.HeadCommit, "autotest_status": store.AutotestFailed}); err != nil {
 		return fail(j, err.Error())
+	}
+	if j.DisputedBy == disputeTests {
+		return disagreement(j, "The tests failed again on "+short(j.HeadCommit), "Tests", tail(output, 400),
+			"Send it back with a note, retry the tests, or continue without them.")
 	}
 	if j.FixAttempts >= j.FixLimit {
 		return wait(j, fmt.Sprintf("The tests failed after %d automatic fix attempt(s). Retry allows one more, or fix it yourself.", j.FixAttempts))

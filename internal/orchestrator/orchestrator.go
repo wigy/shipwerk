@@ -415,6 +415,9 @@ func Actions(j store.Job, hasReview bool) []string {
 				out = append(out, ActConfirmPublish)
 			}
 		case store.StageCI:
+			if j.DisputedBy == disputeRerun {
+				out = append(out, ActSendBack)
+			}
 			out = append(out, ActSkipCI)
 		case store.StageQA:
 			out = append(out, ActDeployTest)
@@ -470,6 +473,9 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 		}
 		if j.Stage == store.StageCI {
 			f["ci_since"] = isoTime(o.Now()) // wait for CI afresh
+			if j.DisputedBy == disputeRerun {
+				f["disputed_by"] = disputeCI
+			}
 		}
 		if j.Stage == store.StageReview {
 			f["review_rounds"] = 0 // the review agent gets its rounds again
@@ -477,7 +483,7 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 		if j.Stage == store.StageCI || j.Stage == store.StageQA || j.Stage == store.StageMerge {
 			f["conflict_rounds"] = 0 // the coding agent gets MaxConflictRounds again
 		}
-		if (j.Stage == store.StageCI || j.Stage == store.StageTest) && j.FixAttempts >= j.FixLimit {
+		if (j.Stage == store.StageCI || j.Stage == store.StageTest) && j.FixAttempts >= j.FixLimit && j.DisputedBy == "" {
 			f["fix_limit"] = j.FixAttempts + 1
 			msg = "Retry, allowing one more automatic fix."
 		}
@@ -514,6 +520,13 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 		}
 		if err := o.store.ConsumeFeedback(ctx, feedbackIDs(pending)); err != nil {
 			return err
+		}
+		by, err := o.disputed(ctx, j.ID, pending)
+		if err != nil {
+			return err
+		}
+		if by == disputeQA {
+			f["disputed_by"] = by // the QA agent gets the explanation
 		}
 		stage, msg = store.StageTest, "Continue with the work as it is, "+short(j.HeadCommit)+"."
 		if hasReview && review.Verdict == store.VerdictChanges {

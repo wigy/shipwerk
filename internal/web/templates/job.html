@@ -15,7 +15,7 @@
   {{range .Stages}}<li class="stage stage-{{.State}}">{{.Label}}{{if eq .State "current"}}<span class="visually-hidden"> (current)</span>{{end}}</li>{{end}}
 </ol>
 
-{{if .Job.Reason}}<p class="{{if and (eq .Job.Status "waiting") .Job.Asks}}ask{{else if eq .Job.Status "waiting"}}warn{{else if eq .Job.Status "failed"}}err{{else}}muted{{end}}">{{links .Job.Reason}}</p>{{end}}
+{{if .Job.Reason}}<p class="{{if and (eq .Job.Status "waiting") .Job.Asks}}ask{{else if eq .Job.Status "waiting"}}warn{{else if eq .Job.Status "failed"}}err{{else}}muted{{end}} pre-line">{{links .Job.Reason}}</p>{{end}}
 {{if and (eq .Job.Stage "qa") .Job.Active}}<p><a class="button approve" href="/projects/{{.Project.ID}}/testing/{{.Job.ID}}">Open the testing page</a></p>{{end}}
 
 {{if .Actions}}

@@ -29,6 +29,7 @@ type boardCard struct {
 	Status string    // what happens to it now
 	Needs  string    // why it needs a person; empty when it doesn't
 	Asks   bool      // Needs is a planned step, not a problem
+	Sides  bool      // Needs has a line for each side of a disagreement
 	Moving bool      // a step runs, or it waits for CI
 	// What a person can do from the card.
 	Actions []boardAction
@@ -318,6 +319,9 @@ func (s *Server) boardJob(ctx context.Context, c *boardCard, tc testingContext) 
 		c.Needs = "Failed: " + reason
 	default:
 		c.Needs, c.Asks = reason, j.Asks
+		if j.DisputedBy != "" && strings.Contains(j.Reason, "\n") {
+			c.Needs, c.Sides = strings.TrimSpace(j.Reason), true
+		}
 		if reason == "" {
 			c.Needs = "Waits for a person."
 		}

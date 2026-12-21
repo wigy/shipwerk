@@ -74,11 +74,11 @@ func TestTestStepSetsReportedCommand(t *testing.T) {
 	reply := filepath.Join(e.dir, "coder-result")
 	os.WriteFile(reply, []byte("Added it.\\nTest command: `echo BROKEN; false`"), 0o644)
 	sp := e.approvedSpec(t, "store", "One")
-	e.agentModes(t, "coder", "commit") // the second attempt changes nothing: the job waits
+	e.agentModes(t, "coder", "commit") // the second attempt changes nothing: the tests run again, then the job waits
 	e.agentModes(t, "reviewer", "approve")
 	id := e.createJob(t, sp)
 	j := e.settle(t, id, time.Minute)
-	if j.Stage != store.StageImplement || j.AutotestStatus != store.AutotestFailed || e.testCmd() != "" {
+	if j.Stage != store.StageTest || j.Status != store.JobWaiting || j.AutotestStatus != store.AutotestFailed || e.testCmd() != "" {
 		t.Fatalf("broken command: %s %s %q", j.Stage, j.AutotestStatus, e.testCmd())
 	}
 	if p := e.prompt("coder"); !strings.Contains(p, "BROKEN") || !strings.Contains(p, "Test command: `") {

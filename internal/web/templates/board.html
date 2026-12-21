@@ -30,7 +30,7 @@
     {{if .Moving}}<div class="bcard-run" aria-hidden="true"></div>{{end}}
     {{if .Needs}}
     <div class="bcard-ask{{if not .Asks}} problem{{end}}">
-      <p title="{{.Needs}}">{{.Needs}}</p>
+      <p title="{{.Needs}}"{{if .Sides}} class="sides"{{end}}>{{.Needs}}</p>
       <div class="bcard-do">
         {{if .Actions}}<form method="post" action="/projects/{{$id}}/jobs/{{.Job.ID}}/actions">
           <input type="hidden" name="back" value="board">

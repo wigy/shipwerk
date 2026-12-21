@@ -10,7 +10,7 @@
 </div>
 {{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}
 {{if not .InQA}}<p class="muted">This change isn't waiting for testing now{{if eq $j.Stage "done"}}: it was merged{{else}}: <a href="/projects/{{$id}}/jobs/{{$j.ID}}">job {{$j.ID}}</a> is in its {{$j.Stage}} stage ({{$j.Status}}){{end}}.</p>
-{{else if $j.Reason}}<p class="{{if and (eq $j.Status "waiting") $j.Asks}}ask{{else if eq $j.Status "waiting"}}warn{{else}}muted{{end}}">{{$j.Reason}}</p>{{end}}
+{{else if $j.Reason}}<p class="{{if and (eq $j.Status "waiting") $j.Asks}}ask{{else if eq $j.Status "waiting"}}warn{{else}}muted{{end}} pre-line">{{$j.Reason}}</p>{{end}}
 
 <section class="card test-steps">
   <div class="bar"><h2>How to test</h2>

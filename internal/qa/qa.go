@@ -68,6 +68,32 @@ func JobPrompt(j store.Job, dep store.Deployment) string {
 		dep, []store.Spec{JobSpec(j)})
 }
 
+// Disputed tells the QA agent what it found before, when the coding agent
+// changed nothing for it and explained why, with the whole spec to judge by.
+// Empty without a dispute.
+func Disputed(j store.Job, earlier string) string {
+	if j.DisputedBy != "qa" {
+		return ""
+	}
+	return fmt.Sprintf(`
+# Your earlier test, and the coding agent's answer
+
+You tested this change before and it failed. The coding agent changed nothing for it and explained why. Test it again in that light. Its explanation is a claim, not evidence: check on the server what can be seen there, and judge by the spec below, which decides what this change must do. Where a testing step expects more than the spec asks for, the spec wins: pass it, and say so in the notes. If it still fails, say why the explanation doesn't settle it: a person decides then.
+
+## What you found
+
+%s
+
+## The coding agent's explanation
+
+%s
+
+## The whole spec
+
+%s
+`, strings.TrimSpace(earlier), strings.TrimSpace(j.Summary), strings.TrimSpace(j.SpecBody))
+}
+
 // JobSpec is the spec a job carries, from its snapshot.
 func JobSpec(j store.Job) store.Spec {
 	return store.Spec{ID: j.SpecID, ProjectID: j.ProjectID, Title: j.SpecTitle, BodyMD: j.SpecBody, TestMD: j.SpecTest}
@@ -198,7 +224,19 @@ func (t *Tester) Test(ctx context.Context, w store.WorkItem, dep store.Deploymen
 // TestJob starts the QA agent on a job's spec as deployed by dep and
 // returns the agent run id.
 func (t *Tester) TestJob(ctx context.Context, j store.Job, dep store.Deployment, actorID int64) (int64, error) {
-	return t.start(ctx, j.ProjectID, "job "+strconv.FormatInt(j.ID, 10), JobPrompt(j, dep)+t.telemetry(ctx, dep), []store.Spec{JobSpec(j)}, actorID)
+	earlier := ""
+	if j.DisputedBy == "qa" {
+		tests, err := t.Store.JobTests(ctx, j.ID)
+		if err != nil {
+			return 0, err
+		}
+		for _, r := range tests {
+			if r.RunID != 0 && !r.Passed {
+				earlier = r.Comment // the latest
+			}
+		}
+	}
+	return t.start(ctx, j.ProjectID, "job "+strconv.FormatInt(j.ID, 10), JobPrompt(j, dep)+Disputed(j, earlier)+t.telemetry(ctx, dep), []store.Spec{JobSpec(j)}, actorID)
 }
 
 func (t *Tester) start(ctx context.Context, projectID int64, what, prompt string, specs []store.Spec, actorID int64) (int64, error) {

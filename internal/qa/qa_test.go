@@ -75,3 +75,17 @@ func TestPromptTelemetry(t *testing.T) {
 		t.Errorf("no telemetry: %q", s)
 	}
 }
+
+func TestDisputedPrompt(t *testing.T) {
+	j := store.Job{SpecBody: "No changes to validation rules.", Summary: "The validator allows it."}
+	if Disputed(j, "x") != "" {
+		t.Error("a section without a dispute")
+	}
+	j.DisputedBy = "qa"
+	p := Disputed(j, "Step 7 shows legal.")
+	for _, want := range []string{"Step 7 shows legal.", "The validator allows it.", "No changes to validation rules."} {
+		if !strings.Contains(p, want) {
+			t.Errorf("lacks %q:\n%s", want, p)
+		}
+	}
+}

@@ -225,7 +225,13 @@ func (s *step) applyTest(ctx context.Context, dep store.Deployment, r store.Run)
 		if err := s.update(ctx, store.JobFields{"tested_head": j.HeadCommit, "test_status": store.TestPassed, "qa_run": nil}); err != nil {
 			return fail(j, err.Error())
 		}
+		if err := s.settle(bg, disputeQA); err != nil {
+			return fail(j, err.Error())
+		}
 		out = advance(j, "The QA agent tested "+short(j.HeadCommit)+": passed. "+notes)
+	case j.DisputedBy == disputeQA:
+		out = disagreement(j, "The QA agent failed "+short(j.HeadCommit)+" again", "QA agent", notes,
+			"Accept the change, decline it with a comment, or retry to test again.")
 	case j.QARounds >= MaxQARounds:
 		out = wait(j, fmt.Sprintf("The QA agent found failures again after %d rounds. Read its notes, then accept the change, decline it with a comment, or retry.", j.QARounds))
 	default:
