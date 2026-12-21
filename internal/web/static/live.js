@@ -154,6 +154,11 @@
     return res.text();
   }
 
+  // The styles and scripts a page was made with; a new version of Shipwerk
+  // has others.
+  const assets = (doc) => [...doc.querySelectorAll('link[rel="stylesheet"], script[src]')]
+    .map((el) => el.getAttribute("href") || el.getAttribute("src")).join(" ");
+
   let busy = false;
   async function refresh() {
     if (busy || submitting || document.hidden) return;
@@ -168,6 +173,12 @@
         const newMain = doc.querySelector("main[data-live]");
         const newNav = doc.querySelector("[data-nav-url]");
         if (main && !newMain) throw new Error("not the same page");
+        // New content needs its own styles: load the page afresh, once nobody
+        // is using a form on it.
+        if (main && assets(doc) !== assets(document)) {
+          if (!atomics(main).some(guarded)) location.reload();
+          return;
+        }
         skipped = [];
         if (main) { dropMoved(main, newMain); update(main, newMain); document.title = doc.title; }
         if (nav && newNav) update(nav, newNav);

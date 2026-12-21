@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{block "title" .}}Shipwerk{{end}}</title>
-<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="{{asset "app.css"}}">
 {{block "head" .}}{{end}}
 </head>
 <body{{with .Changes}} data-changes="{{.}}"{{end}}>
@@ -61,7 +61,7 @@
   <a href="/settings/checkpoints" {{if eq .Section "checkpoints"}}class="active"{{end}}>Checkpoints</a>
 </nav>
 {{end}}
-<script src="/static/app.js"></script>
-<script src="/static/live.js"></script>
+<script src="{{asset "app.js"}}"></script>
+<script src="{{asset "live.js"}}"></script>
 </body>
 </html>
