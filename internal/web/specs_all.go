@@ -66,6 +66,9 @@ func (s *Server) makeAllSpecs(w http.ResponseWriter, r *http.Request) {
 	case s.specs.Runner == nil:
 		s.renderPlanning(w, r, p, "Spec writer: this server can't run workspace agents")
 		return
+	case p.Stopped():
+		s.renderPlanning(w, r, p, store.ErrProjectStopped.Error())
+		return
 	case agent.Stopped:
 		s.renderPlanning(w, r, p, "The "+agent.Name+" agent is stopped. Start it on the overview to make specs.")
 		return
@@ -169,7 +172,7 @@ func (s *Server) startQueuedSpecs(projectID, moduleID, actorID int64) (retry, dr
 	switch {
 	case err == nil, errors.Is(err, store.ErrRunActive):
 		return false, false
-	case errors.As(err, &busy):
+	case errors.As(err, &busy), errors.Is(err, store.ErrProjectStopped): // goes on once started
 		return true, false
 	case errors.As(err, &stopped), errors.As(err, &perr):
 		log.Printf("make specs for all (project %d): %v; the rest of the queue is dropped", projectID, err)

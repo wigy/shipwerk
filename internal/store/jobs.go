@@ -206,7 +206,8 @@ func (s *Store) queryJobs(ctx context.Context, where string, args ...any) ([]Job
 
 // CreateJob queues a job for an approved spec in one of the project's
 // repositories, with a snapshot of the spec's text. It fails with
-// ErrModuleBusy if the module has an active job.
+// ErrModuleBusy if the module has an active job, and with
+// ErrProjectStopped in a stopped project.
 func (s *Store) CreateJob(ctx context.Context, projectID, specID, repoID, actorID int64) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -231,6 +232,9 @@ func (s *Store) CreateJob(ctx context.Context, projectID, specID, repoID, actorI
 	}
 	if n == 0 {
 		return 0, ValidationError("choose one of the project's repositories")
+	}
+	if err := projectRuns(ctx, tx, projectID); err != nil {
+		return 0, err
 	}
 	if err := moduleFree(ctx, tx, projectID, moduleKey, 0); err != nil {
 		return 0, err
@@ -498,6 +502,11 @@ func (s *Store) ResumeJob(ctx context.Context, projectID, id, actorID int64, sta
 	}
 	if stage == "" {
 		stage = cur
+	}
+	if status == JobFailed || status == JobCancelled { // it had ended: this starts it anew
+		if err := projectRuns(ctx, tx, projectID); err != nil {
+			return err
+		}
 	}
 	if err := moduleFree(ctx, tx, projectID, moduleKey, id); err != nil {
 		return err

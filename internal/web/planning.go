@@ -357,6 +357,8 @@ func runRefusal(err error) (string, bool) {
 		return busy.Error(), true
 	case errors.As(err, &stopped):
 		return stopped.Error(), true
+	case errors.Is(err, store.ErrProjectStopped):
+		return err.Error(), true
 	}
 	return "", false
 }

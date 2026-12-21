@@ -131,13 +131,19 @@ func (s *Store) FailStaleRuns(ctx context.Context) error {
 
 // StartRun records a new running agent run, optionally about one module
 // (moduleID 0 for none). An agent runs at most once at a time per project and
-// module, so e.g. writing specs doesn't block planning.
+// module, so e.g. writing specs doesn't block planning. A stopped project
+// refuses the agents that begin new work (ErrProjectStopped).
 func (s *Store) StartRun(ctx context.Context, projectID int64, agent Agent, moduleID, startedBy int64, request string) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
+	if startsWork[agent.Key] {
+		if err := projectRuns(ctx, tx, projectID); err != nil {
+			return 0, err
+		}
+	}
 	var n int
 	if err := tx.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM agent_runs

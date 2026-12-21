@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -161,11 +162,16 @@ func (s *Store) SpecDependencies(ctx context.Context, projectID, specID int64) (
 }
 
 // WaitsFor tells what keeps an approved spec from being coded on its own,
-// or "" when nothing does: the project's Jobs at a time (MaxJobs), a spec it depends on that is still to be built,
+// or "" when nothing does: a stopped project, the project's Jobs at a time (MaxJobs), a spec it depends on that is still to be built,
 // or, for a module's spec no other open spec depends on, a module it
 // waits for (Prerequisites) that still has specs to build. A person may
 // still start it.
 func (s *Store) WaitsFor(ctx context.Context, sp Spec) (string, error) {
+	if err := projectRuns(ctx, s.db, sp.ProjectID); errors.Is(err, ErrProjectStopped) {
+		return "Waits for the project to be started: it is stopped.", nil
+	} else if err != nil {
+		return "", err
+	}
 	if why, err := s.jobRoom(ctx, sp.ProjectID); err != nil || why != "" {
 		return why, err
 	}

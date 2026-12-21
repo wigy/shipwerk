@@ -59,6 +59,7 @@ main { padding:1.75rem 2rem 3rem; min-width:0; }
 .side-name { display:flex; flex-direction:column; min-width:0; line-height:1.2; }
 .side-name strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .side-name small { color:var(--muted); font-size:.75rem; }
+.side-name small.stopped { color:var(--red); font-weight:600; }
 .side-label { margin:1rem .6rem .3rem; font-size:.7rem; font-weight:650; text-transform:uppercase; letter-spacing:.07em; color:#98a2b3; }
 .sidenav nav a { display:flex; align-items:center; gap:.65rem; padding:.45rem .6rem; margin:1px 0; border-radius:var(--radius-sm); color:var(--fg-2); font-size:.92rem; font-weight:500; }
 .sidenav nav a .ico { color:#98a2b3; }

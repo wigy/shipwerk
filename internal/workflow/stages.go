@@ -70,6 +70,8 @@ func laterIfBusy(err error) error {
 		return LaterError{busy.Error()}
 	case errors.As(err, &stopped):
 		return LaterError{stopped.Error()}
+	case errors.Is(err, store.ErrProjectStopped):
+		return LaterError{"The project is stopped: this goes on once it is started."}
 	}
 	return err
 }
@@ -272,6 +274,9 @@ func (h CodingStage) Poll(ctx context.Context, run Run, ref string) (Outcome, er
 				var invalid store.ValidationError
 				if errors.Is(err, store.ErrModuleBusy) {
 					return Outcome{Status: Pending, Waits: store.WaitsTurn, Message: busyMessage(err, sp)}, nil
+				}
+				if errors.Is(err, store.ErrProjectStopped) { // stopped just now
+					return Outcome{Status: Pending, Waits: store.WaitsTurn, Message: err.Error()}, nil
 				}
 				if errors.As(err, &invalid) {
 					return Outcome{Status: Failed, Message: invalid.Error()}, nil

@@ -214,7 +214,8 @@ func (s *Store) WorkItems(ctx context.Context, projectID int64, f WorkFilter) ([
 // ReadyWorkItems returns the items of all projects that are ready and not
 // paused, oldest change first.
 func (s *Store) ReadyWorkItems(ctx context.Context) ([]WorkItem, error) {
-	return s.queryWorkItems(ctx, `WHERE w.state = 'ready' AND w.paused = 0 ORDER BY w.updated_at, w.id`)
+	return s.queryWorkItems(ctx, `WHERE w.state = 'ready' AND w.paused = 0
+		AND w.project_id IN (SELECT id FROM projects WHERE stopped_at IS NULL) ORDER BY w.updated_at, w.id`)
 }
 
 // WorkChange is one transition of an item, written in one transaction with
