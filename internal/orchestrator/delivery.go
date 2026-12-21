@@ -31,7 +31,8 @@ func githubFailure(j store.Job, what string, err error) outcome {
 }
 
 // publish pushes the job's branch and opens its pull request (or finds the
-// one a previous attempt opened). Later passes, after fixes, only push.
+// one a previous attempt opened). Later passes, after fixes, only push,
+// unless people changed or merged the pull request meanwhile (published.go).
 func (o *Orchestrator) publish(ctx context.Context, s *step) outcome {
 	if err := s.worktree(ctx); err != nil {
 		return fail(s.j, err.Error())
@@ -43,6 +44,23 @@ func (o *Orchestrator) publish(ctx context.Context, s *step) outcome {
 	gr, out, ok := s.ghRepo()
 	if !ok {
 		return out
+	}
+	if j.PRNumber != 0 {
+		pr, err := o.GitHub.GetPR(ctx, gr, j.PRNumber)
+		if err != nil {
+			return githubFailure(j, "reading the pull request", err)
+		}
+		if err := s.update(ctx, store.JobFields{"pr_state": prState(pr)}); err != nil {
+			return fail(j, err.Error())
+		}
+		if pr.Merged {
+			if out, ok := o.afterMerge(ctx, s, pr); ok {
+				return out
+			}
+		} else if pr.State == "closed" {
+			return wait(j, closedReason(pr))
+		}
+		j = s.j
 	}
 	if j.PRNumber == 0 && !j.PublishConfirmed {
 		cp, err := o.store.ProjectCheckpoint(ctx, j.ProjectID, "open_pr")
@@ -57,7 +75,7 @@ func (o *Orchestrator) publish(ctx context.Context, s *step) outcome {
 	if _, err := git(ctx, j.Worktree, "push", "--quiet", "origin", "HEAD:refs/heads/"+j.Branch); err != nil {
 		msg := err.Error()
 		if strings.Contains(msg, "rejected") || strings.Contains(msg, "non-fast-forward") || strings.Contains(msg, "fetch first") {
-			return wait(j, "Push rejected: the branch changed on the remote. Check it, then retry. ("+github.Redact(msg)+")")
+			return o.takeRemote(ctx, s, github.Redact(msg))
 		}
 		return transient(j, "push", fmt.Errorf("%s", github.Redact(msg)))
 	}
@@ -84,6 +102,10 @@ func (o *Orchestrator) publish(ctx context.Context, s *step) outcome {
 		}
 	}
 	return advance(j, fmt.Sprintf("Pushed %s to pull request #%d.", short(j.HeadCommit), s.j.PRNumber))
+}
+
+func closedReason(pr github.PR) string {
+	return fmt.Sprintf("Pull request #%d was closed without merging. Reopen it on GitHub and retry, or cancel the job.", pr.Number)
 }
 
 func (o *Orchestrator) base(s *step) string { return s.repo.DefaultBranch }
@@ -291,7 +313,7 @@ func (o *Orchestrator) merge(ctx context.Context, s *step) outcome {
 		s.cleanup(ctx)
 		return done(fmt.Sprintf("Pull request #%d was merged on GitHub.", pr.Number))
 	case pr.State == "closed":
-		return wait(j, fmt.Sprintf("Pull request #%d was closed without merging. Reopen it on GitHub and retry, or cancel the job.", pr.Number))
+		return wait(j, closedReason(pr))
 	case pr.HeadSHA != "" && pr.HeadSHA != j.HeadCommit:
 		if err := s.syncFromRemote(ctx); err != nil {
 			return transient(j, "fetching the changed branch", err)
