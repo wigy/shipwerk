@@ -5,7 +5,9 @@
 // Versions are semver, vMAJOR.MINOR.PATCH. The major number is the count of
 // the project's milestones marked done, so completing a milestone makes the
 // next release a major one; otherwise a release with a feature bumps the
-// minor number and a release of fixes only the patch number. Builds
+// minor number and a release of fixes only the patch number. The bump is on
+// the last release, or on the version in the code's package.json when that
+// is higher (the project was versioned before, or elsewhere). Builds
 // deployed before their release (to QA) are release candidates,
 // vX.Y.Z-rc.N+commit, numbered by the deployments since the last release.
 //
@@ -85,14 +87,17 @@ type Item struct {
 
 // Plan is what releasing now would do.
 type Plan struct {
-	Last    *store.Release
-	Version Version
-	Reason  string
-	Repo    store.Repository
-	Target  *store.DeployTarget // production; nil: tag only
-	Commit  string
-	Items   []Item // shipped
-	Later   []Item // waiting to be released, but not contained in Commit
+	Last *store.Release
+	// After is what Version follows when that isn't Last: the version in
+	// AfterFile, a package.json.
+	After, AfterFile string
+	Version          Version
+	Reason           string
+	Repo             store.Repository
+	Target           *store.DeployTarget // production; nil: tag only
+	Commit           string
+	Items            []Item // shipped
+	Later            []Item // waiting to be released, but not contained in Commit
 	// Specs are those merged without a work item that Commit contains, and
 	// LaterSpecs those it doesn't.
 	Specs, LaterSpecs []store.ReleaseSpec
@@ -120,21 +125,11 @@ func (r *Releaser) Plan(ctx context.Context, projectID int64) (Plan, error) {
 	case !errors.Is(err, store.ErrNotFound):
 		return p, err
 	}
-	if t, err := r.Store.DeployTarget(ctx, projectID, store.EnvProduction); err == nil {
-		p.Target = &t
-		p.Repo = store.Repository{ID: t.RepositoryID, Name: t.RepoName, URL: t.RepoURL, ProjectID: projectID, DefaultBranch: t.Branch, LocalPath: t.LocalPath}
-	} else if !errors.Is(err, store.ErrNotFound) {
+	if p.Repo, p.Target, err = r.repository(ctx, projectID); errors.Is(err, store.ErrNotFound) {
+		p.Problem = "The project has no repository to tag; add one in the project settings."
+		return p, nil
+	} else if err != nil {
 		return p, err
-	} else {
-		repos, err := r.Store.Repositories(ctx, projectID)
-		if err != nil {
-			return p, err
-		}
-		if len(repos) == 0 {
-			p.Problem = "The project has no repository to tag; add one in the project settings."
-			return p, nil
-		}
-		p.Repo = repos[0]
 	}
 	if r.Checkouts != nil {
 		// The plan is shown on a page, which doesn't wait for a clone.
@@ -258,12 +253,37 @@ func (r *Releaser) Plan(ctx context.Context, projectID int64) (Plan, error) {
 	if p.Last != nil {
 		base = Version{p.Last.Major, p.Last.Minor, p.Last.Patch}
 	}
+	// Of the branch's head: the release commit may be older than the latest
+	// version there.
+	if v, file := packageVersion(ctx, p.Repo.LocalPath, head); base.Less(v) {
+		base, p.After, p.AfterFile = v, v.String(), file
+	}
 	done, err := r.doneMilestones(ctx, projectID)
 	if err != nil {
 		return p, err
 	}
 	p.Version, p.Reason = Next(base, len(done), feature, done)
 	return p, nil
+}
+
+// repository is the one releases are tagged in: the production server's,
+// else the project's first. ErrNotFound if there is none.
+func (r *Releaser) repository(ctx context.Context, projectID int64) (store.Repository, *store.DeployTarget, error) {
+	t, err := r.Store.DeployTarget(ctx, projectID, store.EnvProduction)
+	if err == nil {
+		return store.Repository{ID: t.RepositoryID, Name: t.RepoName, URL: t.RepoURL, ProjectID: projectID, DefaultBranch: t.Branch, LocalPath: t.LocalPath}, &t, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return store.Repository{}, nil, err
+	}
+	repos, err := r.Store.Repositories(ctx, projectID)
+	if err != nil {
+		return store.Repository{}, nil, err
+	}
+	if len(repos) == 0 {
+		return store.Repository{}, nil, store.ErrNotFound
+	}
+	return repos[0], nil, nil
 }
 
 // waiting are the items in the release stage that wait for a release.
@@ -451,6 +471,13 @@ func (r *Releaser) BuildVersion(ctx context.Context, projectID int64, commit str
 	if last, err := r.Store.LatestRelease(ctx, projectID); err == nil {
 		base, since = Version{last.Major, last.Minor, last.Patch}, last.CreatedAt
 	} else if !errors.Is(err, store.ErrNotFound) {
+		return "", err
+	}
+	if repo, _, err := r.repository(ctx, projectID); err == nil && repo.LocalPath != "" {
+		if v, _ := packageVersion(ctx, repo.LocalPath, "origin/"+repo.DefaultBranch); base.Less(v) {
+			base = v
+		}
+	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return "", err
 	}
 	done, err := r.doneMilestones(ctx, projectID)

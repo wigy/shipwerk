@@ -3,7 +3,7 @@
 {{define "content"}}{{$id := .Project.ID}}
 <div class="page-head">
   <h1>Releases</h1>
-  <p class="lead">A release tags the commit that passed QA with the next version, pushes the tag and deploys it to production. Versions are <code>vMAJOR.MINOR.PATCH</code>: the major number counts the <a href="/projects/{{$id}}/milestones">milestones</a> marked done, features bump the minor number and fixes the patch number. Builds deployed before release are called <code>vX.Y.Z-rc.N+commit</code>.</p>
+  <p class="lead">A release tags the commit that passed QA with the next version, pushes the tag and deploys it to production. Versions are <code>vMAJOR.MINOR.PATCH</code>: the major number counts the <a href="/projects/{{$id}}/milestones">milestones</a> marked done, features bump the minor number and fixes the patch number. The next version follows the last release, or the version in <code>package.json</code> when that is higher. Builds deployed before release are called <code>vX.Y.Z-rc.N+commit</code>.</p>
 </div>
 {{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}
 {{if or .Production .QA}}
@@ -21,7 +21,7 @@
   {{if .Problem}}
     <p class="muted">{{.Problem}}</p>
   {{else}}
-    <p class="small"><strong>{{.Version}}</strong>: {{.Reason}}{{with .Last}} (after {{.Version}}){{else}} (the first release){{end}}.
+    <p class="small"><strong>{{.Version}}</strong>: {{.Reason}}{{if .After}} (after {{.After}} in <code>{{.AfterFile}}</code>){{else if .Last}} (after {{.Last.Version}}){{else}} (the first release){{end}}.
       Tags <code>{{slice .Commit 0 12}}</code> in {{.Repo.Name}}{{with .Target}} and deploys it to {{.Label}}{{else}}; no production server is configured, so nothing is deployed{{end}}.</p>
     <h3>Ships</h3>
     <ul class="list compact">
