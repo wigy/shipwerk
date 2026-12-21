@@ -30,6 +30,7 @@
       {{if .Actions.confirm_publish}}<button type="submit" name="action" value="confirm_publish" class="approve">Push and open pull request</button>{{end}}
       {{if .Actions.confirm_merge}}<button type="submit" name="action" value="confirm_merge" class="approve">Merge pull request</button>{{end}}
       {{if .Actions.accept_review}}<button type="submit" name="action" value="accept_review" class="approve">{{if .Reviews}}Accept review and continue{{else}}Accept the change{{end}}</button>{{end}}
+      {{if .Actions.keep_work}}<button type="submit" name="action" value="keep_work" class="approve">Continue with the work as it is</button>{{end}}
       {{if .Actions.send_back}}<button type="submit" name="action" value="send_back">Send back to coding agent</button>{{end}}
       {{if .Actions.skip_tests}}<button type="submit" name="action" value="skip_tests" class="secondary"
         data-confirm="Continue without running the automated tests on this change?">Continue without tests</button>{{end}}

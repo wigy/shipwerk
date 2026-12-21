@@ -144,3 +144,57 @@ func TestMergeNeedsPassedTests(t *testing.T) {
 		t.Errorf("events:\n%s", e.events(id))
 	}
 }
+
+// The tests fail for a reason outside the code, so the coding agent has
+// nothing to change: a person continues with the work and the tests run again.
+func TestKeepWorkAfterNoChanges(t *testing.T) {
+	e := setup(t)
+	failing := filepath.Join(e.dir, "tests-fail")
+	os.WriteFile(failing, nil, 0o644)
+	e.setCheckpoint(t, "merge_pr", checkpoint.Auto)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit", "nothing")
+	e.agentModes(t, "reviewer", "approve")
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, time.Minute)
+	if j.Status != store.JobWaiting || j.Stage != store.StageImplement || !strings.Contains(j.Reason, "continue with the work") {
+		t.Fatalf("no changes: %s %s %s", j.Stage, j.Status, j.Reason)
+	}
+	os.Remove(failing)
+	e.act(t, id, ActKeepWork, "")
+	if fb, _ := e.st.JobFeedback(context.Background(), id, true); len(fb) != 0 {
+		t.Errorf("feedback still pending: %+v", fb)
+	}
+	e.passCI(t, id)
+	if j = e.settle(t, id, time.Minute); j.Status != store.JobDone || j.AutotestStatus != store.AutotestPassed {
+		t.Fatalf("kept work: %s %s %s %s", j.Stage, j.Status, j.Reason, j.AutotestStatus)
+	}
+}
+
+// Keeping the work also settles a review that requested changes, which would
+// otherwise send the same commit back again.
+func TestKeepWorkAfterReview(t *testing.T) {
+	e := setup(t)
+	e.setCheckpoint(t, "merge_pr", checkpoint.Auto)
+	sp := e.approvedSpec(t, "store", "One")
+	e.agentModes(t, "coder", "commit", "nothing")
+	e.agentModes(t, "reviewer", "changes")
+	id := e.createJob(t, sp)
+	j := e.settle(t, id, time.Minute)
+	if j.Status != store.JobWaiting || j.Stage != store.StageImplement {
+		t.Fatalf("no changes: %s %s %s", j.Stage, j.Status, j.Reason)
+	}
+	e.act(t, id, ActKeepWork, "")
+	e.passCI(t, id)
+	if j = e.settle(t, id, time.Minute); j.Status != store.JobDone {
+		t.Fatalf("kept work: %s %s %s", j.Stage, j.Status, j.Reason)
+	}
+}
+
+// Without any commits there is no work to continue with.
+func TestKeepWorkNeedsCommits(t *testing.T) {
+	j := store.Job{Status: store.JobWaiting, Stage: store.StageImplement}
+	if a := strings.Join(Actions(j, false), ","); strings.Contains(a, ActKeepWork) {
+		t.Errorf("actions: %s", a)
+	}
+}

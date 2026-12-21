@@ -140,7 +140,11 @@ func (o *Orchestrator) implement(ctx context.Context, s *step) outcome {
 			b.actorID = agent.ActorID
 			return b
 		}
-		w := wait(j, "The coding agent made no changes. Read its summary: edit the spec, or send the job back with a note.")
+		reason := "The coding agent made no changes. Read its summary: edit the spec, or send the job back with a note."
+		if s.j.Commits > 0 {
+			reason = "The coding agent made no changes to its earlier work. Read its summary: continue with the work as it is (the tests run again), or send the job back with a note."
+		}
+		w := wait(j, reason)
 		w.actorID = agent.ActorID
 		return w
 	} else {
@@ -378,6 +382,9 @@ func (o *Orchestrator) review(ctx context.Context, s *step) outcome {
 		return advance(j, "No review: the review checkpoint is set to no review.")
 	case checkpoint.ReviewHuman:
 		return ask(j, "Waiting for a person to review "+short(j.HeadCommit)+": read the changes below, then accept them or send the work back with a note.")
+	}
+	if j.HeadCommit != "" && j.ReviewedHead == j.HeadCommit {
+		return advance(j, "The review of "+short(j.HeadCommit)+" was accepted already.")
 	}
 	if err := s.worktree(ctx); err != nil {
 		return fail(s.j, err.Error())

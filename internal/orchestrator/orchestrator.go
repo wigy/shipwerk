@@ -383,6 +383,7 @@ const (
 	ActRetry          = "retry"           // run the current stage again
 	ActAcceptReview   = "accept_review"   // continue after the review, whatever its verdict
 	ActSendBack       = "send_back"       // back to the coding agent with a note
+	ActKeepWork       = "keep_work"       // the coding agent had nothing to change: test what is committed
 	ActConfirmPublish = "confirm_publish" // push and open the pull request
 	ActSkipTests      = "skip_tests"      // continue without automated tests
 	ActSkipCI         = "skip_ci"         // continue without CI
@@ -399,6 +400,9 @@ func Actions(j store.Job, hasReview bool) []string {
 	if j.Status == store.JobWaiting {
 		switch j.Stage {
 		case store.StageImplement:
+			if j.Commits > 0 && j.HeadCommit != "" {
+				out = append(out, ActKeepWork)
+			}
 			out = append(out, ActSendBack)
 		case store.StageTest:
 			out = append(out, ActSkipTests, ActSendBack)
@@ -498,6 +502,24 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 		}
 		f["review_rounds"] = 0
 		stage, msg = store.StageImplement, "Sent back to the coding agent."
+		if note != "" {
+			msg += " Note: " + note
+		}
+	case ActKeepWork:
+		// The feedback is settled: a person says the commits stand. The tests
+		// run again, as what failed may not have been the code.
+		pending, err := o.store.JobFeedback(ctx, j.ID, true)
+		if err != nil {
+			return err
+		}
+		if err := o.store.ConsumeFeedback(ctx, feedbackIDs(pending)); err != nil {
+			return err
+		}
+		stage, msg = store.StageTest, "Continue with the work as it is, "+short(j.HeadCommit)+"."
+		if hasReview && review.Verdict == store.VerdictChanges {
+			f["reviewed_head"] = j.HeadCommit
+			msg += " Accepted despite the review's findings."
+		}
 		if note != "" {
 			msg += " Note: " + note
 		}
