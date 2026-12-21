@@ -29,6 +29,7 @@ type moduleView struct {
 	Specs      []store.Spec
 	Specifying bool // the spec writer is working on this module
 	Queued     bool // Make Specs for All queued it
+	Button     specsButton
 }
 
 // moduleViews is the plan's modules with their specs and whether the spec
@@ -49,6 +50,10 @@ func (s *Server) moduleViews(ctx context.Context, projectID int64) ([]moduleView
 		}
 	}
 	queued := s.specQueue.Queued(projectID)
+	answered, err := s.store.ModulesWithNewAnswers(ctx, projectID, specwriter.AgentKey)
+	if err != nil {
+		return nil, err
+	}
 	views := make([]moduleView, len(mods))
 	for i, m := range mods {
 		specs, err := s.store.ModuleSpecs(ctx, projectID, m.Key)
@@ -57,6 +62,7 @@ func (s *Server) moduleViews(ctx context.Context, projectID int64) ([]moduleView
 		}
 		views[i] = moduleView{Module: m, HTML: s.renderHTML(m.BodyMD), Specs: specs, Specifying: specifying[m.ID],
 			Queued: !specifying[m.ID] && slices.Contains(queued, m.ID)}
+		views[i].Button = makeSpecs(specs, answered[m.Key], views[i].Specifying, views[i].Queued)
 	}
 	return views, nil
 }

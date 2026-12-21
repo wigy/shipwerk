@@ -146,7 +146,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 	}
 	for _, page := range []string{"projects", "board", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job", "login", "setup", "telemetry", "telemetry_name"} {
 		t, err := template.New("layout.html").Funcs(funcs).
-			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/deploy_form.html", "templates/checkout_status.html", "templates/project_head.html", "templates/"+page+".html")
+			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/deploy_form.html", "templates/checkout_status.html", "templates/project_head.html", "templates/make_specs.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
 		}

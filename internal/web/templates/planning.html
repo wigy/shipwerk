@@ -99,10 +99,7 @@
         <p class="complete-note small"><span class="pill pill-complete">complete</span> No more specs are written for a complete module.</p>
         {{else}}
         <form method="post" action="/projects/{{$.Project.ID}}/modules/{{.ID}}/implement">
-          <button type="submit" {{if or .Specifying .Queued}}disabled{{end}}
-                  title="The spec writer agent writes one or more implementation specs for this module">
-            {{if .Specifying}}Spec writer working…{{else if .Queued}}Queued for specs{{else}}Make Specs{{end}}
-          </button>
+          {{template "make-specs" .Button}}
         </form>
         {{end}}
         {{if .Specs}}

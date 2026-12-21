@@ -258,6 +258,13 @@ func (s *Server) moduleSpecsPage(w http.ResponseWriter, r *http.Request) {
 		if len(runs) > 0 {
 			data["LastRun"] = runs[0]
 		}
+		withAnswers, err := s.store.ModulesWithNewAnswers(ctx, p.ID, agent.Key)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		data["Button"] = makeSpecs(specs, withAnswers[key], len(runs) > 0 && runs[0].Status == "running",
+			slices.Contains(s.specQueue.Queued(p.ID), moduleID))
 		data["NoRunner"] = s.specs.Runner == nil
 		data["Agent"], data["ModuleID"] = agent, moduleID
 	}

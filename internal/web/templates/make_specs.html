@@ -1,0 +1,2 @@
+{{/* The button that runs the spec writer on a module (specsButton). */}}
+{{define "make-specs"}}<button type="submit"{{with .Class}} class="{{.}}"{{end}}{{if .Busy}} disabled{{end}} title="{{.Title}}">{{.Label}}</button>{{end}}

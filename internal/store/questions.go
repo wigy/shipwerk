@@ -91,6 +91,35 @@ func (s *Store) SourceQuestions(ctx context.Context, projectID int64, topic, kin
 		projectID, topic, kind, ref)
 }
 
+// ModulesWithNewAnswers returns the keys of the modules whose spec questions
+// are all answered, at least one by a person since the last successful run of
+// the spec writer (agentKey) on the module started: what that run didn't know.
+func (s *Store) ModulesWithNewAnswers(ctx context.Context, projectID int64, agentKey string) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT m.key FROM modules m
+		JOIN questions q ON q.project_id = m.project_id AND q.topic = ?2 AND q.source_kind = ?3 AND q.source_ref = m.key
+		WHERE m.project_id = ?1
+		GROUP BY m.id
+		HAVING SUM(TRIM(q.answer) = '') = 0
+		   AND MAX(CASE WHEN q.answered_by != q.asked_by THEN q.answered_at END) >
+		       (SELECT MAX(r.started_at) FROM agent_runs r JOIN agents a ON a.id = r.agent_id
+		        WHERE r.module_id = m.id AND a.key = ?4 AND r.status = 'done')`,
+		projectID, TopicSpecs, SourceModule, agentKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		out[key] = true
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) queryQuestions(ctx context.Context, where string, args ...any) ([]Question, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT q.id, q.project_id, q.topic, COALESCE(q.source_kind, ''), COALESCE(q.source_ref, ''),

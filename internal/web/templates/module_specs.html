@@ -20,7 +20,7 @@
       {{else if eq .Status "failed"}}<p class="err">The last run failed{{if .FinishedAt}} at {{.FinishedAt}}{{end}}: {{.Error}}</p>{{end}}
     {{end}}
     <form method="post" action="/projects/{{.Project.ID}}/modules/{{.ModuleID}}/implement?back=specs">
-      <div class="actions"><button type="submit" {{with .LastRun}}{{if eq .Status "running"}}disabled{{end}}{{end}}>Make Specs</button></div>
+      <div class="actions">{{template "make-specs" .Button}}</div>
     </form>
     <p class="muted small">The spec writer reads the plan, the specs below with notes on rejected ones, and the answered questions, then adds new specs or asks more questions.</p>
   </section>
@@ -28,7 +28,7 @@
 
   <h2>Questions {{with .Open}}<span class="badge">{{len .}} open</span>{{end}}</h2>
   {{if or .Open .Answered}}
-    {{if and .Open .InPlan}}<p class="muted small">Answers save automatically. The spec writer gets them the next time you choose <strong>Make Specs</strong>.</p>{{end}}
+    {{if and .Open .InPlan}}<p class="muted small">Answers save automatically. The spec writer gets them the next time it runs on this module.</p>{{end}}
     {{range .Open}}{{template "question" .}}{{end}}
     {{if .Answered}}
     <details class="answered">

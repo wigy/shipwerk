@@ -317,9 +317,9 @@ a.button.small { padding:.25rem .6rem; font-size:.8rem; border-radius:6px; }
 .module-status label { font-weight:600; font-size:.88rem; }
 .module-status select { margin-left:.4rem; padding:.3rem .45rem; }
 .implement { margin:.25rem 0 1rem; padding:.8rem; background:var(--sunken); border:1px solid var(--line); border-radius:var(--radius-sm); }
-.implement button { background:var(--violet); }
-.implement button:hover { background:#53389e; }
-.implement button:disabled { background:#bdb4fe; }
+.implement button:not(.secondary) { background:var(--violet); }
+.implement button:not(.secondary):hover { background:#53389e; }
+.implement button:not(.secondary):disabled { background:#bdb4fe; }
 .spec-list { list-style:none; padding:0; margin:.6rem 0 0; }
 .spec-list li { margin:.3rem 0; font-size:.9rem; }
 .question { padding:.85rem 1rem; }

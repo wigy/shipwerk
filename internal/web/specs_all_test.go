@@ -29,8 +29,8 @@ func TestMakeAllSpecs(t *testing.T) {
 		}
 	}
 	p := get(t, e.ts.URL+"/projects/1/planning")
-	if !strings.Contains(p, "Make Specs for All (2)") || strings.Count(p, "Make Specs\n") != 3 || strings.Contains(p, "Implement") {
-		t.Errorf("planning page: want Make Specs for All (2) and Make Specs on the three modules that aren't complete")
+	if !strings.Contains(p, "Make Specs for All (2)") || strings.Count(p, ">Make Specs</button>") != 2 || strings.Count(p, ">Make More Specs</button>") != 1 || strings.Contains(p, "Implement") {
+		t.Errorf("planning page: want Make Specs for All (2) Make Specs on a and d, and Make More Specs on c")
 	}
 	if res, body := e.post(t, "/projects/1/planning/specs", nil); res.StatusCode != 303 {
 		t.Fatalf("make all: %d %s", res.StatusCode, body)

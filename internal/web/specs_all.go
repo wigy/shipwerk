@@ -42,12 +42,7 @@ func needsSpecs(m moduleView) bool {
 	if m.Status == "complete" || m.Specifying || m.Queued {
 		return false
 	}
-	for _, sp := range m.Specs {
-		if sp.Status != "rejected" {
-			return false
-		}
-	}
-	return true
+	return !hasSpecs(m.Specs)
 }
 
 // makeAllSpecs queues the spec writer for every module that needs specs.
