@@ -213,3 +213,32 @@ func TestMergeRaceRetries(t *testing.T) {
 		t.Fatalf("%s %s %s", j.Stage, j.Status, j.Reason)
 	}
 }
+
+// A pull request people merge on GitHub while the job waits ends the job,
+// even one not tested yet.
+func TestPRMergedWhileWaiting(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	j, _ := e.atMerge(t)
+	id := j.ID
+	e.setCheckpoint(t, "merge_pr", checkpoint.Human)
+	if j = e.settle(t, id, time.Minute); j.Stage != store.StageMerge || j.Status != store.JobWaiting {
+		t.Fatalf("%s %s", j.Stage, j.Reason)
+	}
+	// Not tested: the merge step would send it back to QA before merging.
+	if err := e.st.UpdateJob(ctx, id, store.JobFields{"tested_head": ""}); err != nil {
+		t.Fatal(err)
+	}
+	e.o.CheckComments(ctx)
+	if j = e.job(t, id); j.Status != store.JobWaiting {
+		t.Fatalf("an open pull request moved the job: %s %s", j.Stage, j.Status)
+	}
+	e.gh.mu.Lock()
+	e.gh.prs[j.PRNumber].Merged, e.gh.prs[j.PRNumber].MergeCommitSHA = true, "abc1234"
+	e.gh.mu.Unlock()
+	e.o.CheckComments(ctx)
+	j = e.settle(t, id, time.Minute)
+	if j.Status != store.JobDone || j.MergeCommit != "abc1234" || !strings.Contains(e.events(id), "merged on GitHub") {
+		t.Fatalf("%s %s %s\n%s", j.Stage, j.Status, j.Reason, e.events(id))
+	}
+}

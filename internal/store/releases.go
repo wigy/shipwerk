@@ -247,3 +247,21 @@ func (s *Store) CountDeploymentsSince(ctx context.Context, projectID int64, env,
 		WHERE project_id = ? AND env = ? AND started_at > ?`, projectID, env, since).Scan(&n)
 	return n, err
 }
+
+// MergeCommits are the commits the project's jobs merged with.
+func (s *Store) MergeCommits(ctx context.Context, projectID int64) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT merge_commit FROM jobs WHERE project_id = ? AND merge_commit != ''`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	m := map[string]bool{}
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			return nil, err
+		}
+		m[c] = true
+	}
+	return m, rows.Err()
+}

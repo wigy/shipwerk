@@ -30,7 +30,9 @@
         <span class="muted small">{{if .Tested}}passed QA on <code>{{slice .Commit 0 12}}</code>{{else if .Commit}}merged in <code>{{slice .Commit 0 12}}</code>, not tested on a server{{else}}no commit recorded{{end}}</span></li>{{end}}
       {{range .Specs}}<li><span class="pill">spec</span> <a href="/projects/{{$id}}/specs/{{.SpecID}}">{{.Title}}</a>
         <span class="muted small">{{.Module}} · <a href="/projects/{{$id}}/jobs/{{.JobID}}">merged</a> in <code>{{slice .Commit 0 12}}</code>, {{if .Tested}}tested before merging{{else}}not tested on a server{{end}}</span></li>{{end}}
+      {{range .Other}}<li><span class="pill">commit</span> {{.Subject}} <span class="muted small"><code>{{slice .SHA 0 12}}</code>, not made by a job</span></li>{{end}}
     </ul>
+    {{if and .Other (not .Items) (not .Specs)}}<p class="small muted">Only commits made outside Shipwerk: they are released when a person presses Release, never automatically.</p>{{end}}
     {{if or .Later .LaterSpecs}}
     <p class="small muted">Waiting, but not in this commit (they go in a later release):</p>
     <ul class="list compact">{{range .Later}}<li><a href="/projects/{{$id}}/work/{{.ID}}">{{.Title}}</a></li>{{end}}{{range .LaterSpecs}}<li><a href="/projects/{{$id}}/specs/{{.SpecID}}">{{.Title}}</a></li>{{end}}</ul>

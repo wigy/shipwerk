@@ -106,8 +106,15 @@ type Plan struct {
 	// Untested are items not through QA whose merged changes Commit
 	// already contains.
 	Untested []Item
-	Problem  string // why there can't be a release now
+	// Other are the commits since the last release that no job made, such
+	// as pull requests people merged themselves: only a person releases
+	// them on their own.
+	Other   []Commit
+	Problem string // why there can't be a release now
 }
+
+// Commit is one of a release's other commits.
+type Commit struct{ SHA, Subject string }
 
 // Releaser makes releases.
 type Releaser struct {
@@ -199,8 +206,8 @@ func (r *Releaser) Plan(ctx context.Context, projectID int64) (Plan, error) {
 			}
 		}
 	}
-	if len(waiting) == 0 && newest == "" {
-		p.Problem = "Nothing waits to be released: no work item is in the release stage, and no other spec has merged since the last release."
+	if len(waiting) == 0 && newest == "" && p.Last != nil {
+		p.Commit = head // other commits alone: the branch as it is
 	}
 	// The release commit: the newest commit an item passed QA on (main is
 	// linear, so it contains the others), or the branch head when none was
@@ -259,6 +266,15 @@ func (r *Releaser) Plan(ctx context.Context, projectID int64) (Plan, error) {
 	if p.Untested, err = r.untested(ctx, projectID, p.Repo.LocalPath, p.Commit); err != nil {
 		return p, err
 	}
+	if p.Last != nil {
+		if p.Other, err = r.other(ctx, projectID, p.Repo.LocalPath, p.Last.Commit, p.Commit); err != nil {
+			return p, err
+		}
+	}
+	if len(p.Items)+len(p.Specs)+len(p.Other) == 0 && len(p.Later)+len(p.LaterSpecs) == 0 {
+		p.Problem = "Nothing waits to be released: no work item is in the release stage, and no spec or other commit has merged since the last release."
+		return p, nil
+	}
 
 	base := Version{}
 	if p.Last != nil {
@@ -275,6 +291,31 @@ func (r *Releaser) Plan(ctx context.Context, projectID int64) (Plan, error) {
 	}
 	p.Version, p.Reason = Next(base, len(done), feature, done)
 	return p, nil
+}
+
+// other lists the commits after from up to to that no job merged, but
+// Shipwerk's own changelog commits, oldest first.
+func (r *Releaser) other(ctx context.Context, projectID int64, dir, from, to string) ([]Commit, error) {
+	jobs, err := r.Store.MergeCommits(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := git(ctx, dir, "cat-file", "-e", from+"^{commit}"); err != nil {
+		return nil, nil // not in this repository (it changed): nothing to tell
+	}
+	out, err := git(ctx, dir, "log", "--reverse", "--first-parent", "--format=%H%x09%ae%x09%s", from+".."+to)
+	if err != nil {
+		return nil, err
+	}
+	var cs []Commit
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.SplitN(l, "\t", 3)
+		if len(f) < 3 || jobs[f[0]] || f[1] == shipwerkEmail && strings.HasPrefix(f[2], "Changelog for ") {
+			continue
+		}
+		cs = append(cs, Commit{SHA: f[0], Subject: f[2]})
+	}
+	return cs, nil
 }
 
 // repository is the one releases are tagged in: the production server's,
@@ -427,7 +468,7 @@ func (r *Releaser) Release(ctx context.Context, projectID int64, version string,
 		date = date.In(loc)
 	}
 	id, err := r.Store.CreateRelease(ctx, store.Release{ProjectID: projectID, Version: v.String(), Major: v.Major, Minor: v.Minor,
-		Patch: v.Patch, Repository: p.Repo.Name, Commit: p.Commit, Reason: reason, Notes: Notes(v, date, p.Items, p.Specs)}, ids, jobs, actorID)
+		Patch: v.Patch, Repository: p.Repo.Name, Commit: p.Commit, Reason: reason, Notes: Notes(v, date, p.Items, p.Specs, p.Other)}, ids, jobs, actorID)
 	if err != nil {
 		return 0, err
 	}

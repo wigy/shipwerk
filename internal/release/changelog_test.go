@@ -13,8 +13,8 @@ func TestNotesAndInsert(t *testing.T) {
 	date := time.Date(2026, 12, 22, 3, 0, 0, 0, time.UTC)
 	notes := Notes(Version{0, 290, 0}, date,
 		[]Item{{WorkItem: store.WorkItem{Type: store.WorkBug, Title: "Crash on   login"}}, {WorkItem: store.WorkItem{Type: store.WorkFeature, Title: "Tournaments"}}},
-		[]store.ReleaseSpec{{Title: "Smoke-test self-play", Module: "AI simulation"}})
-	want := "## 0.290.0 — 2026-12-22\n\n### Features\n\n- **AI simulation**: Smoke-test self-play\n- Tournaments\n\n### Fixes\n\n- Crash on login\n"
+		[]store.ReleaseSpec{{Title: "Smoke-test self-play", Module: "AI simulation"}}, []Commit{{SHA: "abc", Subject: "Build from Dockerfile (#3790)"}})
+	want := "## 0.290.0 — 2026-12-22\n\n### Features\n\n- **AI simulation**: Smoke-test self-play\n- Tournaments\n\n### Fixes\n\n- Crash on login\n\n### Other changes\n\n- Build from Dockerfile (#3790)\n"
 	if notes != want {
 		t.Fatalf("notes:\n%s\nwant:\n%s", notes, want)
 	}

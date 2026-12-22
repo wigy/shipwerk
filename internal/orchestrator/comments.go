@@ -115,6 +115,19 @@ func (o *Orchestrator) CheckComments(ctx context.Context) {
 		if !ok {
 			continue
 		}
+		// A pull request people merged on GitHub ends the job: the merge step
+		// looks at it first. A running step or a queued merge step sees it
+		// on its own.
+		if j.Status == store.JobWaiting || j.Status == store.JobQueued && j.Stage != store.StageMerge {
+			if pr, err := o.GitHub.GetPR(ctx, gr, j.PRNumber); err == nil && pr.Merged {
+				if err := o.store.ResumeJob(ctx, j.ProjectID, j.ID, o.systemActor(ctx), store.StageMerge, nil,
+					fmt.Sprintf("Pull request #%d was merged on GitHub.", pr.Number)); err != nil {
+					log.Printf("orchestrator: job %d: %v", j.ID, err)
+				}
+				resumed = true
+				continue
+			}
+		}
 		waiting, authors, err := o.readComments(ctx, j, gr)
 		if err != nil {
 			log.Printf("orchestrator: comments of job %d: %v", j.ID, github.Redact(err.Error()))

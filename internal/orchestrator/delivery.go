@@ -310,6 +310,20 @@ func (o *Orchestrator) merge(ctx context.Context, s *step) outcome {
 		return fail(s.j, err.Error())
 	}
 	j := s.j
+	gr, out, ok := s.ghRepo()
+	if !ok {
+		return out
+	}
+	pr, err := o.GitHub.GetPR(ctx, gr, j.PRNumber)
+	if err != nil {
+		return githubFailure(j, "reading the pull request", err)
+	}
+	s.update(ctx, store.JobFields{"pr_state": prState(pr)})
+	if pr.Merged { // people merged it on GitHub: nothing is left to check
+		s.update(ctx, store.JobFields{"merge_commit": pr.MergeCommitSHA})
+		s.cleanup(ctx)
+		return done(fmt.Sprintf("Pull request #%d was merged on GitHub.", pr.Number))
+	}
 	level, err := o.testLevel(ctx, j.ProjectID)
 	if err != nil {
 		return fail(j, err.Error())
@@ -326,20 +340,7 @@ func (o *Orchestrator) merge(ctx context.Context, s *step) outcome {
 	if !j.Tested() {
 		return back(store.StageQA, "Commit "+short(j.HeadCommit)+" isn't tested yet.")
 	}
-	gr, out, ok := s.ghRepo()
-	if !ok {
-		return out
-	}
-	pr, err := o.GitHub.GetPR(ctx, gr, j.PRNumber)
-	if err != nil {
-		return githubFailure(j, "reading the pull request", err)
-	}
-	s.update(ctx, store.JobFields{"pr_state": prState(pr)})
 	switch {
-	case pr.Merged:
-		s.update(ctx, store.JobFields{"merge_commit": pr.MergeCommitSHA})
-		s.cleanup(ctx)
-		return done(fmt.Sprintf("Pull request #%d was merged on GitHub.", pr.Number))
 	case pr.State == "closed":
 		return wait(j, closedReason(pr))
 	case pr.HeadSHA != "" && pr.HeadSHA != j.HeadCommit:

@@ -174,8 +174,9 @@ func TestReleaseTagsTestedCommit(t *testing.T) {
 			t.Errorf("item %d: %v", item, err)
 		}
 	}
-	if p, _ := e.r.Plan(ctx, 1); p.Problem == "" || len(p.Items) != 0 {
-		t.Errorf("released items still waiting: %+v", p.Items)
+	// Only the commit after it, which no job made, is left.
+	if p, _ := e.r.Plan(ctx, 1); len(p.Items) != 0 || len(p.Other) != 1 || p.Other[0].SHA != e.commits[2] {
+		t.Errorf("released items still waiting: %+v %+v", p.Items, p.Other)
 	}
 
 	// A done milestone makes the next release major; an older version is refused.
@@ -300,8 +301,8 @@ func TestReleaseSpecsWithoutWorkItem(t *testing.T) {
 		t.Errorf("shipped %+v %v", specs, err)
 	}
 	toRelease(0)
-	if p, _ := e.r.Plan(ctx, 1); p.Problem == "" {
-		t.Error("released specs still waiting")
+	if p, _ := e.r.Plan(ctx, 1); len(p.Specs) != 0 || len(p.Other) != 1 || p.Other[0].SHA != e.commits[2] {
+		t.Errorf("after the release: %+v", p)
 	}
 
 	// A work item decides the commit; a spec merged after it waits.
@@ -310,5 +311,48 @@ func TestReleaseSpecsWithoutWorkItem(t *testing.T) {
 	p, _ = e.r.Plan(ctx, 1)
 	if p.Commit != e.commits[1] || len(p.Items) != 1 || len(p.Specs) != 0 || len(p.LaterSpecs) != 1 || p.Version.String() != "v0.1.1" {
 		t.Fatalf("plan with an item %+v", p)
+	}
+}
+
+// Commits no job made (pull requests people merged themselves) ship with
+// a release, and on their own only when a person releases them.
+func TestReleaseOtherCommits(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	job := e.merged(t, "One", e.commits[1])
+	if _, err := e.r.Release(ctx, 1, "", e.wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	tgit(t, e.local, "commit", "--quiet", "--allow-empty", "-m", "Fix the image (#3790)")
+	tgit(t, e.local, "-c", "user.email=shipwerk@localhost", "commit", "--quiet", "--allow-empty", "-m", "Changelog for v0.1.0")
+	tgit(t, e.local, "push", "--quiet", "origin", "HEAD:main")
+	head := tgit(t, e.local, "rev-parse", "HEAD")
+	p, err := e.r.Plan(ctx, 1)
+	if err != nil || p.Problem != "" || p.Commit != head || len(p.Other) != 2 || p.Other[0].Subject != "c" ||
+		p.Other[1].Subject != "Fix the image (#3790)" || p.Version.String() != "v0.1.1" {
+		t.Fatalf("plan %+v %v", p, err)
+	}
+	// A job's merge isn't another commit.
+	e.st.UpdateJob(ctx, job, store.JobFields{"merge_commit": e.commits[2]})
+	if p, _ = e.r.Plan(ctx, 1); len(p.Other) != 1 {
+		t.Fatalf("job's merge listed: %+v", p.Other)
+	}
+
+	if err := e.st.SetProjectCheckpoint(ctx, 1, "release_live", "auto", e.wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := e.r.ReleaseIfDue(ctx, 1, e.wigy.ID); err != nil || id != 0 {
+		t.Fatalf("released other commits automatically: %d %v", id, err)
+	}
+	id, err := e.r.Release(ctx, 1, "", e.wigy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, _ := e.st.Release(ctx, 1, id)
+	if rel.Status != store.ReleaseDone || rel.Commit != head || !strings.HasSuffix(rel.Notes, "### Other changes\n\n- Fix the image (#3790)\n") {
+		t.Fatalf("%+v", rel)
+	}
+	if p, _ := e.r.Plan(ctx, 1); p.Problem == "" {
+		t.Errorf("released commits still waiting: %+v", p)
 	}
 }

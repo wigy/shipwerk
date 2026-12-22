@@ -60,7 +60,10 @@ func setup(t *testing.T, fakeBody string) *env {
 	}
 	script := filepath.Join(dir, "script")
 	ssh := filepath.Join(dir, "ssh")
-	os.WriteFile(ssh, []byte("#!/bin/sh\necho \"$@\" > "+script+".args\ncat > "+script+"\n"+fakeBody+"\n"), 0o755)
+	// Rollbacks find nothing to roll back, as after a failure before the
+	// running container was replaced; other calls are recorded.
+	os.WriteFile(ssh, []byte("#!/bin/sh\nin=$(cat)\ncase \"$in\" in *'Rolled back:'*) exit 10;; esac\n"+
+		"echo \"$@\" > "+script+".args\nprintf '%s\\n' \"$in\" > "+script+"\n"+fakeBody+"\n"), 0o755)
 	return &env{st: st, d: &Deployer{Store: st, SSH: ssh, HealthEvery: 10 * time.Millisecond, HealthTimeout: time.Second},
 		head: head, script: script, repoID: repoID}
 }
@@ -291,5 +294,58 @@ func TestDeployImageAndScripts(t *testing.T) {
 	}
 	if out, err := run("false\necho unreachable"); err == nil || strings.Contains(out, "unreachable") || strings.Contains(out, "rest") || !strings.Contains(out, "pre-deploy script failed") {
 		t.Errorf("a failing script: %v\n%s", err, out)
+	}
+}
+
+// A new container that doesn't answer is replaced by the one it replaced.
+func TestDeployRollback(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, "")
+	calls := filepath.Join(t.TempDir(), "calls")
+	ssh := filepath.Join(t.TempDir(), "ssh")
+	os.WriteFile(ssh, []byte("#!/bin/sh\ncat >> "+calls+"\necho '#----' >> "+calls+"\n"), 0o755)
+	e.d.SSH, e.d.HealthTimeout = ssh, 50*time.Millisecond
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	defer down.Close()
+	e.target(t, store.EnvProduction, down.URL)
+	id, err := e.d.Start(ctx, 1, store.EnvProduction, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.d.Wait()
+	dep := e.deployment(t, id)
+	if dep.Status != store.DeployFailed || !strings.HasSuffix(dep.Error, "; rolled back to the previous version") {
+		t.Fatalf("%+v", dep)
+	}
+	b, _ := os.ReadFile(calls)
+	got := strings.Split(strings.TrimSuffix(string(b), "#----\n"), "#----\n")
+	if len(got) != 2 || !strings.Contains(got[1], "docker rename app-previous app") || !strings.Contains(got[1], "docker start app") {
+		t.Fatalf("calls:\n%s", b)
+	}
+	main := got[0]
+	keep := strings.Index(main, "docker rename app app-previous")
+	if !strings.HasPrefix(strings.SplitN(main, "docker rm -f app-previous", 2)[0], "set -euo pipefail") || keep < 0 ||
+		keep < strings.Index(main, "docker build") || keep > strings.Index(main, "docker run") || strings.Contains(main, "docker rm -f app >") {
+		t.Errorf("script:\n%s", main)
+	}
+
+	// The rollback script really swaps the containers back, and does nothing
+	// when none was kept.
+	bin := t.TempDir()
+	log := filepath.Join(bin, "log")
+	os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\necho \"$@\" >> "+log+"\n[ \"$1 $2\" != 'container inspect' ] || [ -n \"$KEPT\" ]\n"), 0o755)
+	run := func(kept string) (int, string) {
+		os.Remove(log)
+		cmd := exec.Command("bash", "-c", RollbackScript(store.DeployTarget{Container: "app"}))
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "KEPT="+kept)
+		out, _ := cmd.CombinedOutput()
+		l, _ := os.ReadFile(log)
+		return cmd.ProcessState.ExitCode(), string(out) + string(l)
+	}
+	if code, out := run("1"); code != 0 || !strings.Contains(out, "rename app-previous app\nstart app") {
+		t.Errorf("rollback: %d\n%s", code, out)
+	}
+	if code, out := run(""); code != nothingToRollBack || strings.Contains(out, "rename") {
+		t.Errorf("nothing kept: %d\n%s", code, out)
 	}
 }

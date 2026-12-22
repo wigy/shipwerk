@@ -20,8 +20,11 @@ import (
 
 // Notes are a release's changelog entry: what it ships, as features and
 // fixes.
-func Notes(v Version, date time.Time, items []Item, specs []store.ReleaseSpec) string {
-	var features, fixes []string
+func Notes(v Version, date time.Time, items []Item, specs []store.ReleaseSpec, other []Commit) string {
+	var features, fixes, others []string
+	for _, c := range other {
+		others = append(others, c.Subject)
+	}
 	for _, sp := range specs {
 		line := sp.Title
 		if sp.Module != "" {
@@ -41,7 +44,7 @@ func Notes(v Version, date time.Time, items []Item, specs []store.ReleaseSpec) s
 	for _, sec := range []struct {
 		name  string
 		lines []string
-	}{{"Features", features}, {"Fixes", fixes}} {
+	}{{"Features", features}, {"Fixes", fixes}, {"Other changes", others}} {
 		if len(sec.lines) == 0 {
 			continue
 		}
@@ -52,6 +55,9 @@ func Notes(v Version, date time.Time, items []Item, specs []store.ReleaseSpec) s
 	}
 	return b.String()
 }
+
+// shipwerkEmail is the address of Shipwerk's own commits.
+const shipwerkEmail = "shipwerk@localhost"
 
 // insertEntry puts entry above the first section of a changelog (after its
 // title and introduction). It changes nothing when the version has a
@@ -145,5 +151,5 @@ func commitFile(ctx context.Context, dir, parent, file, text, msg string) (strin
 	if err != nil {
 		return "", err
 	}
-	return gitIn(ctx, dir, msg+"\n", nil, "-c", "user.name=Shipwerk", "-c", "user.email=shipwerk@localhost", "commit-tree", tree, "-p", parent)
+	return gitIn(ctx, dir, msg+"\n", nil, "-c", "user.name=Shipwerk", "-c", "user.email="+shipwerkEmail, "commit-tree", tree, "-p", parent)
 }

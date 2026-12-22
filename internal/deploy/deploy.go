@@ -214,7 +214,7 @@ func (d *Deployer) resume(ctx context.Context, dep store.Deployment, t store.Dep
 	}
 	var err error
 	t.URL, err = d.launch(ctx, dep.ID, t, dep.Commit, dep.RunnerID, logw)
-	d.finish(ctx, dep.ID, t, err, nil, logw)
+	d.finish(ctx, dep.ID, t, err, hooks{}, logw)
 }
 
 // Wait waits for running deployments (for tests).
@@ -265,15 +265,40 @@ func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, comm
 	} else {
 		err = d.remote(ctx, t, commit, ver, otel, logw)
 	}
-	var after func(context.Context) error
-	if t.Kind == store.TargetSSH && t.PostScript != "" {
-		after = func(ctx context.Context) error { return d.post(ctx, t, commit, ver, logw) }
+	var h hooks
+	if t.Kind == store.TargetSSH {
+		if t.PostScript != "" {
+			h.after = func(ctx context.Context) error {
+				if err := d.onServer(ctx, t, PostScript(t, commit, ver), logw); err != nil {
+					return fmt.Errorf("the post-deploy script failed on %s: %v (see the log); the new version runs", t.Host, err)
+				}
+				return nil
+			}
+		}
+		h.undo = func(ctx context.Context) string {
+			var exit *exec.ExitError
+			switch err := d.onServer(ctx, t, RollbackScript(t), logw); {
+			case errors.As(err, &exit) && exit.ExitCode() == nothingToRollBack:
+				return "" // it failed before the running container was replaced
+			case err != nil:
+				logw.Printf("Rolling back to the previous container failed: %v\n", err)
+				return "; rolling back failed too"
+			}
+			return "; rolled back to the previous version"
+		}
 	}
-	d.finish(ctx, id, t, err, after, logw)
+	d.finish(ctx, id, t, err, h, logw)
 }
 
-// post runs the target's post-deploy script on the server.
-func (d *Deployer) post(ctx context.Context, t store.DeployTarget, commit, ver string, out *logWriter) error {
+// hooks are what finish does on the server: after the app answers, and to
+// undo a deployment that failed.
+type hooks struct {
+	after func(context.Context) error
+	undo  func(context.Context) string // a note for the error
+}
+
+// onServer runs a short script on an SSH target (at most 10 minutes).
+func (d *Deployer) onServer(ctx context.Context, t store.DeployTarget, script string, out *logWriter) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	ssh := d.SSH
@@ -281,24 +306,24 @@ func (d *Deployer) post(ctx context.Context, t store.DeployTarget, commit, ver s
 		ssh = "ssh"
 	}
 	cmd := exec.CommandContext(ctx, ssh, SSHArgs(t)...)
-	cmd.Stdin = strings.NewReader(PostScript(t, commit, ver))
+	cmd.Stdin = strings.NewReader(script)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = 10 * time.Second
 	switch err := cmd.Run(); {
 	case ctx.Err() == context.DeadlineExceeded:
-		return errors.New("the post-deploy script took longer than 10 minutes")
+		return errors.New("it took longer than 10 minutes")
 	case ctx.Err() != nil:
 		return errors.New("stopped")
-	case err != nil:
-		return fmt.Errorf("the post-deploy script failed on %s: %v (see the log); the new version runs", t.Host, err)
+	default:
+		return err
 	}
-	return nil
 }
 
-// finish waits for the deployed app to answer, runs after (if any) once it
-// does and records the outcome. A deployment on a QA Runner that Shutdown
-// stopped stays running, for Resume.
-func (d *Deployer) finish(ctx context.Context, id int64, t store.DeployTarget, err error, after func(context.Context) error, logw *logWriter) {
+// finish waits for the deployed app to answer, runs h.after once it does,
+// or h.undo when the deployment failed before that, and records the
+// outcome. A deployment on a QA Runner that Shutdown stopped stays
+// running, for Resume.
+func (d *Deployer) finish(ctx context.Context, id int64, t store.DeployTarget, err error, h hooks, logw *logWriter) {
 	bg := context.Background()
 	if err == nil && t.URL != "" {
 		logw.Printf("Waiting for %s to answer\n", t.URL)
@@ -313,8 +338,15 @@ func (d *Deployer) finish(ctx context.Context, id int64, t store.DeployTarget, e
 			logw.Printf("The end of server.log:\n%s\n", tail(filepath.Join(t.Dir, "server.log"), 20))
 		}
 	}
-	if err == nil && after != nil {
-		err = after(ctx)
+	note := ""
+	switch {
+	case err == nil && h.after != nil:
+		err = h.after(ctx)
+	case err != nil && h.undo != nil:
+		// Also when Shipwerk stops: what runs on the server must work.
+		undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		note = h.undo(undoCtx)
+		cancel()
 	}
 	if err != nil && t.Runner() && d.shuttingDown() {
 		logw.Printf("Shipwerk stops; it follows the deployment again when it starts\n")
@@ -323,7 +355,7 @@ func (d *Deployer) finish(ctx context.Context, id int64, t store.DeployTarget, e
 	}
 	msg := ""
 	if err != nil {
-		msg = err.Error()
+		msg = err.Error() + note
 		logw.Printf("Failed: %s\n", msg)
 	} else {
 		logw.Printf("Deployed.\n")
@@ -435,6 +467,8 @@ func Script(t store.DeployTarget, commit, ver string, extra ...string) string {
 	}
 	var b strings.Builder
 	b.WriteString(scriptHead(t, commit, ver, image))
+	// Only this deployment's own previous container may be rolled back to.
+	fmt.Fprintf(&b, "docker rm -f %s >/dev/null 2>&1 || true\n", Previous(t))
 	fmt.Fprintf(&b, "if [ ! -d \"$dir/.git\" ]; then echo \"Cloning into $dir\"; git clone --quiet %s \"$dir\"; fi\n", quote(t.RepoURL))
 	fmt.Fprintf(&b, "cd \"$dir\"\n")
 	fmt.Fprintf(&b, "git fetch --quiet origin\n")
@@ -451,7 +485,9 @@ func Script(t store.DeployTarget, commit, ver string, extra ...string) string {
 			fmt.Fprintf(&b, "docker push --quiet %s:latest\n", repo)
 		}
 	}
-	fmt.Fprintf(&b, "docker rm -f %s >/dev/null 2>&1 || true\n", t.Container)
+	// The running container is kept, stopped, until the new one answers.
+	fmt.Fprintf(&b, "if docker container inspect %s >/dev/null 2>&1; then docker stop %s >/dev/null; docker rename %s %s; echo \"Kept the running container as %s\"; fi\n",
+		t.Container, t.Container, t.Container, Previous(t), Previous(t))
 	runArgs := ""
 	if t.RunArgs != "" {
 		runArgs = t.RunArgs + " "
@@ -461,10 +497,37 @@ func Script(t store.DeployTarget, commit, ver string, extra ...string) string {
 	return b.String()
 }
 
+// Previous names the container a deployment keeps, stopped, while the new
+// one starts: what a failed deployment rolls back to.
+func Previous(t store.DeployTarget) string { return t.Container + "-previous" }
+
 // PostScript is the shell script that runs the target's post-deploy
-// script on the server, in its clone, once the app answers.
+// script on the server, in its clone, once the app answers. The previous
+// container stays, stopped, until the next deployment, for a person to go
+// back to.
 func PostScript(t store.DeployTarget, commit, ver string) string {
 	return scriptHead(t, commit, ver, ImageRef(t, commit, ver)) + "cd \"$dir\"\n" + hook("post-deploy", t.PostScript)
+}
+
+// nothingToRollBack is RollbackScript's exit status when the deployment
+// failed before it replaced the running container.
+const nothingToRollBack = 10
+
+// RollbackScript is the shell script that starts the previous container
+// again in place of a new one that failed. It changes nothing when the
+// deployment failed before it replaced the container.
+func RollbackScript(t store.DeployTarget) string {
+	c, prev := t.Container, Previous(t)
+	return fmt.Sprintf(`set -euo pipefail
+if docker container inspect %[2]s >/dev/null 2>&1; then
+  docker rm -f %[1]s >/dev/null 2>&1 || true
+  docker rename %[2]s %[1]s
+  docker start %[1]s >/dev/null
+  echo "Rolled back: the previous container runs again"
+else
+  exit %[3]d
+fi
+`, c, prev, nothingToRollBack)
 }
 
 // ImageRef is the image a deployment builds and runs: the registry
