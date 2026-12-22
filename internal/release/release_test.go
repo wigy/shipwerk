@@ -204,7 +204,8 @@ func TestReleaseDeploysToProduction(t *testing.T) {
 	e := setup(t)
 	ssh := filepath.Join(t.TempDir(), "ssh")
 	script := ssh + ".script"
-	os.WriteFile(ssh, []byte("#!/bin/sh\ncat > "+script+"\n"), 0o755)
+	// Keeps the deployment's script, not the call after the app answers.
+	os.WriteFile(ssh, []byte("#!/bin/sh\nin=$(cat)\ncase \"$in\" in *'docker run'*) printf '%s\\n' \"$in\" > "+script+";; esac\n"), 0o755)
 	e.r.Deploy.SSH = ssh
 	if err := e.st.SetDeployTarget(ctx, store.DeployTarget{ProjectID: 1, Env: store.EnvProduction, RepositoryID: e.repoID,
 		Host: "h", Dir: "/srv/app", Container: "app"}, e.wigy.ID); err != nil {
