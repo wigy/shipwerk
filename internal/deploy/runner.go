@@ -154,7 +154,9 @@ func (d *Deployer) CheckRunner(ctx context.Context, t store.DeployTarget) error 
 }
 
 // launch deploys commit on a QA Runner and returns the address it got.
-func (d *Deployer) launch(ctx context.Context, id int64, t store.DeployTarget, commit string, out *logWriter) (string, error) {
+// With runnerID, the runner has the deployment already: it is only
+// followed until it runs.
+func (d *Deployer) launch(ctx context.Context, id int64, t store.DeployTarget, commit, runnerID string, out *logWriter) (string, error) {
 	timeout := d.Timeout
 	if timeout == 0 {
 		timeout = 30 * time.Minute
@@ -180,6 +182,10 @@ func (d *Deployer) launch(ctx context.Context, id int64, t store.DeployTarget, c
 		}
 	}
 
+	c := d.runner(t)
+	if runnerID != "" {
+		return d.follow(ctx, id, c, runnerDeployment{ID: runnerID}, every, ended, pause, out)
+	}
 	repo, err := runnerRepo(t.RepoURL)
 	if err != nil {
 		return "", err
@@ -192,7 +198,6 @@ func (d *Deployer) launch(ctx context.Context, id int64, t store.DeployTarget, c
 	if err != nil {
 		return "", err
 	}
-	c := d.runner(t)
 	d.stopEarlier(ctx, c, t, id, out)
 
 	var dep runnerDeployment
@@ -220,7 +225,13 @@ func (d *Deployer) launch(ctx context.Context, id int64, t store.DeployTarget, c
 		return "", err
 	}
 	out.Printf("QA Runner's deployment %s\n", dep.ID)
+	return d.follow(ctx, id, c, dep, every, ended, pause, out)
+}
 
+// follow polls a deployment on a QA Runner until it runs, and returns its
+// address.
+func (d *Deployer) follow(ctx context.Context, id int64, c runnerClient, dep runnerDeployment, every time.Duration,
+	ended func() error, pause func(time.Duration) bool, out *logWriter) (string, error) {
 	status, misses := "", 0
 	for {
 		if dep.Status != status {

@@ -284,9 +284,9 @@ var ErrDeployRunning = errors.New("another deployment to this environment is run
 // StartDeployment records a running deployment and returns its id.
 func (s *Store) StartDeployment(ctx context.Context, d Deployment, actorID int64) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO deployments (project_id, env, work_run_id, job_id, repository, commit_sha, version, host, url, started_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.ProjectID, d.Env, nullID(d.WorkRunID), nullID(d.JobID), d.Repository, d.Commit, d.Version, d.Host, d.URL, actorID)
+		INSERT INTO deployments (project_id, env, work_run_id, job_id, repository, commit_sha, version, host, url, runner_api, started_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ProjectID, d.Env, nullID(d.WorkRunID), nullID(d.JobID), d.Repository, d.Commit, d.Version, d.Host, d.URL, d.RunnerAPI, actorID)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return 0, ErrDeployRunning
@@ -321,12 +321,20 @@ func (s *Store) FinishDeployment(ctx context.Context, id int64, errMsg string) e
 	return err
 }
 
-// FailStaleDeployments fails deployments a restart interrupted.
+// FailStaleDeployments fails deployments a restart interrupted, but those
+// on a QA Runner: the runner goes on with them, and the deployer resumes
+// following them (ResumableDeployments).
 func (s *Store) FailStaleDeployments(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE deployments SET status = 'failed',
 		error = 'interrupted: Shipwerk restarted during the deployment', finished_at = `+isoNow+`
-		WHERE status = 'running'`)
+		WHERE status = 'running' AND runner_api = ''`)
 	return err
+}
+
+// ResumableDeployments returns the running deployments on QA Runners, of
+// all projects: after a restart nothing follows them yet.
+func (s *Store) ResumableDeployments(ctx context.Context) ([]Deployment, error) {
+	return s.queryDeployments(ctx, `WHERE d.status = 'running' AND d.runner_api != '' ORDER BY d.id`)
 }
 
 const deploymentColumns = `d.id, d.project_id, d.env, COALESCE(d.work_run_id, 0), COALESCE(d.job_id, 0), d.repository, d.commit_sha, d.version, d.host, d.url,

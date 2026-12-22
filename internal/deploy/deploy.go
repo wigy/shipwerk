@@ -52,6 +52,7 @@ type Deployer struct {
 
 	mu      sync.Mutex
 	cancels map[int64]context.CancelFunc
+	closing bool // Shutdown was called
 	wg      sync.WaitGroup
 }
 
@@ -120,11 +121,21 @@ func (d *Deployer) Deploy(ctx context.Context, req Request) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	runnerAPI := ""
+	if t.Runner() {
+		runnerAPI = t.RunnerAPI // so a restart resumes it
+	}
 	id, err := d.Store.StartDeployment(ctx, store.Deployment{ProjectID: projectID, Env: env, WorkRunID: req.WorkRunID, JobID: req.JobID,
-		Repository: t.RepoName, Commit: commit, Version: ver, Host: t.Where(), URL: t.URL}, req.ActorID)
+		Repository: t.RepoName, Commit: commit, Version: ver, Host: t.Where(), URL: t.URL, RunnerAPI: runnerAPI}, req.ActorID)
 	if err != nil {
 		return 0, err
 	}
+	d.background(id, func(ctx context.Context) { d.run(ctx, id, t, commit, ver, otel, otelNote) })
+	return id, nil
+}
+
+// background runs a deployment's work until it ends or Shutdown stops it.
+func (d *Deployer) background(id int64, work func(context.Context)) {
 	runCtx, cancel := context.WithCancel(context.Background())
 	d.mu.Lock()
 	if d.cancels == nil {
@@ -141,19 +152,68 @@ func (d *Deployer) Deploy(ctx context.Context, req Request) (int64, error) {
 			d.mu.Unlock()
 			cancel()
 		}()
-		d.run(runCtx, id, t, commit, ver, otel, otelNote)
+		work(runCtx)
 	}()
-	return id, nil
 }
 
-// Shutdown stops running deployments and waits for them; they end failed.
+// Shutdown stops running deployments and waits for them. They end failed,
+// but those on a QA Runner: the runner goes on, and Resume follows them
+// again after the restart.
 func (d *Deployer) Shutdown() {
 	d.mu.Lock()
+	d.closing = true
 	for _, c := range d.cancels {
 		c()
 	}
 	d.mu.Unlock()
 	d.wg.Wait()
+}
+
+func (d *Deployer) shuttingDown() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.closing
+}
+
+// Resume follows again the deployments on QA Runners that a restart
+// interrupted (store.ResumableDeployments): one the runner had already
+// accepted is polled until it runs, one it hadn't is launched again.
+// Deployments whose target changed meanwhile fail.
+func (d *Deployer) Resume(ctx context.Context) error {
+	deps, err := d.Store.ResumableDeployments(ctx)
+	if err != nil {
+		return err
+	}
+	for _, dep := range deps {
+		t, err := d.Store.DeployTarget(ctx, dep.ProjectID, dep.Env)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if err != nil || !t.Runner() || t.RunnerAPI != dep.RunnerAPI {
+			logw := &logWriter{st: d.Store, id: dep.ID}
+			logw.Printf("Failed: Shipwerk restarted, and the project no longer uses that QA Runner\n")
+			logw.flush()
+			if err := d.Store.FinishDeployment(ctx, dep.ID, "interrupted: Shipwerk restarted, and the project no longer uses that QA Runner"); err != nil {
+				return err
+			}
+			continue
+		}
+		log.Printf("deployment %d: resuming on QA Runner", dep.ID)
+		d.background(dep.ID, func(ctx context.Context) { d.resume(ctx, dep, t) })
+	}
+	return nil
+}
+
+func (d *Deployer) resume(ctx context.Context, dep store.Deployment, t store.DeployTarget) {
+	logw := &logWriter{st: d.Store, id: dep.ID}
+	if dep.RunnerID != "" {
+		logw.Printf("Shipwerk restarted; following QA Runner's deployment %s again\n", dep.RunnerID)
+	} else {
+		logw.Printf("Shipwerk restarted before QA Runner took the deployment; launching it again\n")
+	}
+	var err error
+	t.URL, err = d.launch(ctx, dep.ID, t, dep.Commit, dep.RunnerID, logw)
+	d.finish(ctx, dep.ID, t, err, logw)
 }
 
 // Wait waits for running deployments (for tests).
@@ -185,7 +245,6 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 }
 
 func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, commit, ver string, otel []string, otelNote string) {
-	bg := context.Background()
 	logw := &logWriter{st: d.Store, id: id}
 	name := commit[:12]
 	if ver != "" {
@@ -199,12 +258,20 @@ func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, comm
 	}
 	var err error
 	if t.Runner() {
-		t.URL, err = d.launch(ctx, id, t, commit, logw)
+		t.URL, err = d.launch(ctx, id, t, commit, "", logw)
 	} else if t.Local() {
 		err = d.local(ctx, t, commit, ver, otel, logw)
 	} else {
 		err = d.remote(ctx, t, commit, ver, otel, logw)
 	}
+	d.finish(ctx, id, t, err, logw)
+}
+
+// finish waits for the deployed app to answer and records the outcome. A
+// deployment on a QA Runner that Shutdown stopped stays running, for
+// Resume.
+func (d *Deployer) finish(ctx context.Context, id int64, t store.DeployTarget, err error, logw *logWriter) {
+	bg := context.Background()
 	if err == nil && t.URL != "" {
 		logw.Printf("Waiting for %s to answer\n", t.URL)
 		var exited func() string
@@ -217,6 +284,11 @@ func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, comm
 		} else if t.Local() {
 			logw.Printf("The end of server.log:\n%s\n", tail(filepath.Join(t.Dir, "server.log"), 20))
 		}
+	}
+	if err != nil && t.Runner() && d.shuttingDown() {
+		logw.Printf("Shipwerk stops; it follows the deployment again when it starts\n")
+		logw.flush()
+		return
 	}
 	msg := ""
 	if err != nil {

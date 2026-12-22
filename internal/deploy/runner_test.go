@@ -195,8 +195,8 @@ func TestRunnerStopsWhatNobodyTests(t *testing.T) {
 	if err := e.st.SetDeploymentRunner(ctx, id, f.URL, "old"); err != nil {
 		t.Fatal(err)
 	}
-	// Shipwerk restarted while it was launched.
-	if err := e.st.FailStaleDeployments(ctx); err != nil {
+	// It failed, so nobody tests it.
+	if err := e.st.FinishDeployment(ctx, id, "the app didn't answer"); err != nil {
 		t.Fatal(err)
 	}
 	// QA Runner can't be reached: tried again later.
@@ -209,6 +209,78 @@ func TestRunnerStopsWhatNobodyTests(t *testing.T) {
 	e.d.TendOnce(ctx)
 	if d := e.deployment(t, id); d.Ended == "" || f.stops() != "old" {
 		t.Errorf("ended %q, stopped %q", d.Ended, f.stops())
+	}
+}
+
+// A restart leaves deployments on a QA Runner running, and the next
+// process follows them again.
+func TestRunnerResume(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeRunner(t)
+	e := setup(t, "exit 1")
+	e.d.HealthEvery = time.Millisecond
+	e.d.Credentials = func(context.Context, string) (string, error) { return "", nil }
+	e.runnerTarget(t, f.URL)
+	f.steps = make([]string, 100000)
+	for i := range f.steps {
+		f.steps[i] = "building"
+	}
+	id, err := e.d.Start(ctx, 1, store.EnvQA, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for e.deployment(t, id).RunnerID == "" {
+		time.Sleep(time.Millisecond)
+	}
+	e.d.Shutdown()
+	if d := e.deployment(t, id); d.Status != store.DeployRunning || !strings.Contains(d.Log, "follows the deployment again") {
+		t.Fatalf("after shutdown: %s %q\n%s", d.Status, d.Error, d.Log)
+	}
+
+	// The next process follows it until it runs.
+	if err := e.st.FailStaleDeployments(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.left["d1"], f.steps = []string{"running"}, []string{"running"}
+	f.mu.Unlock()
+	next := func() *Deployer {
+		return &Deployer{Store: e.st, HealthEvery: time.Millisecond, HealthTimeout: time.Second,
+			Credentials: func(context.Context, string) (string, error) { return "", nil }}
+	}
+	d2 := next()
+	if err := d2.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d2.Wait()
+	if d := e.deployment(t, id); !d.Up() || d.URL != f.URL+"/app/d1" || len(f.launches) != 1 || !strings.Contains(d.Log, "following QA Runner's deployment d1 again") {
+		t.Fatalf("resumed: %s %q %s launches %d\n%s", d.Status, d.Error, d.URL, len(f.launches), d.Log)
+	}
+
+	// Stopped before QA Runner took it: launched again.
+	early, err := e.st.StartDeployment(ctx, store.Deployment{ProjectID: 1, Env: store.EnvQA, Repository: "app", Commit: e.head, RunnerAPI: f.URL}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d3 := next()
+	if err := d3.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d3.Wait()
+	if d := e.deployment(t, early); !d.Up() || d.RunnerID != "d2" || f.launches[1]["hash"] != e.head {
+		t.Fatalf("launched again: %s %q %s\n%s", d.Status, d.Error, d.RunnerID, d.Log)
+	}
+
+	// The project moved to another QA Runner meanwhile: it fails.
+	gone, err := e.st.StartDeployment(ctx, store.Deployment{ProjectID: 1, Env: store.EnvQA, Repository: "app", Commit: e.head, RunnerAPI: "http://127.0.0.1:1"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := next().Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d := e.deployment(t, gone); d.Status != store.DeployFailed || !strings.Contains(d.Error, "no longer uses that QA Runner") {
+		t.Fatalf("moved: %s %q", d.Status, d.Error)
 	}
 }
 
