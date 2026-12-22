@@ -21,10 +21,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/deploy"
@@ -113,6 +115,15 @@ type Releaser struct {
 	Deploy *deploy.Deployer
 	// Checkouts makes the repository's checkout (nil: it must have one).
 	Checkouts *checkout.Checkouts
+	// Now is the clock (nil: time.Now).
+	Now func() time.Time
+}
+
+func (r *Releaser) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
 }
 
 // Plan works out the next release of a project.
@@ -407,8 +418,16 @@ func (r *Releaser) Release(ctx context.Context, projectID int64, version string,
 	for _, sp := range p.Specs {
 		jobs = append(jobs, sp.JobID)
 	}
+	settings, err := r.Store.ProjectReleaseSettings(ctx, projectID)
+	if err != nil {
+		return 0, err
+	}
+	date := r.now()
+	if loc, err := settings.Location(); err == nil {
+		date = date.In(loc)
+	}
 	id, err := r.Store.CreateRelease(ctx, store.Release{ProjectID: projectID, Version: v.String(), Major: v.Major, Minor: v.Minor,
-		Patch: v.Patch, Repository: p.Repo.Name, Commit: p.Commit, Reason: reason}, ids, jobs, actorID)
+		Patch: v.Patch, Repository: p.Repo.Name, Commit: p.Commit, Reason: reason, Notes: Notes(v, date, p.Items, p.Specs)}, ids, jobs, actorID)
 	if err != nil {
 		return 0, err
 	}
@@ -444,6 +463,22 @@ func (r *Releaser) ship(ctx context.Context, projectID, id, actorID int64) error
 	}
 	if p.Repo.LocalPath == "" || p.Commit == "" && p.Problem != "" {
 		return fail(p.Problem)
+	}
+	settings, err := r.Store.ProjectReleaseSettings(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if settings.Changelog != "" && rel.Notes != "" {
+		c, onBase, err := commitChangelog(ctx, p.Repo, settings.Changelog, rel.Notes, rel.Version, rel.Commit)
+		if err != nil {
+			return fail("committing the changelog: " + err.Error())
+		}
+		if onBase && c != rel.Commit { // the tag and the deployment include it
+			if err := r.Store.SetReleaseCommit(ctx, id, c); err != nil {
+				return err
+			}
+			rel.Commit = c
+		}
 	}
 	if err := tag(ctx, p.Repo.LocalPath, rel.Version, rel.Commit); err != nil {
 		return fail(err.Error())
@@ -518,7 +553,14 @@ func (r *Releaser) BuildVersion(ctx context.Context, projectID int64, commit str
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
+	return gitIn(ctx, dir, "", nil, args...)
+}
+
+// gitIn runs git with stdin and extra environment.
+func gitIn(ctx context.Context, dir, stdin string, env []string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
+	cmd.Stdin = strings.NewReader(stdin)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {

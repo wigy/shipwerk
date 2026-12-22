@@ -22,6 +22,13 @@
       <input name="dir" value="{{.Target.Dir}}" placeholder="~/.local/share/shipwerk/deploy/{{$.Project.Name}}-{{.Env}}" spellcheck="false"{{if not .Target.Local}} disabled{{end}}></label>
     <label class="only-ssh">Container name <input name="container" value="{{.Target.Container}}" placeholder="app" spellcheck="false"></label>
     <label class="wide only-ssh">docker run arguments <span class="muted">(optional)</span> <input name="run_args" value="{{.Target.RunArgs}}" placeholder="-p 8080:8080 --env-file /srv/app.env" spellcheck="false"></label>
+    <label class="wide only-ssh">Image repository <span class="muted">(optional; pushed as <code>:version</code>, and as <code>:latest</code> for releases, with the server's <code>docker login</code>)</span>
+      <input name="image" value="{{.Target.Image}}" placeholder="myorg/app" spellcheck="false"></label>
+    <label class="wide only-ssh">Pre-deploy script <span class="muted">(optional; bash on the server in the checkout, before the build; a failure stops the deployment)</span>
+      <textarea name="pre_script" rows="3" spellcheck="false" placeholder="./notify-users 'Updating the server…'">{{.Target.PreScript}}</textarea></label>
+    <label class="wide only-ssh">Post-deploy script <span class="muted">(optional; bash on the server in the checkout, once the app answers)</span>
+      <textarea name="post_script" rows="3" spellcheck="false" placeholder="./notify-users 'Updated to $SHIPWERK_APP_VERSION'">{{.Target.PostScript}}</textarea></label>
+    <p class="muted small wide only-ssh">The scripts get <code>SHIPWERK_APP_VERSION</code>, <code>SHIPWERK_COMMIT</code>, <code>SHIPWERK_IMAGE</code>, <code>SHIPWERK_CONTAINER</code>, <code>SHIPWERK_APP_URL</code> and <code>SHIPWERK_DEPLOY_ENV</code>.</p>
     <label class="wide only-local">Build command <span class="muted">(optional; runs in the checkout)</span> <input name="build_cmd" value="{{.Target.BuildCmd}}" placeholder="go build -o app ./cmd/app" spellcheck="false"></label>
     <label class="wide only-local">Start command <span class="muted">(runs in the checkout and keeps running)</span> <input name="start_cmd" value="{{.Target.StartCmd}}" placeholder="./app -addr 127.0.0.1:8081 -db ../{{.Env}}.db" spellcheck="false"></label>
     {{if eq .Env "qa"}}

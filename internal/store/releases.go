@@ -24,6 +24,7 @@ type Release struct {
 	Repository          string
 	Commit              string
 	Reason              string
+	Notes               string // Markdown, as its changelog entry
 	Error               string // tagging failed
 	DeploymentID        int64  // 0: not deployed (no production target, or tagging failed)
 	DeployError         string
@@ -87,9 +88,9 @@ func (s *Store) CreateRelease(ctx context.Context, r Release, itemIDs, jobIDs []
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, `
-		INSERT INTO releases (project_id, version, major, minor, patch, repository, commit_sha, reason, created_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ProjectID, r.Version, r.Major, r.Minor, r.Patch, r.Repository, r.Commit, r.Reason, actorID)
+		INSERT INTO releases (project_id, version, major, minor, patch, repository, commit_sha, reason, notes, created_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ProjectID, r.Version, r.Major, r.Minor, r.Patch, r.Repository, r.Commit, r.Reason, r.Notes, actorID)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return 0, ValidationError("version " + r.Version + " is already released")
@@ -120,13 +121,20 @@ func (s *Store) SetReleaseError(ctx context.Context, id int64, msg string) error
 	return err
 }
 
+// SetReleaseCommit moves a release to commit: its changelog entry,
+// committed on the commit it was planned on.
+func (s *Store) SetReleaseCommit(ctx context.Context, id int64, commit string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE releases SET commit_sha = ? WHERE id = ?`, commit, id)
+	return err
+}
+
 // SetReleaseDeployment links the release's production deployment.
 func (s *Store) SetReleaseDeployment(ctx context.Context, id, deploymentID int64) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE releases SET deployment_id = ? WHERE id = ?`, deploymentID, id)
 	return err
 }
 
-const releaseColumns = `r.id, r.project_id, r.version, r.major, r.minor, r.patch, r.repository, r.commit_sha, r.reason,
+const releaseColumns = `r.id, r.project_id, r.version, r.major, r.minor, r.patch, r.repository, r.commit_sha, r.reason, r.notes,
 	r.error, COALESCE(r.deployment_id, 0), COALESCE(d.error, ''),
 	CASE WHEN r.error != '' THEN 'failed' WHEN d.id IS NULL THEN 'done' WHEN d.status = 'running' THEN 'deploying'
 	     ELSE d.status END,
@@ -145,7 +153,7 @@ func (s *Store) queryReleases(ctx context.Context, where string, args ...any) ([
 	for rows.Next() {
 		var r Release
 		if err := rows.Scan(&r.ID, &r.ProjectID, &r.Version, &r.Major, &r.Minor, &r.Patch, &r.Repository, &r.Commit,
-			&r.Reason, &r.Error, &r.DeploymentID, &r.DeployError, &r.Status, &r.CreatedBy, &r.CreatedAt); err != nil {
+			&r.Reason, &r.Notes, &r.Error, &r.DeploymentID, &r.DeployError, &r.Status, &r.CreatedBy, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

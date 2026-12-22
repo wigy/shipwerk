@@ -488,6 +488,12 @@ form.inline { display:inline; }
 .deploy-form .wide { grid-column:1 / -1; }
 .deploy-form fieldset.kind label { white-space:nowrap; flex-direction:row; }
 .deploy-form fieldset.kind input { width:auto; margin:0; }
+.deploy-form textarea { display:block; width:100%; margin-top:.3rem; font-family:var(--mono); font-size:.86rem; font-weight:400; }
+.release-settings > label { display:block; font-weight:400; }
+.release-settings > label input { display:block; width:100%; max-width:28rem; margin-top:.3rem; font-family:var(--mono); font-size:.86rem; }
+.release-settings fieldset { display:flex; flex-wrap:wrap; gap:.4rem 1rem; align-items:center; margin-top:.75rem; }
+.release-settings fieldset legend { width:100%; margin-bottom:.4rem; }
+.release-settings label.inline { display:inline-flex; gap:.3rem; align-items:center; font-size:.88rem; }
 
 /* Testing */
 .pill-test-ready, .pill-tested-passed { background:var(--green-bg); color:var(--green); }

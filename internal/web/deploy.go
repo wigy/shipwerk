@@ -87,7 +87,8 @@ func (s *Server) saveDeployTarget(w http.ResponseWriter, r *http.Request) {
 	t := store.DeployTarget{ProjectID: p.ID, Env: env, Kind: r.PostFormValue("kind"), Host: r.PostFormValue("host"),
 		Dir: r.PostFormValue("dir"), Container: r.PostFormValue("container"), RunArgs: r.PostFormValue("run_args"),
 		URL: r.PostFormValue("url"), BuildCmd: r.PostFormValue("build_cmd"), StartCmd: r.PostFormValue("start_cmd"),
-		RunnerAPI: r.PostFormValue("runner_api"), RunnerToken: store.RunnerToken(r.PostFormValue("runner_token"))}
+		RunnerAPI: r.PostFormValue("runner_api"), RunnerToken: store.RunnerToken(r.PostFormValue("runner_token")),
+		Image: r.PostFormValue("image"), PreScript: r.PostFormValue("pre_script"), PostScript: r.PostFormValue("post_script")}
 	t.RepositoryID, _ = strconv.ParseInt(r.PostFormValue("repository"), 10, 64)
 	if port := r.PostFormValue("port"); port != "" {
 		var err error

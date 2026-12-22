@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // release times in any zone, also where the system has no zone files
 
 	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/deploy"
@@ -160,7 +161,8 @@ func main() {
 	if err := deployer.Resume(ctx); err != nil {
 		log.Printf("resuming deployments: %v", err)
 	}
-	deployer.Tend(ctx, 30*time.Second) // deployments on QA Runners
+	deployer.Tend(ctx, 30*time.Second)          // deployments on QA Runners
+	releaser.Start(ctx, time.Minute, engine.ID) // automatic releases, at each project's release times
 	log.Printf("shipwerk on http://%s (acting as %s, db %s, telemetry %s)", *addr, actor.Name, *dbPath, *telemetryPath)
 	if err := hs.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatal(err)

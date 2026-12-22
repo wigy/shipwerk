@@ -9,6 +9,7 @@ package deploy
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log"
@@ -213,7 +214,7 @@ func (d *Deployer) resume(ctx context.Context, dep store.Deployment, t store.Dep
 	}
 	var err error
 	t.URL, err = d.launch(ctx, dep.ID, t, dep.Commit, dep.RunnerID, logw)
-	d.finish(ctx, dep.ID, t, err, logw)
+	d.finish(ctx, dep.ID, t, err, nil, logw)
 }
 
 // Wait waits for running deployments (for tests).
@@ -264,13 +265,40 @@ func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, comm
 	} else {
 		err = d.remote(ctx, t, commit, ver, otel, logw)
 	}
-	d.finish(ctx, id, t, err, logw)
+	var after func(context.Context) error
+	if t.Kind == store.TargetSSH && t.PostScript != "" {
+		after = func(ctx context.Context) error { return d.post(ctx, t, commit, ver, logw) }
+	}
+	d.finish(ctx, id, t, err, after, logw)
 }
 
-// finish waits for the deployed app to answer and records the outcome. A
-// deployment on a QA Runner that Shutdown stopped stays running, for
-// Resume.
-func (d *Deployer) finish(ctx context.Context, id int64, t store.DeployTarget, err error, logw *logWriter) {
+// post runs the target's post-deploy script on the server.
+func (d *Deployer) post(ctx context.Context, t store.DeployTarget, commit, ver string, out *logWriter) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	ssh := d.SSH
+	if ssh == "" {
+		ssh = "ssh"
+	}
+	cmd := exec.CommandContext(ctx, ssh, SSHArgs(t)...)
+	cmd.Stdin = strings.NewReader(PostScript(t, commit, ver))
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.WaitDelay = 10 * time.Second
+	switch err := cmd.Run(); {
+	case ctx.Err() == context.DeadlineExceeded:
+		return errors.New("the post-deploy script took longer than 10 minutes")
+	case ctx.Err() != nil:
+		return errors.New("stopped")
+	case err != nil:
+		return fmt.Errorf("the post-deploy script failed on %s: %v (see the log); the new version runs", t.Host, err)
+	}
+	return nil
+}
+
+// finish waits for the deployed app to answer, runs after (if any) once it
+// does and records the outcome. A deployment on a QA Runner that Shutdown
+// stopped stays running, for Resume.
+func (d *Deployer) finish(ctx context.Context, id int64, t store.DeployTarget, err error, after func(context.Context) error, logw *logWriter) {
 	bg := context.Background()
 	if err == nil && t.URL != "" {
 		logw.Printf("Waiting for %s to answer\n", t.URL)
@@ -284,6 +312,9 @@ func (d *Deployer) finish(ctx context.Context, id int64, t store.DeployTarget, e
 		} else if t.Local() {
 			logw.Printf("The end of server.log:\n%s\n", tail(filepath.Join(t.Dir, "server.log"), 20))
 		}
+	}
+	if err == nil && after != nil {
+		err = after(ctx)
 	}
 	if err != nil && t.Runner() && d.shuttingDown() {
 		logw.Printf("Shipwerk stops; it follows the deployment again when it starts\n")
@@ -384,20 +415,18 @@ func SSHArgs(t store.DeployTarget) []string {
 }
 
 // Script is the shell script run on the server: clone the repository if
-// the directory has no clone, check out commit, build the image and
-// replace the running container with it. A version, if given, is passed to
-// the build (--build-arg VERSION) and to the app (APP_VERSION), and tags
-// the image. extra (KEY=VALUE) is passed to the app before the target's
-// own run arguments, which can override it.
+// the directory has no clone, check out commit, run the pre-deploy script,
+// build the image, push it when the target names a registry repository
+// (Image), and replace the running container with it. A version, if given,
+// is passed to the build (--build-arg VERSION) and to the app
+// (APP_VERSION), and tags the image; :latest is pushed only for a release
+// (a version without a pre-release part). extra (KEY=VALUE) is passed to
+// the app before the target's own run arguments, which can override it.
 func Script(t store.DeployTarget, commit, ver string, extra ...string) string {
-	dir := quote(t.Dir)
-	if rest, ok := strings.CutPrefix(t.Dir, "~/"); ok {
-		dir = `"$HOME"/` + quote(rest)
-	}
-	image := t.Container + ":" + commit[:12]
+	image := ImageRef(t, commit, ver)
+	repo := image[:strings.LastIndex(image, ":")]
 	build, env := "", ""
 	if ver != "" {
-		image = t.Container + ":" + ImageTag(ver)
 		build = "--build-arg VERSION=" + quote(ver) + " "
 		env = "-e APP_VERSION=" + quote(ver) + " "
 	}
@@ -405,14 +434,23 @@ func Script(t store.DeployTarget, commit, ver string, extra ...string) string {
 		env += "-e " + quote(e) + " "
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "set -euo pipefail\n")
-	fmt.Fprintf(&b, "dir=%s\n", dir)
+	b.WriteString(scriptHead(t, commit, ver, image))
 	fmt.Fprintf(&b, "if [ ! -d \"$dir/.git\" ]; then echo \"Cloning into $dir\"; git clone --quiet %s \"$dir\"; fi\n", quote(t.RepoURL))
 	fmt.Fprintf(&b, "cd \"$dir\"\n")
 	fmt.Fprintf(&b, "git fetch --quiet origin\n")
 	fmt.Fprintf(&b, "git checkout --quiet --force --detach %s\n", commit)
+	if t.PreScript != "" {
+		b.WriteString(hook("pre-deploy", t.PreScript))
+	}
 	fmt.Fprintf(&b, "echo \"Building %s\"\n", image)
-	fmt.Fprintf(&b, "docker build --quiet %s-t %s -t %s:latest .\n", build, image, t.Container)
+	fmt.Fprintf(&b, "docker build --quiet %s-t %s -t %s:latest .\n", build, image, repo)
+	if t.Image != "" {
+		fmt.Fprintf(&b, "echo \"Pushing %s\"\n", image)
+		fmt.Fprintf(&b, "docker push --quiet %s\n", image)
+		if Release(ver) {
+			fmt.Fprintf(&b, "docker push --quiet %s:latest\n", repo)
+		}
+	}
 	fmt.Fprintf(&b, "docker rm -f %s >/dev/null 2>&1 || true\n", t.Container)
 	runArgs := ""
 	if t.RunArgs != "" {
@@ -421,6 +459,53 @@ func Script(t store.DeployTarget, commit, ver string, extra ...string) string {
 	fmt.Fprintf(&b, "docker run -d --name %s --restart unless-stopped %s%s%s\n", t.Container, env, runArgs, image)
 	fmt.Fprintf(&b, "echo \"Started %s\"\n", t.Container)
 	return b.String()
+}
+
+// PostScript is the shell script that runs the target's post-deploy
+// script on the server, in its clone, once the app answers.
+func PostScript(t store.DeployTarget, commit, ver string) string {
+	return scriptHead(t, commit, ver, ImageRef(t, commit, ver)) + "cd \"$dir\"\n" + hook("post-deploy", t.PostScript)
+}
+
+// ImageRef is the image a deployment builds and runs: the registry
+// repository (or the container's name) tagged with the version, or the
+// commit without one.
+func ImageRef(t store.DeployTarget, commit, ver string) string {
+	repo := t.Image
+	if repo == "" {
+		repo = t.Container
+	}
+	if ver != "" {
+		return repo + ":" + ImageTag(ver)
+	}
+	return repo + ":" + commit[:12]
+}
+
+// Release reports whether ver names a release, not a candidate build.
+func Release(ver string) bool { return ver != "" && !strings.ContainsAny(ver, "-+") }
+
+// scriptHead starts a server script: strict mode, the clone's directory,
+// and what the deployment and project scripts know about it.
+func scriptHead(t store.DeployTarget, commit, ver, image string) string {
+	dir := quote(t.Dir)
+	if rest, ok := strings.CutPrefix(t.Dir, "~/"); ok {
+		dir = `"$HOME"/` + quote(rest)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "set -euo pipefail\n")
+	fmt.Fprintf(&b, "dir=%s\n", dir)
+	for _, kv := range [][2]string{{"APP_VERSION", ver}, {"VERSION", ver}, {"COMMIT", commit}, {"IMAGE", image},
+		{"CONTAINER", t.Container}, {"APP_URL", t.URL}, {"DEPLOY_ENV", t.Env}} {
+		fmt.Fprintf(&b, "export SHIPWERK_%s=%s\n", kv[0], quote(kv[1]))
+	}
+	return b.String()
+}
+
+// hook runs a project's script with bash, passed encoded so no quoting or
+// here-document can end it early.
+func hook(name, script string) string {
+	return fmt.Sprintf("echo \"Running the %s script\"\nif ! printf %%s %s | base64 -d | bash -euo pipefail; then echo \"The %s script failed\" >&2; exit 1; fi\n",
+		name, base64.StdEncoding.EncodeToString([]byte(script+"\n")), name)
 }
 
 // ImageTag turns a version into a Docker image tag ('+' isn't allowed).

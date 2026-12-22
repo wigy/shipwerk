@@ -18,6 +18,7 @@
   <div class="bar"><h2>Next release</h2>
     {{if not .Problem}}<span class="pill pill-approved">{{.Version}}</span>{{end}}
     <a href="/projects/{{$id}}/settings#cp-release_live" class="edit-link">{{if $.Auto}}Automatic{{else}}Released by a person{{end}}</a></div>
+  {{if and $.Auto (not .Problem)}}<p class="small muted">{{if $.AutoWhy}}Released automatically once it may: {{$.AutoWhy}}.{{else}}Released automatically within a minute.{{end}}</p>{{end}}
   {{if .Problem}}
     <p class="muted">{{.Problem}}</p>
   {{else}}
@@ -56,6 +57,22 @@
 {{else}}{{if not .Enabled}}<p class="muted">Releases are not available in this server.</p>{{end}}
 {{end}}
 
+<h2 id="release-settings">Release settings</h2>
+<section class="card">
+  <form data-autosave-url="/projects/{{$id}}/releases/settings" data-status="release-settings-status" onsubmit="return false" class="release-settings">
+    <label><strong>Changelog</strong> <span class="muted small">(a file in the repository; empty: none)</span>
+      <input name="changelog" value="{{.Settings.Changelog}}" placeholder="CHANGELOG.md" spellcheck="false"></label>
+    <p class="muted small">Each release adds a section with what it ships at the top of this file and commits it on the release's commit, which the tag then points at, so the release includes its own entry.</p>
+    <fieldset class="plain"><legend><strong>Automatic releases happen</strong> <span class="muted small">(when <a href="/projects/{{$id}}/settings#cp-release_live">Release to production</a> is automatic{{if not .Auto}}; it isn't now{{end}})</span></legend>
+      {{range .Days}}<label class="inline"><input type="checkbox" name="day" value="{{.Num}}"{{if .On}} checked{{end}}> {{.Name}}</label> {{end}}
+      <label class="inline">from <input type="time" name="from" value="{{.Settings.From}}"></label>
+      <label class="inline">to <input type="time" name="to" value="{{.Settings.To}}"></label>
+      <label class="inline">time zone <input name="tz" value="{{.Settings.TZ}}" placeholder="{{.ServerZone}}" spellcheck="false" style="width:12em"></label>
+    </fieldset>
+    <p class="muted small">Leave the times empty to release at any time of the chosen days. A range that ends before it starts runs past midnight. Now: {{.Settings.Window}}. <span id="release-settings-status"></span></p>
+  </form>
+</section>
+
 <h2>History</h2>
 {{if .Releases}}
 <ul class="list">
@@ -65,6 +82,7 @@
     <span class="muted small"><code>{{slice .Commit 0 12}}</code> · {{.Reason}} · {{.CreatedBy}} {{.CreatedAt}}
       {{if .DeploymentID}}· <a href="/projects/{{$id}}/deployments/{{.DeploymentID}}">deployment {{.DeploymentID}}</a>{{else if not .Error}}· tag only{{end}}</span>
     {{if .Error}}<div class="err small">{{.Error}}</div>{{else if .DeployError}}<div class="err small">{{.DeployError}}</div>{{end}}
+    {{if .Notes}}<details class="small"><summary>Changelog entry</summary>{{markdown .Notes}}</details>{{end}}
     {{if .Items}}<div class="small">{{range $i, $it := .Items}}{{if $i}}, {{end}}<a href="/projects/{{$id}}/work/{{$it.ID}}">{{$it.Title}}</a>{{end}}</div>{{end}}
     {{if .Specs}}<details class="small"><summary>{{len .Specs}} spec{{if ne (len .Specs) 1}}s{{end}} built without a work item</summary>
       <ul class="list compact">{{range .Specs}}<li><a href="/projects/{{$id}}/specs/{{.SpecID}}">{{.Title}}</a> <span class="muted">{{.Module}}</span></li>{{end}}</ul></details>{{end}}

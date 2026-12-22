@@ -118,3 +118,60 @@ func TestReleasesPage(t *testing.T) {
 		t.Errorf("item release %+v %v", rel, err)
 	}
 }
+
+// The changelog file and release times are autosaved on the Releases page,
+// and a release shows its changelog entry.
+func TestReleaseSettings(t *testing.T) {
+	ctx := context.Background()
+	e, d, _ := deployEnv(t)
+	e.srv.opts.Releaser = &release.Releaser{Store: e.st, Deploy: d}
+	put := func(form url.Values) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPut, e.ts.URL+"/projects/1/releases/settings", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var b strings.Builder
+		buf := make([]byte, 1024)
+		for {
+			n, err := res.Body.Read(buf)
+			b.Write(buf[:n])
+			if err != nil {
+				break
+			}
+		}
+		return res.StatusCode, b.String()
+	}
+	if code, body := put(url.Values{"changelog": {"CHANGELOG.md"}, "day": {"1", "3"}, "from": {"03:00"}, "to": {"05:00"}, "tz": {"Europe/Helsinki"}}); code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	if rs, _ := e.st.ProjectReleaseSettings(ctx, 1); rs != (store.ReleaseSettings{Changelog: "CHANGELOG.md", Days: "13", From: "03:00", To: "05:00", TZ: "Europe/Helsinki"}) {
+		t.Fatalf("%+v", rs)
+	}
+	if code, body := put(url.Values{"day": {"1"}, "from": {"03:00"}}); code != http.StatusUnprocessableEntity || !strings.Contains(body, "both the start and the end") {
+		t.Errorf("half a range: %d %s", code, body)
+	}
+	if code, _ := put(url.Values{"changelog": {""}}); code != http.StatusUnprocessableEntity {
+		t.Errorf("no day: %d", code)
+	}
+	body := get(t, e.ts.URL+"/projects/1/releases")
+	for _, want := range []string{`name="changelog" value="CHANGELOG.md"`, `value="1" checked`, `value="2">`, `name="from" value="03:00"`, "Mon, Wed 03:00–05:00 (Europe/Helsinki)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	e.st.SetCheckpoint(ctx, "release_live", "auto", e.actor.ID)
+	id, err := e.st.CreateRelease(ctx, store.Release{ProjectID: 1, Version: "v0.1.0", Minor: 1, Repository: "r", Commit: strings.Repeat("a", 40),
+		Reason: "new features", Notes: "## 0.1.0 — 2026-12-22\n\n### Features\n\n- Export\n"}, nil, nil, e.actor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = id
+	body = get(t, e.ts.URL+"/projects/1/releases")
+	if !strings.Contains(body, "<summary>Changelog entry</summary>") || !strings.Contains(body, "<li>Export</li>") {
+		t.Error("history lacks the changelog entry")
+	}
+}

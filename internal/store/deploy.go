@@ -55,8 +55,14 @@ type DeployTarget struct {
 	StartCmd     string // local: command that runs the server, in the checkout
 	RunnerAPI    string // runner: the API's URL
 	RunnerToken  RunnerToken
-	UpdatedBy    string
-	UpdatedAt    string
+	// SSH: the registry repository (e.g. Docker Hub's org/app) the image is
+	// pushed to as it is built; empty: it stays on the server.
+	Image string
+	// SSH: bash run on the server in the clone, before the build and after
+	// the app answers.
+	PreScript, PostScript string
+	UpdatedBy             string
+	UpdatedAt             string
 
 	// From the repository.
 	RepoName, RepoURL, Branch, LocalPath string
@@ -65,6 +71,8 @@ type DeployTarget struct {
 var (
 	sshHost       = regexp.MustCompile(`^([A-Za-z0-9._-]+@)?[A-Za-z0-9._:\[\]-]+$`)
 	containerName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
+	// imageName is a registry repository: [host[:port]/]path, lower case.
+	imageName = regexp.MustCompile(`^([a-z0-9.-]+(:[0-9]+)?/)?[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`)
 )
 
 // Validate checks and normalizes the editable fields.
@@ -76,6 +84,9 @@ func (t *DeployTarget) Validate() error {
 	t.URL = strings.TrimSpace(t.URL)
 	t.BuildCmd = strings.TrimSpace(t.BuildCmd)
 	t.StartCmd = strings.TrimSpace(t.StartCmd)
+	t.Image = strings.TrimSpace(t.Image)
+	t.PreScript = strings.TrimSpace(strings.ReplaceAll(t.PreScript, "\r\n", "\n"))
+	t.PostScript = strings.TrimSpace(strings.ReplaceAll(t.PostScript, "\r\n", "\n"))
 	if t.Kind == "" {
 		t.Kind = TargetSSH
 	}
@@ -89,6 +100,9 @@ func (t *DeployTarget) Validate() error {
 		return ValidationError("unknown kind of server")
 	case t.RepositoryID == 0:
 		return ValidationError("repository: choose which repository to deploy")
+	}
+	if t.Kind != TargetSSH {
+		t.Image, t.PreScript, t.PostScript = "", "", ""
 	}
 	if t.Kind == TargetRunner {
 		return t.validateRunner()
@@ -108,6 +122,10 @@ func (t *DeployTarget) Validate() error {
 		return ValidationError("container: use lower-case letters, digits, '.', '_' or '-'")
 	case strings.ContainsAny(t.RunArgs, "\n\r\x00"):
 		return ValidationError("run arguments: one line")
+	case t.Image != "" && (!imageName.MatchString(t.Image) || len(t.Image) > 255):
+		return ValidationError("image: a registry repository such as myorg/app, without a tag")
+	case strings.ContainsRune(t.PreScript+t.PostScript, 0):
+		return ValidationError("scripts: no NUL characters")
 	}
 	if t.URL != "" {
 		u, err := url.Parse(t.URL)
@@ -162,7 +180,8 @@ func (t DeployTarget) Where() string {
 func (t DeployTarget) Label() string { return EnvLabel(t.Env) + " (" + t.Where() + ")" }
 
 const targetColumns = `t.project_id, t.env, t.kind, t.repository_id, t.ssh_host, t.ssh_port, t.remote_dir, t.container,
-	t.run_args, t.url, t.build_cmd, t.start_cmd, t.runner_api, t.runner_token, a.name, t.updated_at, r.name, r.url, r.default_branch, r.local_path
+	t.run_args, t.url, t.build_cmd, t.start_cmd, t.runner_api, t.runner_token, t.image, t.pre_script, t.post_script,
+	a.name, t.updated_at, r.name, r.url, r.default_branch, r.local_path
 	FROM deploy_targets t
 	JOIN actors a ON a.id = t.updated_by
 	JOIN repositories r ON r.id = t.repository_id`
@@ -170,7 +189,7 @@ const targetColumns = `t.project_id, t.env, t.kind, t.repository_id, t.ssh_host,
 func scanTarget(sc interface{ Scan(...any) error }) (DeployTarget, error) {
 	var t DeployTarget
 	err := sc.Scan(&t.ProjectID, &t.Env, &t.Kind, &t.RepositoryID, &t.Host, &t.Port, &t.Dir, &t.Container,
-		&t.RunArgs, &t.URL, &t.BuildCmd, &t.StartCmd, &t.RunnerAPI, &t.RunnerToken, &t.UpdatedBy, &t.UpdatedAt, &t.RepoName, &t.RepoURL, &t.Branch, &t.LocalPath)
+		&t.RunArgs, &t.URL, &t.BuildCmd, &t.StartCmd, &t.RunnerAPI, &t.RunnerToken, &t.Image, &t.PreScript, &t.PostScript, &t.UpdatedBy, &t.UpdatedAt, &t.RepoName, &t.RepoURL, &t.Branch, &t.LocalPath)
 	return t, err
 }
 
@@ -226,13 +245,15 @@ func (s *Store) SetDeployTarget(ctx context.Context, t DeployTarget, actorID int
 	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO deploy_targets (project_id, env, kind, repository_id, ssh_host, ssh_port, remote_dir, container, run_args, url,
-			build_cmd, start_cmd, runner_api, runner_token, updated_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			build_cmd, start_cmd, runner_api, runner_token, image, pre_script, post_script, updated_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (project_id, env) DO UPDATE SET kind = excluded.kind, repository_id = excluded.repository_id,
 			ssh_host = excluded.ssh_host, ssh_port = excluded.ssh_port, remote_dir = excluded.remote_dir,
 			container = excluded.container, run_args = excluded.run_args, url = excluded.url, build_cmd = excluded.build_cmd,
-			start_cmd = excluded.start_cmd, runner_api = excluded.runner_api, runner_token = excluded.runner_token, updated_by = excluded.updated_by, updated_at = `+isoNow,
-		t.ProjectID, t.Env, t.Kind, t.RepositoryID, t.Host, t.Port, t.Dir, t.Container, t.RunArgs, t.URL, t.BuildCmd, t.StartCmd, t.RunnerAPI, string(t.RunnerToken), actorID)
+			start_cmd = excluded.start_cmd, runner_api = excluded.runner_api, runner_token = excluded.runner_token,
+			image = excluded.image, pre_script = excluded.pre_script, post_script = excluded.post_script, updated_by = excluded.updated_by, updated_at = `+isoNow,
+		t.ProjectID, t.Env, t.Kind, t.RepositoryID, t.Host, t.Port, t.Dir, t.Container, t.RunArgs, t.URL, t.BuildCmd, t.StartCmd, t.RunnerAPI, string(t.RunnerToken),
+		t.Image, t.PreScript, t.PostScript, actorID)
 	return err
 }
 

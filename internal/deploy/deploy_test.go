@@ -229,3 +229,67 @@ func TestVersionedDeploy(t *testing.T) {
 		t.Error("branch name accepted as commit")
 	}
 }
+
+// An image for a registry is pushed, and the target's scripts run before
+// the build and after the app answers.
+func TestDeployImageAndScripts(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, "")
+	calls := filepath.Join(t.TempDir(), "calls")
+	ssh := filepath.Join(t.TempDir(), "ssh")
+	os.WriteFile(ssh, []byte("#!/bin/sh\ncat >> "+calls+"\necho '#----' >> "+calls+"\n"), 0o755)
+	e.d.SSH = ssh
+	if err := e.st.SetDeployTarget(ctx, store.DeployTarget{ProjectID: 1, Env: store.EnvProduction, RepositoryID: e.repoID, Host: "h",
+		Dir: "/srv/app", Container: "app", Image: "myorg/app", PreScript: "echo before\r\n", PostScript: "echo after"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	deploy := func(ver string) []string {
+		t.Helper()
+		os.Remove(calls)
+		id, err := e.d.Deploy(ctx, Request{ProjectID: 1, Env: store.EnvProduction, Commit: e.head, Version: ver, ActorID: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.d.Wait()
+		if dep := e.deployment(t, id); dep.Status != store.DeployDone {
+			t.Fatalf("%s: %+v", ver, dep)
+		}
+		b, _ := os.ReadFile(calls)
+		return strings.Split(strings.TrimSuffix(string(b), "#----\n"), "#----\n")
+	}
+	got := deploy("v1.2.0")
+	if len(got) != 2 {
+		t.Fatalf("%d ssh calls:\n%s", len(got), got)
+	}
+	main, post := got[0], got[1]
+	pre := strings.Index(main, "Running the pre-deploy script")
+	for _, want := range []string{"docker build --quiet --build-arg VERSION='v1.2.0' -t myorg/app:v1.2.0 -t myorg/app:latest .",
+		"docker push --quiet myorg/app:v1.2.0", "docker push --quiet myorg/app:latest", "--restart unless-stopped -e APP_VERSION='v1.2.0' myorg/app:v1.2.0",
+		"export SHIPWERK_IMAGE='myorg/app:v1.2.0'"} {
+		if !strings.Contains(main, want) {
+			t.Errorf("script lacks %q:\n%s", want, main)
+		}
+	}
+	if pre < 0 || pre > strings.Index(main, "docker build") || strings.Contains(main, "post-deploy") {
+		t.Errorf("pre-deploy script misplaced:\n%s", main)
+	}
+	if !strings.Contains(post, "Running the post-deploy script") || strings.Contains(post, "docker") {
+		t.Errorf("post call:\n%s", post)
+	}
+	// A candidate build is pushed under its own tag only.
+	if main := deploy("v1.3.0-rc.1+abc1234")[0]; strings.Contains(main, "push --quiet myorg/app:latest") || !strings.Contains(main, "push --quiet myorg/app:v1.3.0-rc.1-abc1234") {
+		t.Errorf("a candidate pushed as latest:\n%s", main)
+	}
+
+	// The scripts really run, with what they know, and their failure stops the rest.
+	run := func(script string) (string, error) {
+		out, err := exec.Command("bash", "-c", "set -euo pipefail\nexport SHIPWERK_APP_VERSION=v9\n"+hook("pre-deploy", script)+"echo rest\n").CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run("echo \"it's $SHIPWERK_APP_VERSION\"\ncat <<EOF\nheredoc\nEOF"); err != nil || !strings.Contains(out, "it's v9") || !strings.Contains(out, "heredoc") || !strings.Contains(out, "rest") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if out, err := run("false\necho unreachable"); err == nil || strings.Contains(out, "unreachable") || strings.Contains(out, "rest") || !strings.Contains(out, "pre-deploy script failed") {
+		t.Errorf("a failing script: %v\n%s", err, out)
+	}
+}

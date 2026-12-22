@@ -153,3 +153,41 @@ func TestLocalTargetSettings(t *testing.T) {
 		t.Fatalf("%+v %v", tg, err)
 	}
 }
+
+// A production server over SSH may push its image to a registry and run
+// scripts before and after deploying.
+func TestDeployImageAndScriptSettings(t *testing.T) {
+	ctx := context.Background()
+	e, _, repoID := deployEnv(t)
+	form := url.Values{"repository": {strconv.FormatInt(repoID, 10)}, "kind": {"ssh"}, "host": {"deploy@prod"}, "port": {"22"},
+		"dir": {"~/app"}, "container": {"app"}, "image": {"MyOrg/App:latest"}, "pre_script": {"echo 'before'\r\n"},
+		"post_script": {"echo after"}, "action": {"save"}}
+	if res, body := e.post(t, "/projects/1/deploy/production", form); res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "image: a registry repository") {
+		t.Fatalf("bad image: %d", res.StatusCode)
+	}
+	form.Set("image", "myorg/app")
+	if res, _ := e.post(t, "/projects/1/deploy/production", form); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("save: %d", res.StatusCode)
+	}
+	tg, err := e.st.DeployTarget(ctx, 1, store.EnvProduction)
+	if err != nil || tg.Image != "myorg/app" || tg.PreScript != "echo 'before'" || tg.PostScript != "echo after" {
+		t.Fatalf("%+v %v", tg, err)
+	}
+	body := get(t, e.ts.URL+"/projects/1/settings")
+	for _, want := range []string{`name="image" value="myorg/app"`, "echo &#39;before&#39;</textarea>", "SHIPWERK_APP_VERSION"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("settings lack %q", want)
+		}
+	}
+	// Other kinds keep none.
+	form.Set("kind", "local")
+	form.Set("dir", "/tmp/app-local")
+	form.Set("start_cmd", "./app")
+	form.Set("url", "http://127.0.0.1:18081")
+	if res, _ := e.post(t, "/projects/1/deploy/production", form); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("local: %d", res.StatusCode)
+	}
+	if tg, _ := e.st.DeployTarget(ctx, 1, store.EnvProduction); tg.Image != "" || tg.PreScript != "" {
+		t.Errorf("local target kept %+v", tg)
+	}
+}

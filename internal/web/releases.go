@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/wigy/shipwerk/internal/deploy"
 	"github.com/wigy/shipwerk/internal/store"
@@ -92,7 +94,64 @@ func (s *Server) renderReleases(w http.ResponseWriter, r *http.Request, p store.
 	}
 	data["QAHolder"] = holder
 	data["Releases"], data["Active"], data["Auto"] = rows, running, auto.IsAuto()
+	settings, err := s.store.ProjectReleaseSettings(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	data["Settings"], data["Days"], data["ServerZone"] = settings, weekdays(settings), time.Local.String()
+	if auto.IsAuto() && s.opts.Releaser != nil {
+		if data["AutoWhy"], err = s.opts.Releaser.Due(ctx, p.ID); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
 	s.renderStatus(w, code, "releases", data)
+}
+
+type weekday struct {
+	Num, Name string
+	On        bool
+}
+
+func weekdays(rs store.ReleaseSettings) []weekday {
+	var out []weekday
+	for i, name := range []string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"} {
+		n := strconv.Itoa(i + 1)
+		out = append(out, weekday{n, name, rs.Days == "" || strings.Contains(rs.Days, n)})
+	}
+	return out
+}
+
+// saveReleaseSettings stores the project's changelog file and release
+// times (autosaved form: changelog, day (repeated), from, to, tz).
+func (s *Server) saveReleaseSettings(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	days := strings.Join(r.PostForm["day"], "")
+	if days == "" {
+		http.Error(w, "Choose at least one day.", http.StatusUnprocessableEntity)
+		return
+	}
+	rs := store.ReleaseSettings{Changelog: r.PostFormValue("changelog"), Days: days,
+		From: r.PostFormValue("from"), To: r.PostFormValue("to"), TZ: r.PostFormValue("tz")}
+	var invalid store.ValidationError
+	if err := s.store.SetProjectReleaseSettings(r.Context(), p.ID, rs); errors.As(err, &invalid) {
+		http.Error(w, invalid.Error(), http.StatusUnprocessableEntity)
+		return
+	} else if err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Write([]byte("Saved"))
 }
 
 // createRelease releases what waits (form: version, empty for the
