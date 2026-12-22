@@ -267,13 +267,11 @@ func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, comm
 	}
 	var h hooks
 	if t.Kind == store.TargetSSH {
-		if t.PostScript != "" {
-			h.after = func(ctx context.Context) error {
-				if err := d.onServer(ctx, t, PostScript(t, commit, ver), logw); err != nil {
-					return fmt.Errorf("the post-deploy script failed on %s: %v (see the log); the new version runs", t.Host, err)
-				}
-				return nil
+		h.after = func(ctx context.Context) error {
+			if err := d.onServer(ctx, t, PostScript(t, commit, ver), logw); err != nil {
+				return fmt.Errorf("the post-deploy script failed on %s: %v (see the log); the new version runs", t.Host, err)
 			}
+			return nil
 		}
 		h.undo = func(ctx context.Context) string {
 			var exit *exec.ExitError
@@ -467,7 +465,8 @@ func Script(t store.DeployTarget, commit, ver string, extra ...string) string {
 	}
 	var b strings.Builder
 	b.WriteString(scriptHead(t, commit, ver, image))
-	// Only this deployment's own previous container may be rolled back to.
+	// Left by a rollback that failed: only this deployment's own previous
+	// container may be rolled back to.
 	fmt.Fprintf(&b, "docker rm -f %s >/dev/null 2>&1 || true\n", Previous(t))
 	fmt.Fprintf(&b, "if [ ! -d \"$dir/.git\" ]; then echo \"Cloning into $dir\"; git clone --quiet %s \"$dir\"; fi\n", quote(t.RepoURL))
 	fmt.Fprintf(&b, "cd \"$dir\"\n")
@@ -501,12 +500,16 @@ func Script(t store.DeployTarget, commit, ver string, extra ...string) string {
 // one starts: what a failed deployment rolls back to.
 func Previous(t store.DeployTarget) string { return t.Container + "-previous" }
 
-// PostScript is the shell script that runs the target's post-deploy
-// script on the server, in its clone, once the app answers. The previous
-// container stays, stopped, until the next deployment, for a person to go
-// back to.
+// PostScript is the shell script that runs on the server once the app
+// answers: it removes the previous container (a later failure must not go
+// back to it) and runs the target's post-deploy script, if any, in its
+// clone.
 func PostScript(t store.DeployTarget, commit, ver string) string {
-	return scriptHead(t, commit, ver, ImageRef(t, commit, ver)) + "cd \"$dir\"\n" + hook("post-deploy", t.PostScript)
+	s := scriptHead(t, commit, ver, ImageRef(t, commit, ver)) + fmt.Sprintf("docker rm -f %s >/dev/null 2>&1 || true\n", Previous(t))
+	if t.PostScript != "" {
+		s += "cd \"$dir\"\n" + hook("post-deploy", t.PostScript)
+	}
+	return s
 }
 
 // nothingToRollBack is RollbackScript's exit status when the deployment

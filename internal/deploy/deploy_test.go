@@ -61,8 +61,9 @@ func setup(t *testing.T, fakeBody string) *env {
 	script := filepath.Join(dir, "script")
 	ssh := filepath.Join(dir, "ssh")
 	// Rollbacks find nothing to roll back, as after a failure before the
-	// running container was replaced; other calls are recorded.
-	os.WriteFile(ssh, []byte("#!/bin/sh\nin=$(cat)\ncase \"$in\" in *'Rolled back:'*) exit 10;; esac\n"+
+	// running container was replaced; the call after the app answers does
+	// nothing; the deployment's own script is recorded.
+	os.WriteFile(ssh, []byte("#!/bin/sh\nin=$(cat)\ncase \"$in\" in *'Rolled back:'*) exit 10;; *'docker run'*) ;; *) exit 0;; esac\n"+
 		"echo \"$@\" > "+script+".args\nprintf '%s\\n' \"$in\" > "+script+"\n"+fakeBody+"\n"), 0o755)
 	return &env{st: st, d: &Deployer{Store: st, SSH: ssh, HealthEvery: 10 * time.Millisecond, HealthTimeout: time.Second},
 		head: head, script: script, repoID: repoID}
@@ -276,7 +277,8 @@ func TestDeployImageAndScripts(t *testing.T) {
 	if pre < 0 || pre > strings.Index(main, "docker build") || strings.Contains(main, "post-deploy") {
 		t.Errorf("pre-deploy script misplaced:\n%s", main)
 	}
-	if !strings.Contains(post, "Running the post-deploy script") || strings.Contains(post, "docker") {
+	if !strings.Contains(post, "Running the post-deploy script") || !strings.Contains(post, "docker rm -f app-previous") ||
+		strings.Contains(post, "docker run") || strings.Contains(post, "docker build") {
 		t.Errorf("post call:\n%s", post)
 	}
 	// A candidate build is pushed under its own tag only.
