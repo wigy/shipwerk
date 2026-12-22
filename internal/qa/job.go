@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/wigy/shipwerk/internal/deploy"
+	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -22,14 +23,21 @@ func (q JobQA) DeployJob(ctx context.Context, j store.Job, env string, actorID i
 }
 
 // Report reads the QA agent's reply on a job's spec.
-func (q JobQA) Report(j store.Job, reply string) (bool, string, error) {
+func (q JobQA) Report(j store.Job, reply string) (orchestrator.QAVerdict, string, error) {
 	r, err := Parse(reply, []store.Spec{JobSpec(j)})
 	if err != nil {
-		return false, "", err
+		return orchestrator.QAFailed, "", err
 	}
+	res := r.Results[0]
 	notes := strings.TrimSpace(r.Summary)
-	if len(r.Results) == 1 && strings.TrimSpace(r.Results[0].Notes) != "" {
-		notes = strings.TrimSpace(notes + "\n\n" + r.Results[0].Notes)
+	if strings.TrimSpace(res.Notes) != "" {
+		notes = strings.TrimSpace(notes + "\n\n" + res.Notes)
 	}
-	return r.Passed(), notes, nil
+	switch {
+	case res.Passed:
+		return orchestrator.QAPassed, notes, nil
+	case res.Untestable:
+		return orchestrator.QAUntestable, notes, nil
+	}
+	return orchestrator.QAFailed, notes, nil
 }

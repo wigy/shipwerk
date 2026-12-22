@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/store"
 	"github.com/wigy/shipwerk/internal/telemetry"
 )
@@ -30,6 +31,26 @@ func TestParse(t *testing.T) {
 		if _, err := Parse(bad, specs); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+// Steps the agent can't follow are neither a pass nor a failure.
+func TestParseUntestable(t *testing.T) {
+	specs := []store.Spec{{ID: 3, Title: "A"}, {ID: 4, Title: "B"}}
+	r, err := Parse(`{"results":[{"spec":3,"passed":true},{"spec":4,"passed":true,"untestable":true,"notes":"step 1 runs npm in the repository"}],"summary":"B can't be tested here."}`, specs)
+	if err != nil || r.Passed() || r.Failed() {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if u := r.Untested(specs); !strings.Contains(u, "Spec 4 (B): step 1 runs npm") || strings.Contains(u, "Spec 3") {
+		t.Errorf("%q", u)
+	}
+	r, _ = Parse(`{"results":[{"spec":3,"passed":false,"notes":"500"},{"spec":4,"passed":false,"untestable":true,"notes":"npm"}]}`, specs)
+	if f := r.Failures(specs); !r.Failed() || !strings.Contains(f, "Spec 3 (A): 500") || !strings.Contains(f, "couldn't test these") {
+		t.Errorf("%q", f)
+	}
+	v, notes, err := JobQA{}.Report(store.Job{SpecID: 4}, `{"results":[{"spec":4,"passed":false,"untestable":true,"notes":"npm"}],"summary":"Can't."}`)
+	if err != nil || v != orchestrator.QAUntestable || !strings.Contains(notes, "npm") {
+		t.Errorf("%v %q %v", v, notes, err)
 	}
 }
 

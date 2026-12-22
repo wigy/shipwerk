@@ -234,6 +234,26 @@ func TestQAAgentPasses(t *testing.T) {
 	is(t, w, StageQA, store.WorkApproval)
 }
 
+// Specs the agent couldn't test, with none failing, wait for a person.
+func TestQAAgentUntestable(t *testing.T) {
+	ctx := context.Background()
+	q := qaSetup(t, "agent")
+	q.target(t, store.EnvQA)
+	id := q.toQA(t, store.Spec{Title: "Tool", BodyMD: "b", TestMD: "1. Run npm run tool"})
+	deps, _ := q.st.Deployments(ctx, 1, 1)
+	q.st.FinishDeployment(ctx, deps[0].ID, "")
+	q.tick(1)
+	spec := strconv.FormatInt(q.tester.specs[0].ID, 10)
+	q.st.CompleteRun(ctx, q.tester.runs[0], `{"results":[{"spec":`+spec+`,"passed":false,"untestable":true,"notes":"needs the repository"}],"summary":"Can't."}`, 1, 1)
+	q.tick(1)
+	q.tick(1) // polled again, it still waits
+	w := q.item(t, id)
+	is(t, w, StageQA, store.WorkRunning)
+	if !strings.Contains(w.Message, "Spec "+spec+" (Tool): needs the repository") || !slices.Contains(q.allowed(t, id), EvSucceed) {
+		t.Fatalf("message %q, allowed %v", w.Message, q.allowed(t, id))
+	}
+}
+
 func TestQAProductionWaitsForDeploy(t *testing.T) {
 	ctx := context.Background()
 	q := qaSetup(t, "human")

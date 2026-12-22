@@ -44,7 +44,9 @@ type PersonStep interface {
 // its job, before the change merged, the stage passes at once.
 //
 // The run's ref tells where it is: "skip", "tested", "deploy-wait", "deploy:<id>",
-// "await:<deployment id>" (a person tests) or "test:<agent run id>".
+// "await:<deployment id>" (a person tests), "test:<agent run id>" or
+// "untested:<agent run id>" (the QA agent couldn't follow some steps with its
+// tools, and failed none: a person tests).
 type QAStage struct {
 	Store  *store.Store
 	Deploy Deployer
@@ -62,12 +64,13 @@ const (
 	qaDeploy     = "deploy:"
 	qaAwait      = "await:"
 	qaTest       = "test:"
+	qaUntested   = "untested:"
 )
 
 // AwaitsPerson: a person may report while the stage waits for them to
 // deploy or to test.
 func (h QAStage) AwaitsPerson(ref string) bool {
-	return ref == qaDeployWait || strings.HasPrefix(ref, qaAwait)
+	return ref == qaDeployWait || strings.HasPrefix(ref, qaAwait) || strings.HasPrefix(ref, qaUntested)
 }
 
 func (h QAStage) mode(ctx context.Context, projectID int64) (string, error) {
@@ -144,7 +147,7 @@ func (h QAStage) testable(ctx context.Context, w store.WorkItem) ([]store.Spec, 
 func (h QAStage) Poll(ctx context.Context, run Run, ref string) (Outcome, error) {
 	w := run.Item
 	kind, id := ref, int64(0)
-	for _, p := range []string{qaDeploy, qaAwait, qaTest} {
+	for _, p := range []string{qaDeploy, qaAwait, qaTest, qaUntested} {
 		if rest, ok := strings.CutPrefix(ref, p); ok {
 			kind = p
 			var err error
@@ -197,6 +200,19 @@ func (h QAStage) Poll(ctx context.Context, run Run, ref string) (Outcome, error)
 		return Outcome{Status: Pending, Waits: store.WaitsPerson, Message: awaitMessage(dep)}, nil
 	case qaTest:
 		return h.pollTest(ctx, run, id)
+	case qaUntested:
+		dep, err := h.Store.RunDeployment(ctx, run.ID)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if dep.Ended != "" {
+			return endedOutcome(dep), nil
+		}
+		r, err := h.Store.Run(ctx, id)
+		if err != nil {
+			return Outcome{}, err
+		}
+		return h.report(ctx, run, r)
 	}
 	return Outcome{}, fmt.Errorf("bad ref %q", ref)
 }
@@ -272,10 +288,6 @@ func (h QAStage) pollTest(ctx context.Context, run Run, runID int64) (Outcome, e
 	if err != nil {
 		return Outcome{}, err
 	}
-	agent, err := h.Store.Agent(ctx, r.AgentKey)
-	if err != nil {
-		return Outcome{}, err
-	}
 	switch r.Status {
 	case "running":
 		return Outcome{Status: Pending, Message: "The QA agent is testing."}, nil
@@ -294,6 +306,17 @@ func (h QAStage) pollTest(ctx context.Context, run Run, runID int64) (Outcome, e
 		}
 		return Outcome{Status: Failed, Message: "The QA agent failed: " + r.Error + ". Retry, or test by hand."}, nil
 	}
+	return h.report(ctx, run, r)
+}
+
+// report acts on the QA agent's finished run: failures return the item to
+// coding; steps it couldn't follow, with no failure, wait for a person to
+// test and report.
+func (h QAStage) report(ctx context.Context, run Run, r store.Run) (Outcome, error) {
+	agent, err := h.Store.Agent(ctx, r.AgentKey)
+	if err != nil {
+		return Outcome{}, err
+	}
 	specs, err := h.testable(ctx, run.Item)
 	if err != nil {
 		return Outcome{}, err
@@ -302,8 +325,12 @@ func (h QAStage) pollTest(ctx context.Context, run Run, runID int64) (Outcome, e
 	if err != nil {
 		return Outcome{Status: Failed, Message: "The QA agent's report doesn't match the item's specs: " + err.Error()}, nil
 	}
-	if !report.Passed() {
+	if report.Failed() {
 		return Outcome{Status: Returned, ActorID: agent.ActorID, Message: report.Failures(specs)}, nil
+	}
+	if !report.Passed() {
+		return Outcome{Status: Pending, Waits: store.WaitsPerson, Ref: qaUntested + strconv.FormatInt(r.ID, 10),
+			Message: report.Untested(specs) + "\n\nTest those by hand, then report: succeed, fail, or return to coding with what failed."}, nil
 	}
 	return Outcome{Status: Succeeded, ActorID: agent.ActorID,
 		Message: fmt.Sprintf("The QA agent tested %d spec(s): all passed. %s", len(specs), strings.TrimSpace(report.Summary))}, nil

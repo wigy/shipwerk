@@ -172,6 +172,12 @@ func System(agentPrompt string) string {
 
 func label(s string) string { return strings.ReplaceAll(s, "_", " ") }
 
+// testerReach is what a manual tester can do: use the deployed app, not
+// the code. The QA agent has a browser and curl only.
+const testerReach = "The tester only reaches the deployed app, through its URL: they have no copy of the code and no shell on the server. " +
+	"So the steps never run commands in the repository (npm scripts, test runners, build or developer tools), read files or logs, or look at the database. " +
+	"What can only be checked that way belongs in the spec's automated tests."
+
 // Prompt builds the user message for a spec run.
 func Prompt(in Input) string {
 	var b strings.Builder
@@ -359,17 +365,18 @@ func Prompt(in Input) string {
 		b.WriteString("\n" + manifestFormat + "\n")
 	}
 	if in.ManualTesting && checkpoint.TestsRequirement(in.AutomatedTests) != "" {
-		b.WriteString("\n# Manual testing\n\nA spec with something a tester can see or try on a running server (a page, a screen, a route, a command) is tested by hand there " +
-			"(QA, or production without one) before it merges. Give it a manual_test section: numbered steps a tester follows from the outside (browser, HTTP requests, command line), " +
+		b.WriteString("\n# Manual testing\n\nA spec with something a tester can see or try on the running server (a page, a screen, an HTTP route) is tested by hand there " +
+			"(QA, or production without one) before it merges. Give it a manual_test section: numbered steps a tester follows from the outside (browser, HTTP requests), " +
 			"each with the result that shows the spec works. Include how to reach the feature and any data the test needs.\n\n" +
-			"A spec with nothing to see or try from outside (logic only other code reaches, such as a model, rules or calculations not yet shown anywhere) " +
+			"A spec with nothing to see or try from outside (logic only other code reaches, such as a model, rules or calculations not yet shown anywhere, " +
+			"or a developer tool, script or command run in the repository) " +
 			"is checked by its automated tests only: leave its manual_test empty, and make its \"## Automated tests\" section cover what it does. " +
-			"Don't invent pages or debug views just to have something to test by hand.\n")
+			"Don't invent pages or debug views just to have something to test by hand.\n\n" + testerReach + "\n")
 	} else if in.ManualTesting {
 		b.WriteString("\n# Manual testing\n\nEvery spec is tested by hand on a running server (QA, or production without one) before it merges. " +
-			"Give each spec a manual_test section: numbered steps a tester follows from the outside (browser, HTTP requests, command line), " +
+			"Give each spec a manual_test section: numbered steps a tester follows from the outside (browser, HTTP requests), " +
 			"each with the result that shows the spec works. Include how to reach the feature and any data the test needs. " +
-			"For changes nobody can observe from outside, say how their effect shows.\n")
+			"For changes nobody can observe from outside, say how their effect shows on the running server.\n\n" + testerReach + "\n")
 	} else {
 		b.WriteString("\n# Manual testing\n\nThis project does no manual testing: leave manual_test empty.\n")
 	}

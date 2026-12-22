@@ -18,10 +18,19 @@ type QA interface {
 	// TestJob starts the QA agent on the job's spec as deployed by dep and
 	// returns its agent run id.
 	TestJob(ctx context.Context, j store.Job, dep store.Deployment, actorID int64) (int64, error)
-	// Report reads the QA agent's reply: whether the spec passed, and what
+	// Report reads the QA agent's reply: its verdict on the spec, and what
 	// it found.
-	Report(j store.Job, reply string) (passed bool, notes string, err error)
+	Report(j store.Job, reply string) (verdict QAVerdict, notes string, err error)
 }
+
+// QAVerdict is the QA agent's verdict on a job's spec.
+type QAVerdict int
+
+const (
+	QAFailed QAVerdict = iota
+	QAPassed
+	QAUntestable // it couldn't follow the testing steps with its tools: a person tests
+)
 
 // QA stage limits.
 const (
@@ -201,7 +210,9 @@ func (s *step) agentTest(ctx context.Context, dep store.Deployment) outcome {
 }
 
 // applyTest acts on the QA agent's finished run: a pass continues to
-// merge; a failure goes back to the coding agent at most MaxQARounds times.
+// merge; a failure goes back to the coding agent at most MaxQARounds times;
+// steps it couldn't follow wait for a person to test, since the coding
+// agent can't change that.
 func (s *step) applyTest(ctx context.Context, dep store.Deployment, r store.Run) outcome {
 	j := s.j
 	bg := context.WithoutCancel(ctx)
@@ -209,12 +220,22 @@ func (s *step) applyTest(ctx context.Context, dep store.Deployment, r store.Run)
 	if err != nil {
 		return fail(j, err.Error())
 	}
-	passed, notes, err := s.o.QA.Report(j, r.Response)
+	verdict, notes, err := s.o.QA.Report(j, r.Response)
 	if err != nil {
 		w := wait(j, "The QA agent's report is unusable ("+err.Error()+"). Retry, or test it yourself.")
 		w.actorID = agent.ActorID
 		return w
 	}
+	if verdict == QAUntestable {
+		if err := s.update(ctx, store.JobFields{"qa_run": nil}); err != nil {
+			return fail(j, err.Error())
+		}
+		w := wait(j, fmt.Sprintf("The QA agent couldn't follow the testing steps on %s%s with its tools. Test it yourself, then accept it or decline it with a comment, or continue without testing.\nQA agent: %s",
+			store.EnvLabel(dep.Env), at(dep.URL), clip(notes, 400)))
+		w.actorID = agent.ActorID
+		return w
+	}
+	passed := verdict == QAPassed
 	t := store.JobTest{JobID: j.ID, Head: j.HeadCommit, Passed: passed, Comment: notes, DeploymentID: dep.ID, RunID: r.ID}
 	if err := s.o.store.AddJobTest(bg, t, agent.ActorID); err != nil {
 		return fail(j, err.Error())

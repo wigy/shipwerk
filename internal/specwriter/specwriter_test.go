@@ -81,6 +81,12 @@ func TestParseManualTest(t *testing.T) {
 	if p := Prompt(Input{ManualTesting: true, AutomatedTests: "unit"}); !strings.Contains(p, "is checked by its automated tests only: leave its manual_test empty") {
 		t.Errorf("prompt doesn't allow logic-only specs:\n%s", p)
 	}
+	// Testing steps reach the deployed app, never the repository.
+	for _, in := range []Input{{ManualTesting: true}, {ManualTesting: true, AutomatedTests: "unit"}} {
+		if p := Prompt(in); !strings.Contains(p, "never run commands in the repository") {
+			t.Errorf("prompt allows repository commands as testing steps (%+v)", in)
+		}
+	}
 }
 
 func TestPrompt(t *testing.T) {

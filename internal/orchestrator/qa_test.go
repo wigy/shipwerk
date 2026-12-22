@@ -13,7 +13,7 @@ import (
 )
 
 // fakeQA deploys at once and answers QA agent runs from a queue of
-// replies ("PASS …" or "FAIL …").
+// replies ("PASS …", "FAIL …" or "UNTESTABLE …").
 type fakeQA struct {
 	st      *store.Store
 	mu      sync.Mutex
@@ -58,8 +58,14 @@ func (f *fakeQA) TestJob(ctx context.Context, j store.Job, dep store.Deployment,
 	return id, f.st.CompleteRun(ctx, id, reply, 1, 1)
 }
 
-func (f *fakeQA) Report(j store.Job, reply string) (bool, string, error) {
-	return strings.HasPrefix(reply, "PASS"), strings.TrimSpace(reply[4:]), nil
+func (f *fakeQA) Report(j store.Job, reply string) (QAVerdict, string, error) {
+	switch {
+	case strings.HasPrefix(reply, "PASS"):
+		return QAPassed, strings.TrimSpace(reply[4:]), nil
+	case strings.HasPrefix(reply, "UNTESTABLE"):
+		return QAUntestable, strings.TrimSpace(reply[10:]), nil
+	}
+	return QAFailed, strings.TrimSpace(reply[4:]), nil
 }
 
 // qaSetup is a pipeline with a QA server and the given testing mode.
@@ -180,6 +186,25 @@ func TestAgentTesting(t *testing.T) {
 	tests, _ := e.st.JobTests(ctx, id)
 	if len(tests) != 2 || tests[0].Passed || tests[0].RunID == 0 || tests[1].Comment != "renamed fine" {
 		t.Fatalf("tests %+v", tests)
+	}
+}
+
+// Steps the QA agent can't follow wait for a person, without a round
+// with the coding agent.
+func TestAgentTestingUntestable(t *testing.T) {
+	e, q := qaSetup(t, checkpoint.TestAgent)
+	e.overrideCheckpoint(t, "deploy_qa", checkpoint.Auto)
+	q.replies = []string{"UNTESTABLE step 1 runs npm in the repository"}
+	id := e.toQA(t, "store")
+	j := e.settle(t, id, time.Minute)
+	if j.Stage != store.StageQA || j.Status != store.JobWaiting || j.QARounds != 0 || j.QARun != 0 ||
+		!strings.Contains(j.Reason, "couldn't follow the testing steps") || !strings.Contains(j.Reason, "runs npm") ||
+		!hasAction(j, ActAcceptTest) || j.DisputedBy != "" {
+		t.Fatalf("%s %s %q rounds %d\n%s", j.Stage, j.Status, j.Reason, j.QARounds, e.events(id))
+	}
+	e.act(t, id, ActAcceptTest, "Ran it myself.")
+	if j = e.settle(t, id, time.Minute); j.Status != store.JobDone || j.TestStatus != store.TestPassed {
+		t.Fatalf("%s %q\n%s", j.Status, j.Reason, e.events(id))
 	}
 }
 

@@ -36,12 +36,14 @@ Finish with one JSON object and nothing after it:
 
 {
   "results": [
-    {"spec": <the spec's id>, "passed": true or false, "notes": "what you did and saw; for a failure: the step, what you expected and what happened"}
+    {"spec": <the spec's id>, "passed": true or false, "untestable": true or false, "notes": "what you did and saw; for a failure: the step, what you expected and what happened"}
   ],
   "summary": "one or two sentences on the outcome"
 }
 
-Give exactly one result for every spec in the input.`
+Give exactly one result for every spec in the input.
+
+You test the running server from the outside: you have no copy of the code and no shell besides curl. When a step can't be carried out that way (it says to run a command in the repository, read the code or a file on the server, or needs anything else you don't have), you can't tell whether the spec works: don't fail it. Set "untestable" to true and "passed" to false, and say in the notes which steps you couldn't follow and what they need. A person tests it then. Use it only for steps that are impossible with your tools, never for a server that is down or answers wrongly: that is a failure.`
 
 // System is the QA agent's system prompt with the output contract, and how
 // to use the browser if it has one.
@@ -119,12 +121,17 @@ func prompt(heading, description string, dep store.Deployment, specs []store.Spe
 	return b.String()
 }
 
-// Result is a spec's verdict.
+// Result is a spec's verdict. Untestable means the agent couldn't follow
+// the testing steps with its tools, which is neither a pass nor a failure.
 type Result struct {
-	SpecID int64  `json:"spec"`
-	Passed bool   `json:"passed"`
-	Notes  string `json:"notes"`
+	SpecID     int64  `json:"spec"`
+	Passed     bool   `json:"passed"`
+	Untestable bool   `json:"untestable"`
+	Notes      string `json:"notes"`
 }
+
+// Failed reports whether the spec failed: not passed, and testable.
+func (r Result) Failed() bool { return !r.Passed && !r.Untestable }
 
 // Report is the QA agent's reply.
 type Report struct {
@@ -142,20 +149,56 @@ func (r Report) Passed() bool {
 	return true
 }
 
-// Failures describes the failed specs, for the return to coding.
+// Failed reports whether any spec failed.
+func (r Report) Failed() bool {
+	for _, res := range r.Results {
+		if res.Failed() {
+			return true
+		}
+	}
+	return false
+}
+
+// Failures describes the failed specs, for the return to coding, and the
+// ones the agent couldn't test.
 func (r Report) Failures(specs []store.Spec) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Manual testing failed. %s\n", strings.TrimSpace(r.Summary))
+	r.list(&b, specs, Result.Failed)
+	if r.untestable() {
+		b.WriteString("\n\nThe QA agent couldn't test these: a person tests them.")
+		r.list(&b, specs, func(res Result) bool { return res.Untestable })
+	}
+	return b.String()
+}
+
+// Untested describes the specs the agent couldn't test, when none failed.
+func (r Report) Untested(specs []store.Spec) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "The QA agent couldn't follow the testing steps with its tools, so a person tests it. %s\n", strings.TrimSpace(r.Summary))
+	r.list(&b, specs, func(res Result) bool { return res.Untestable })
+	return b.String()
+}
+
+func (r Report) untestable() bool {
+	for _, res := range r.Results {
+		if res.Untestable && !res.Passed {
+			return true
+		}
+	}
+	return false
+}
+
+func (r Report) list(b *strings.Builder, specs []store.Spec, which func(Result) bool) {
 	titles := map[int64]string{}
 	for _, sp := range specs {
 		titles[sp.ID] = sp.Title
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Manual testing failed. %s\n", strings.TrimSpace(r.Summary))
 	for _, res := range r.Results {
-		if !res.Passed {
-			fmt.Fprintf(&b, "\n- Spec %d (%s): %s", res.SpecID, titles[res.SpecID], strings.TrimSpace(res.Notes))
+		if which(res) {
+			fmt.Fprintf(b, "\n- Spec %d (%s): %s", res.SpecID, titles[res.SpecID], strings.TrimSpace(res.Notes))
 		}
 	}
-	return b.String()
 }
 
 // Parse reads the report at the end of a reply and checks that it covers
@@ -179,6 +222,11 @@ func Parse(text string, specs []store.Spec) (Report, error) {
 			return Report{}, fmt.Errorf("the report has an unknown or repeated spec %d", res.SpecID)
 		}
 		seen[res.SpecID] = true
+	}
+	for i := range r.Results {
+		if r.Results[i].Untestable {
+			r.Results[i].Passed = false // it couldn't tell
+		}
 	}
 	if len(seen) != len(want) {
 		return Report{}, fmt.Errorf("the report covers %d of %d specs", len(seen), len(want))
