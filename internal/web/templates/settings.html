@@ -39,7 +39,10 @@
         </select>
       </label>
       <label class="grow">Model
-        <input name="model" value="{{.Model}}" required>
+        <select name="model" required>
+          {{range $.Models}}<option value="{{.ID}}" {{if eq .ID $agent.Model}}selected{{end}}>{{.Label}} ({{.ID}})</option>{{end}}
+          {{if not (knownModel .Model)}}<option value="{{.Model}}" selected>{{.Model}} (not in the list)</option>{{end}}
+        </select>
       </label>
       <label class="narrow" title="How many runs of this agent may be in progress at the same time, across all projects">Max parallel runs
         <input type="number" name="max_parallel" value="{{.MaxParallel}}" min="1" max="{{$.MaxParallel}}" required>

@@ -91,6 +91,31 @@ var Providers = []Provider{
 		Note: "Runs the claude CLI headlessly inside the job's git worktree, with file and command tools limited to it. Uses your Claude account."},
 }
 
+// Model is a model offered in configuration. Both providers run the claude
+// CLI, so they offer the same models.
+type Model struct {
+	ID    string
+	Label string
+}
+
+// Models lists the models offered in configuration, most capable first.
+var Models = []Model{
+	{ID: "claude-fable-5-2", Label: "Claude Fable 5.2"},
+	{ID: "claude-opus-5-5", Label: "Claude Opus 5.5"},
+	{ID: "claude-sonnet-5-5", Label: "Claude Sonnet 5.5"},
+	{ID: "claude-haiku-5-5", Label: "Claude Haiku 5.5"},
+}
+
+// KnownModel tells whether id is one of Models.
+func KnownModel(id string) bool {
+	for _, m := range Models {
+		if m.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 // ProvidersFor lists the providers usable by agents of the given kind.
 func ProvidersFor(kind string) []Provider {
 	var out []Provider

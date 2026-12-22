@@ -66,6 +66,7 @@ func (s *Server) renderSettings(w http.ResponseWriter, r *http.Request, test *te
 			store.AgentPrompt:    llm.ProvidersFor(store.AgentPrompt),
 			store.AgentWorkspace: llm.ProvidersFor(store.AgentWorkspace),
 		},
+		"Models":      llm.Models,
 		"MaxParallel": store.MaxParallelLimit,
 		"MaxRounds":   store.MaxReviewRounds,
 		"Review":      review,
@@ -109,6 +110,10 @@ func (s *Server) saveAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if model == "" || prompt == "" {
 		s.renderSettings(w, r, nil, agent.Name+": model and system prompt are required.")
+		return
+	}
+	if !llm.KnownModel(model) && model != agent.Model { // an older choice may stay
+		s.renderSettings(w, r, nil, agent.Name+": choose one of the listed models.")
 		return
 	}
 	err = s.store.UpdateAgent(r.Context(), key, provider, model, prompt, maxParallel, s.who(r.Context()).ID)

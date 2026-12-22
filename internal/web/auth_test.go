@@ -128,7 +128,7 @@ func TestSignIn(t *testing.T) {
 	if a, err := e.st.ActorByEmail(ctx, "boss@example.com"); err != nil || a.ID != e.actor.ID {
 		t.Fatalf("the admin didn't take over wigy: %+v %v", a, err)
 	}
-	res, _ = boss.PostForm(e.ts.URL+"/settings/agents/coder", url.Values{"provider": {"claude-code"}, "model": {"m"},
+	res, _ = boss.PostForm(e.ts.URL+"/settings/agents/coder", url.Values{"provider": {"claude-code"}, "model": {"claude-sonnet-5-5"},
 		"max_parallel": {"1"}, "system_prompt": {"p"}})
 	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusSeeOther {
 		t.Fatalf("admin save: %d", res.StatusCode)

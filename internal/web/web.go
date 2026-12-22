@@ -25,6 +25,7 @@ import (
 	"github.com/wigy/shipwerk/internal/deploy"
 	"github.com/wigy/shipwerk/internal/importer"
 	"github.com/wigy/shipwerk/internal/instrument"
+	"github.com/wigy/shipwerk/internal/llm"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/planner"
 	"github.com/wigy/shipwerk/internal/release"
@@ -125,10 +126,11 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 	srv.specQueue = newSpecQueue()
 	srv.imports = &importer.Launcher{Store: s, Runs: opts.Runs, Runner: runner, Timeout: importTimeout, Checkouts: opts.Checkouts}
 	funcs := template.FuncMap{
-		"markdown": srv.renderHTML,
-		"links":    linkURLs,
-		"timed":    telemetry.Timed,
-		"label":    func(status string) string { return strings.ReplaceAll(status, "_", " ") },
+		"knownModel": llm.KnownModel,
+		"markdown":   srv.renderHTML,
+		"links":      linkURLs,
+		"timed":      telemetry.Timed,
+		"label":      func(status string) string { return strings.ReplaceAll(status, "_", " ") },
 		// dict builds a map for passing several values to a template.
 		"dict": func(kv ...any) map[string]any {
 			m := map[string]any{}

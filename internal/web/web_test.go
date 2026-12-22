@@ -204,3 +204,41 @@ func TestNewProjectWizard(t *testing.T) {
 		t.Errorf("unknown step: %s", res.Status)
 	}
 }
+
+// Agents' models are chosen from a list; a model saved before stays
+// selectable.
+func TestAgentModelList(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, Options{})
+	save := func(model string) string {
+		_, body := e.post(t, "/settings/agents/coder", url.Values{"provider": {"claude-code"}, "model": {model},
+			"max_parallel": {"1"}, "system_prompt": {"p"}})
+		return body
+	}
+	save("claude-haiku-5-5")
+	if a, _ := e.st.Agent(ctx, "coder"); a.Model != "claude-haiku-5-5" {
+		t.Fatalf("model %q", a.Model)
+	}
+	if body := save("gpt-9"); !strings.Contains(body, "choose one of the listed models") {
+		t.Error("an unlisted model was saved")
+	}
+	if err := e.st.UpdateAgent(ctx, "coder", "claude-code", "claude-old-1", "p", 1, e.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.Get(e.ts.URL + "/settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	page := string(b)
+	for _, want := range []string{`<select name="model" required>`, `value="claude-opus-5-5"`, `value="claude-old-1" selected>claude-old-1 (not in the list)`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("settings lack %q", want)
+		}
+	}
+	save("claude-old-1") // kept as it is
+	if a, _ := e.st.Agent(ctx, "coder"); a.Model != "claude-old-1" {
+		t.Errorf("model %q", a.Model)
+	}
+}
