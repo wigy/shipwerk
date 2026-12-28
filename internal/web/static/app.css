@@ -560,8 +560,26 @@ fieldset.plain[disabled] { opacity:.75; }
 .live-note { position:fixed; left:50%; bottom:1rem; transform:translateX(-50%); margin:0; padding:.4rem .9rem; background:var(--surface); border:1px solid currentColor; border-radius:var(--radius-sm); z-index:50; }
 
 /* Cron jobs */
-.cron-line { display:flex; flex-wrap:wrap; gap:.5rem 1rem; align-items:center; }
-.cron-line input[name=tz] { width:11em; }
 .cron-job > details, .cron-job > .list { margin-top:.6rem; }
+.cron-form { display:grid; grid-template-columns:repeat(6, 1fr); gap:.9rem 1rem; max-width:46rem; margin-top:.9rem; }
+.cron-form > * { grid-column:1 / -1; margin:0; min-width:0; }
+.cron-form > .half { grid-column:span 3; }
+.cron-form > .third { grid-column:span 2; }
+.cron-form > .narrow { grid-column:span 1; }
+.cron-form > .rest { grid-column:span 5; }
+.cron-form > label { font-weight:600; font-size:.88rem; }
+.cron-form > label:not(.check) > :is(input, select, textarea) { display:block; width:100%; margin-top:.3rem; font-weight:400; }
+.cron-form > label:not(.check) > :is(input, select) { height:2.5rem; }
+.cron-form > label:not(.check) > .mono { font-family:var(--mono); font-size:.86rem; }
+.cron-form .hint { font-weight:400; font-size:.84rem; color:var(--muted); }
+.cron-form > label:not(.check) > .hint { display:block; }
+.cron-form > p.hint { margin-top:-.5rem; }
+.cron-form fieldset.kind { border:0; padding:0; display:flex; flex-wrap:wrap; gap:.4rem 1.25rem; font-size:.88rem; }
+.cron-form fieldset.kind legend { font-weight:600; margin-bottom:.3rem; padding:0; }
+.cron-form fieldset.kind label, .cron-form > .check { display:flex; flex-wrap:wrap; gap:.25rem .45rem; align-items:center; }
+.cron-form :is(input[type=radio], input[type=checkbox]) { margin:0; }
+.cron-form .actions { display:flex; align-items:center; }
+.cron-form .actions .danger { margin:0 0 0 auto; background:none; border-color:var(--line-2); color:var(--red); box-shadow:none; }
+@media (max-width: 700px) { .cron-form > :is(.half, .third, .narrow, .rest) { grid-column:1 / -1; } }
 .cron-form:has(input[name=kind][value=http]:checked) .for-agent,
 .cron-form:has(input[name=kind][value=agent]:checked) .for-http { display:none; }

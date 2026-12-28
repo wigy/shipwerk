@@ -68,7 +68,7 @@ func (s *Server) renderCron(w http.ResponseWriter, r *http.Request, p store.Proj
 		}
 		row.Running = len(row.Runs) > 0 && row.Runs[0].Status == store.CronRunning
 		if draft != nil && draft.ID == j.ID {
-			row.CronJob, row.Error = *draft, msg
+			row.CronJob, row.Error = *draft, msg // HasToken stays what is stored
 		}
 		if j.Kind == store.CronAudit {
 			audit, at = row, clockOf(row.Schedule)
@@ -126,7 +126,8 @@ func (s *Server) loadCronJob(w http.ResponseWriter, r *http.Request, projectID i
 }
 
 // saveCronJob makes a job or changes one (form: kind (new ones), name,
-// schedule, tz, enabled, method, url, token, no_token, body, task).
+// schedule, tz, enabled, token, no_token, and method, url and body for an
+// API call, or task and report_url for the agent).
 func (s *Server) saveCronJob(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.loadProject(w, r)
 	if !ok || !s.cronEnabled(w) {
@@ -147,11 +148,11 @@ func (s *Server) saveCronJob(w http.ResponseWriter, r *http.Request) {
 	}
 	text := func(k string) string { return strings.ReplaceAll(r.PostFormValue(k), "\r\n", "\n") }
 	j.Name, j.Schedule, j.TZ, j.Enabled = text("name"), text("schedule"), text("tz"), r.PostFormValue("enabled") != ""
-	j.URL, j.Token = text("url"), store.CronToken(r.PostFormValue("token"))
+	j.Token = store.CronToken(r.PostFormValue("token"))
 	if j.Kind == store.CronHTTP {
-		j.Method, j.Body = text("method"), text("body")
+		j.Method, j.URL, j.Body = text("method"), text("url"), text("body")
 	} else {
-		j.Task = text("task")
+		j.Task, j.URL = text("task"), text("report_url")
 	}
 	_, err := s.opts.Cron.Save(r.Context(), j, r.PostFormValue("no_token") == "", s.who(r.Context()).ID)
 	s.afterCron(w, r, p, &j, err)
