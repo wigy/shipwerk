@@ -267,8 +267,8 @@ func TestDeployImageAndScripts(t *testing.T) {
 	}
 	main, post := got[0], got[1]
 	pre := strings.Index(main, "Running the pre-deploy script")
-	for _, want := range []string{"docker build --quiet --build-arg VERSION='v1.2.0' -t myorg/app:v1.2.0 -t myorg/app:latest .",
-		"docker push --quiet myorg/app:v1.2.0", "docker push --quiet myorg/app:latest", "--restart unless-stopped -e APP_VERSION='v1.2.0' myorg/app:v1.2.0",
+	for _, want := range []string{"docker build --build-arg VERSION='v1.2.0' -t myorg/app:v1.2.0 -t myorg/app:latest .",
+		"docker push myorg/app:v1.2.0", "docker push myorg/app:latest", "--restart unless-stopped -e APP_VERSION='v1.2.0' myorg/app:v1.2.0",
 		"export SHIPWERK_IMAGE='myorg/app:v1.2.0'"} {
 		if !strings.Contains(main, want) {
 			t.Errorf("script lacks %q:\n%s", want, main)
@@ -282,7 +282,7 @@ func TestDeployImageAndScripts(t *testing.T) {
 		t.Errorf("post call:\n%s", post)
 	}
 	// A candidate build is pushed under its own tag only.
-	if main := deploy("v1.3.0-rc.1+abc1234")[0]; strings.Contains(main, "push --quiet myorg/app:latest") || !strings.Contains(main, "push --quiet myorg/app:v1.3.0-rc.1-abc1234") {
+	if main := deploy("v1.3.0-rc.1+abc1234")[0]; strings.Contains(main, "push myorg/app:latest") || !strings.Contains(main, "push myorg/app:v1.3.0-rc.1-abc1234") {
 		t.Errorf("a candidate pushed as latest:\n%s", main)
 	}
 

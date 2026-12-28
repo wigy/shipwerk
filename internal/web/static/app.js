@@ -205,6 +205,22 @@
   document.addEventListener("refreshed", () => { bindAutosave(); mark(); });
 })();
 
+// A log that grows shows its end, until someone scrolls up in it.
+(() => {
+  const left = new WeakSet();
+  const follow = () => document.querySelectorAll("pre[data-follow]").forEach((el) => {
+    if (!left.has(el)) el.scrollTop = el.scrollHeight;
+  });
+  document.addEventListener("scroll", (e) => {
+    const el = e.target;
+    if (!(el instanceof Element) || !el.matches("pre[data-follow]")) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 20) left.delete(el);
+    else left.add(el);
+  }, true);
+  document.addEventListener("refreshed", follow);
+  follow();
+})();
+
 // Deployment forms: show the fields of the chosen kind of server, and
 // submit only those (two kinds have a directory field).
 document.querySelectorAll("form.deploy-form").forEach((form) => {

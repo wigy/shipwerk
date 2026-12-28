@@ -476,12 +476,12 @@ func Script(t store.DeployTarget, commit, ver string, extra ...string) string {
 		b.WriteString(hook("pre-deploy", t.PreScript))
 	}
 	fmt.Fprintf(&b, "echo \"Building %s\"\n", image)
-	fmt.Fprintf(&b, "docker build --quiet %s-t %s -t %s:latest .\n", build, image, repo)
+	fmt.Fprintf(&b, "docker build %s-t %s -t %s:latest .\n", build, image, repo)
 	if t.Image != "" {
 		fmt.Fprintf(&b, "echo \"Pushing %s\"\n", image)
-		fmt.Fprintf(&b, "docker push --quiet %s\n", image)
+		fmt.Fprintf(&b, "docker push %s\n", image)
 		if Release(ver) {
-			fmt.Fprintf(&b, "docker push --quiet %s:latest\n", repo)
+			fmt.Fprintf(&b, "docker push %s:latest\n", repo)
 		}
 	}
 	// The running container is kept, stopped, until the new one answers.
@@ -580,23 +580,47 @@ func ImageTag(ver string) string { return strings.ReplaceAll(ver, "+", "-") }
 // quote single-quotes s for the shell.
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// logWriter appends output to the deployment's log, a line at a time.
+// logEvery is how often a deployment's log is saved while output comes.
+const logEvery = time.Second
+
+// logWriter appends output to the deployment's log in whole lines, at most
+// every logEvery: a build writes many small pieces, and each save rewrites
+// the log.
 type logWriter struct {
-	st  *store.Store
-	id  int64
-	mu  sync.Mutex
-	buf []byte
+	st    *store.Store
+	id    int64
+	mu    sync.Mutex
+	buf   []byte
+	saved time.Time   // the latest save
+	timer *time.Timer // a save to come
 }
 
 func (w *logWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.buf = append(w.buf, p...)
-	if i := bytes.LastIndexByte(w.buf, '\n'); i >= 0 {
-		w.st.AppendDeployLog(context.Background(), w.id, string(w.buf[:i+1]))
-		w.buf = w.buf[i+1:]
+	if wait := logEvery - time.Since(w.saved); wait <= 0 {
+		w.save()
+	} else if w.timer == nil {
+		w.timer = time.AfterFunc(wait, func() {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.save()
+		})
 	}
 	return len(p), nil
+}
+
+// save stores the complete lines there are. The caller holds the lock.
+func (w *logWriter) save() {
+	if w.timer != nil {
+		w.timer.Stop()
+		w.timer = nil
+	}
+	if i := bytes.LastIndexByte(w.buf, '\n'); i >= 0 {
+		w.st.AppendDeployLog(context.Background(), w.id, string(w.buf[:i+1]))
+		w.buf, w.saved = w.buf[i+1:], time.Now()
+	}
 }
 
 func (w *logWriter) Printf(format string, args ...any) { fmt.Fprintf(w, format, args...) }
@@ -604,6 +628,7 @@ func (w *logWriter) Printf(format string, args ...any) { fmt.Fprintf(w, format, 
 func (w *logWriter) flush() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.save()
 	if len(w.buf) > 0 {
 		w.st.AppendDeployLog(context.Background(), w.id, string(w.buf)+"\n")
 		w.buf = nil

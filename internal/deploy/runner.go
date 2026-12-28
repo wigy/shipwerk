@@ -77,19 +77,31 @@ func (d *Deployer) runner(t store.DeployTarget) runnerClient {
 	return c
 }
 
+// call makes a request that answers with a deployment.
 func (c runnerClient) call(ctx context.Context, method, path string, in any) (runnerDeployment, error) {
 	var out runnerDeployment
+	b, err := c.send(ctx, method, path, in)
+	if err != nil {
+		return out, err
+	}
+	if err := json.Unmarshal(b, &out); err != nil || out.ID == "" {
+		return out, errors.New("the answer isn't QA Runner's")
+	}
+	return out, nil
+}
+
+func (c runnerClient) send(ctx context.Context, method, path string, in any) ([]byte, error) {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
-			return out, err
+			return nil, err
 		}
 		body = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.api+path, body)
 	if err != nil {
-		return out, err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+string(c.token))
 	if in != nil {
@@ -97,12 +109,12 @@ func (c runnerClient) call(ctx context.Context, method, path string, in any) (ru
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return out, fmt.Errorf("reaching QA Runner: %w", err)
+		return nil, fmt.Errorf("reaching QA Runner: %w", err)
 	}
 	defer res.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return out, fmt.Errorf("reaching QA Runner: %w", err)
+		return nil, fmt.Errorf("reaching QA Runner: %w", err)
 	}
 	if res.StatusCode/100 != 2 {
 		var e struct {
@@ -112,12 +124,26 @@ func (c runnerClient) call(ctx context.Context, method, path string, in any) (ru
 		if json.Unmarshal(b, &e) == nil && e.Error.Message != "" {
 			msg = e.Error.Message
 		}
-		return out, &runnerError{res.StatusCode, msg}
+		return nil, &runnerError{res.StatusCode, msg}
 	}
-	if err := json.Unmarshal(b, &out); err != nil || out.ID == "" {
-		return out, errors.New("the answer isn't QA Runner's")
+	return b, nil
+}
+
+// log returns the part of a deployment's log from offset on, and the offset
+// of the next part.
+func (c runnerClient) log(ctx context.Context, id string, offset int64) (string, int64, error) {
+	b, err := c.send(ctx, http.MethodGet, fmt.Sprintf("/v1/deployments/%s/log?offset=%d", url.PathEscape(id), offset), nil)
+	if err != nil {
+		return "", offset, err
 	}
-	return out, nil
+	var part struct {
+		Log  string
+		Next int64
+	}
+	if err := json.Unmarshal(b, &part); err != nil {
+		return "", offset, err
+	}
+	return part.Log, part.Next, nil
 }
 
 func (c runnerClient) get(ctx context.Context, id string) (runnerDeployment, error) {
@@ -228,12 +254,60 @@ func (d *Deployer) launch(ctx context.Context, id int64, t store.DeployTarget, c
 	return d.follow(ctx, id, c, dep, every, ended, pause, out)
 }
 
+// maxRunnerLog is how much of a QA Runner's log a deployment's log takes.
+const maxRunnerLog = 512 << 10
+
+// runnerLog copies a QA Runner's log of a deployment to ours, as it grows.
+type runnerLog struct {
+	d        *Deployer
+	c        runnerClient
+	id       int64
+	runnerID string
+	out      *logWriter
+	next     int64
+	off      bool // nothing more is copied
+}
+
+// copy adds what is new. A failure is left for the next time: the log never
+// decides about the deployment. A QA Runner of an older version has no log.
+func (l *runnerLog) copy(ctx context.Context) {
+	for !l.off {
+		text, next, err := l.c.log(ctx, l.runnerID, l.next)
+		if err != nil {
+			l.off = hasCode(err, http.StatusNotFound)
+			return
+		}
+		if next <= l.next {
+			return
+		}
+		l.out.flush()
+		if err := l.d.Store.AppendRunnerLog(context.WithoutCancel(ctx), l.id, text, next); err != nil {
+			log.Printf("deployment %d: %v", l.id, err)
+			return
+		}
+		if l.next = next; next >= maxRunnerLog {
+			l.off = true
+			l.out.Printf("… the output is long; the rest isn't shown\n")
+		}
+	}
+}
+
 // follow polls a deployment on a QA Runner until it runs, and returns its
 // address.
 func (d *Deployer) follow(ctx context.Context, id int64, c runnerClient, dep runnerDeployment, every time.Duration,
 	ended func() error, pause func(time.Duration) bool, out *logWriter) (string, error) {
 	status, misses := "", 0
+	next, err := d.Store.RunnerLogOffset(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	output := &runnerLog{d: d, c: c, id: id, runnerID: dep.ID, out: out, next: next, off: next >= maxRunnerLog}
 	for {
+		// What was written before the status changed goes above it, but the
+		// first output belongs to the build.
+		if status != "" && status != "queued" {
+			output.copy(ctx)
+		}
 		if dep.Status != status {
 			status = dep.Status
 			out.Printf("%s\n", strings.ReplaceAll(status, "_", " "))

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,7 @@ type fakeRunner struct {
 	status   map[string]string
 	left     map[string][]string
 	stopped  []string
+	log      string // of every deployment; "" has no such endpoint, as older versions
 }
 
 func newFakeRunner(t *testing.T) *fakeRunner {
@@ -55,6 +57,16 @@ func (f *fakeRunner) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := strings.TrimPrefix(r.URL.Path, "/v1/deployments/")
+	if id, ok := strings.CutSuffix(id, "/log"); ok {
+		if f.log == "" || f.status[id] == "" {
+			refuse(404, "not found")
+			return
+		}
+		from, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		end := min(from+10, len(f.log)) // a little at a time
+		json.NewEncoder(w).Encode(map[string]any{"log": f.log[from:end], "next": end})
+		return
+	}
 	switch r.Method {
 	case http.MethodPost:
 		if f.busy > 0 {
@@ -209,6 +221,60 @@ func TestRunnerStopsWhatNobodyTests(t *testing.T) {
 	e.d.TendOnce(ctx)
 	if d := e.deployment(t, id); d.Ended == "" || f.stops() != "old" {
 		t.Errorf("ended %q, stopped %q", d.Ended, f.stops())
+	}
+}
+
+// What QA Runner logs comes into the deployment's log, once.
+func TestRunnerLog(t *testing.T) {
+	f := newFakeRunner(t)
+	e := setup(t, "exit 1")
+	e.d.HealthEvery = time.Millisecond
+	e.d.Credentials = func(context.Context, string) (string, error) { return "", nil }
+	e.runnerTarget(t, f.URL)
+	f.log = "Fetching app\n#1 [1/2] FROM node\n#2 npm ci\nBuilt in 2m0s\n"
+	for _, last := range []string{"running", "failed"} {
+		f.steps, f.reason = []string{"building", "starting", last}, "it broke"
+		d := e.deploy(t)
+		if strings.Count(d.Log, f.log) != 1 || strings.Index(d.Log, "building\n") > strings.Index(d.Log, f.log) ||
+			strings.Index(d.Log, f.log) > strings.Index(d.Log, "\n"+last+"\n") {
+			t.Errorf("%s:\n%s", last, d.Log)
+		}
+		if n, err := e.st.RunnerLogOffset(context.Background(), d.ID); err != nil || n != int64(len(f.log)) {
+			t.Errorf("offset %d %v", n, err)
+		}
+	}
+}
+
+// A build's many small writes are saved together, and none are lost.
+func TestLogWriter(t *testing.T) {
+	e := setup(t, "exit 1")
+	ctx := context.Background()
+	id, err := e.st.StartDeployment(ctx, store.Deployment{ProjectID: 1, Env: store.EnvQA, Repository: "app", Commit: e.head}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &logWriter{st: e.st, id: id}
+	want := ""
+	before := e.st.Changes()
+	for i := range 200 {
+		s := fmt.Sprintf("line %d\n", i)
+		want += s
+		w.Write([]byte(s[:3]))
+		w.Write([]byte(s[3:]))
+	}
+	if n := e.st.Changes() - before; n > 20 {
+		t.Errorf("%d saves", n)
+	}
+	for i := 0; e.deployment(t, id).Log != want; i++ { // the timer saves the rest
+		if i > 300 {
+			t.Fatalf("got %q", e.deployment(t, id).Log)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	w.Printf("no newline")
+	w.flush()
+	if l := e.deployment(t, id).Log; l != want+"no newline\n" {
+		t.Errorf("after flush: %q", l)
 	}
 }
 

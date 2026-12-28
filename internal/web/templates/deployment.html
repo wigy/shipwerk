@@ -16,5 +16,5 @@
   {{if .Deployment.WorkRunID}}<tr><th>For</th><td>a work item's QA stage</td></tr>{{end}}
 </table>
 <h2>Log</h2>
-<pre class="log">{{if .Deployment.Log}}{{.Deployment.Log}}{{else}}No output yet.{{end}}</pre>
+<pre class="log" data-follow>{{if .Deployment.Log}}{{.Deployment.Log}}{{else}}No output yet.{{end}}</pre>
 {{end}}

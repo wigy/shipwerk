@@ -323,6 +323,20 @@ func (s *Store) AppendDeployLog(ctx context.Context, id int64, text string) erro
 	return err
 }
 
+// AppendRunnerLog adds a part of a QA Runner's log to the deployment's and
+// keeps the offset the next part starts from.
+func (s *Store) AppendRunnerLog(ctx context.Context, id int64, text string, next int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE deployments SET log = log || ?, runner_log_offset = ? WHERE id = ?`, text, next, id)
+	return err
+}
+
+// RunnerLogOffset returns where the QA Runner's log goes on from.
+func (s *Store) RunnerLogOffset(ctx context.Context, id int64) (int64, error) {
+	var n int64
+	err := s.db.QueryRowContext(ctx, `SELECT runner_log_offset FROM deployments WHERE id = ?`, id).Scan(&n)
+	return n, notFound(err)
+}
+
 // FinishDeployment ends a running deployment as done, or failed with errMsg.
 func (s *Store) FinishDeployment(ctx context.Context, id int64, errMsg string) error {
 	status := DeployDone
