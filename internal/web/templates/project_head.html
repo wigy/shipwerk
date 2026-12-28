@@ -9,9 +9,8 @@
     <a class="button secondary" href="/projects/{{$id}}/setup">Setup wizard</a>
     <a class="button secondary" href="/projects/{{$id}}/work/new">New feature</a>
     <a class="button secondary" href="/projects/{{$id}}/work/new?type=bug">Report a bug</a>
-    {{if not .Project.Stopped}}<form method="post" action="/projects/{{$id}}/planning/runs"
-          title="The {{.Agent.Name}} agent turns the vision into modules and asks questions where it needs more information">
-      <button type="submit">Launch planning</button>
+    {{if not .Project.Stopped}}<form method="post" action="/projects/{{$id}}/planning/runs">
+      {{template "plan-button" .Plan}}
     </form>
     <form method="post" action="/projects/{{$id}}/stop"
           title="Nothing new starts in this project until you start it again. Jobs and agent runs already going are finished.">

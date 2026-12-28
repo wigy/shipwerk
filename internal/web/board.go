@@ -110,7 +110,12 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.render(w, "board", map[string]any{"Project": p, "Agent": agent, "Lanes": lanes, "Needy": needy, "Moving": moving,
+	plan, err := s.planButton(ctx, p, agent, len(mods) > 0, runs)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "board", map[string]any{"Project": p, "Agent": agent, "Plan": plan, "Lanes": lanes, "Needy": needy, "Moving": moving,
 		"Modules": mods, "Complete": complete, "Summary": store.ProjectOverview{RunningRuns: len(runs)}})
 }
 

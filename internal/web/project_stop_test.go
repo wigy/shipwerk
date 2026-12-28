@@ -19,7 +19,7 @@ func TestStopProject(t *testing.T) {
 		t.Fatalf("stop: %d", res.StatusCode)
 	}
 	p := get(t, home)
-	if strings.Contains(p, ">STOP<") || strings.Contains(p, "Launch planning") || !strings.Contains(p, "<strong>Stopped.</strong>") ||
+	if strings.Contains(p, ">STOP<") || strings.Contains(p, `action="/projects/1/planning/runs"`) || !strings.Contains(p, "<strong>Stopped.</strong>") ||
 		!strings.Contains(p, "wigy stopped this project") || !strings.Contains(p, `action="/projects/1/start"`) {
 		t.Errorf("stopped page:\n%s", p)
 	}
@@ -35,7 +35,7 @@ func TestStopProject(t *testing.T) {
 	if res, _ := e.post(t, "/projects/1/start", nil); res.StatusCode != 303 {
 		t.Fatalf("start: %d", res.StatusCode)
 	}
-	if p := get(t, home); !strings.Contains(p, ">STOP<") || !strings.Contains(p, "Launch planning") {
+	if p := get(t, home); !strings.Contains(p, ">STOP<") || !strings.Contains(p, `action="/projects/1/planning/runs"`) {
 		t.Error("not started again")
 	}
 	if pr, _ := e.st.Project(t.Context(), 1); pr != (store.Project{ID: 1, Name: pr.Name, Description: pr.Description}) {

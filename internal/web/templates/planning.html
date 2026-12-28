@@ -7,9 +7,7 @@
       <span class="muted">{{len .Modules}} modules · agent: {{.Agent.Name}} ({{.Agent.Model}})</span>
       <a class="button secondary" href="/projects/{{.Project.ID}}/planning/questions">Questions{{if .Open}} <span class="count-badge">{{.Open}}</span>{{else if .Asked}} <span class="count-badge quiet">{{.Asked}}</span>{{end}}</a>
       <form method="post" action="/projects/{{.Project.ID}}/planning/runs">
-        <button type="submit" {{if .Running}}disabled{{end}}>
-          {{if .Running}}Agent is working…{{else if .Modules}}Continue planning{{else}}Launch planning{{end}}
-        </button>
+        {{template "plan-button" .Plan}}
       </form>
       {{if and .Modules (not .Running)}}
       <form method="post" action="/projects/{{.Project.ID}}/planning/specs">

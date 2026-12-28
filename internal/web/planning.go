@@ -126,6 +126,11 @@ func (s *Server) renderPlanning(w http.ResponseWriter, r *http.Request, p store.
 		}
 	}
 	queued := len(s.specQueue.Queued(p.ID))
+	plan, err := s.planButton(ctx, p, agent, len(mods) > 0, active)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	open, _ := splitQuestions(qs)
 	s.render(w, "planning", map[string]any{
 		"Project":  p,
@@ -136,6 +141,7 @@ func (s *Server) renderPlanning(w http.ResponseWriter, r *http.Request, p store.
 		"Asked":    len(qs),
 		"Runs":     runs,
 		"Running":  planning,
+		"Plan":     plan,
 		"Needing":  needing,
 		"Queued":   queued,
 		"Active":   len(active) > 0 || queued > 0 || s.isPublishing(p.ID),

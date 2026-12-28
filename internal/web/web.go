@@ -150,7 +150,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 	}
 	for _, page := range []string{"projects", "board", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job", "login", "setup", "telemetry", "telemetry_name"} {
 		t, err := template.New("layout.html").Funcs(funcs).
-			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/deploy_form.html", "templates/checkout_status.html", "templates/project_head.html", "templates/make_specs.html", "templates/"+page+".html")
+			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/deploy_form.html", "templates/checkout_status.html", "templates/project_head.html", "templates/make_specs.html", "templates/plan_button.html", "templates/"+page+".html")
 		if err != nil {
 			return nil, err
 		}
@@ -387,7 +387,17 @@ func (s *Server) project(w http.ResponseWriter, r *http.Request) {
 	for _, n := range sum.Modules {
 		total += n
 	}
-	s.render(w, "project", map[string]any{"Project": p, "Rows": rows, "Agent": agent, "Lists": lists,
+	active, err := s.store.ActiveRuns(r.Context(), p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	plan, err := s.planButton(r.Context(), p, agent, total > 0, active)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "project", map[string]any{"Project": p, "Rows": rows, "Agent": agent, "Plan": plan, "Lists": lists,
 		"Repos": repos, "Summary": sum, "Modules": total, "Complete": sum.Modules["complete"],
 		"ModuleStatuses": store.ModuleStatuses})
 }

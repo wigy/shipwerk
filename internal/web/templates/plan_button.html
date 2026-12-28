@@ -1,0 +1,2 @@
+{{/* The button that starts the planner; dot is a planButton (plan_button.go). */}}
+{{define "plan-button"}}<button type="submit"{{with .Class}} class="{{.}}"{{end}}{{if .Disabled}} disabled{{end}} title="{{.Title}}">{{.Label}}</button>{{end}}
