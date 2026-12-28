@@ -80,8 +80,8 @@ func (s *Server) implementModule(w http.ResponseWriter, r *http.Request) {
 }
 
 // specsPage lists the specs waiting for approval, then every module of the
-// plan with its spec counts by status and open questions, then modules that
-// re-planning removed but that still have specs or questions.
+// plan with its spec counts by status and open questions, then work items with
+// specs of their own or open questions, then modules that re-planning removed but that still have specs or questions.
 func (s *Server) specsPage(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.loadProject(w, r)
 	if !ok {
@@ -108,7 +108,8 @@ func (s *Server) specsPage(w http.ResponseWriter, r *http.Request) {
 		Link       string // set for a work item's own specs
 		Counts     map[string]int
 		Total      int
-		Open       int // unanswered spec questions
+		Open       int  // unanswered spec questions
+		InModule   bool // a work item whose specs are counted under its module
 	}
 	rows := map[string]*moduleRow{}
 	var inPlan, removed, items []*moduleRow
@@ -143,6 +144,25 @@ func (s *Server) specsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, q := range sources {
 		get(q.Key, q.Title).Open = q.Open
+	}
+	asked, err := s.store.OpenWorkItemQuestions(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	for _, q := range asked {
+		id, err := strconv.ParseInt(q.SourceRef, 10, 64)
+		if err != nil {
+			continue
+		}
+		link := workItemURL(p.ID, id)
+		i := slices.IndexFunc(items, func(row *moduleRow) bool { return row.Link == link })
+		if i < 0 {
+			i = len(items)
+			items = append(items, &moduleRow{Title: q.SourceTitle, Link: link, Counts: map[string]int{},
+				InModule: slices.ContainsFunc(specs, func(sp store.Spec) bool { return sp.WorkItemID == id })})
+		}
+		items[i].Open++
 	}
 	s.render(w, "specs", map[string]any{"Project": p, "Waiting": waiting, "Modules": inPlan,
 		"Removed": removed, "Items": items, "Statuses": store.SpecLabels, "Total": len(specs)})

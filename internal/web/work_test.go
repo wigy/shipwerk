@@ -165,3 +165,59 @@ func TestWorkItemEscaping(t *testing.T) {
 		t.Error("Markdown not rendered")
 	}
 }
+
+// A question about a work item is found from the board's link to the specs
+// page, and stops counting once the item is finished.
+func TestWorkItemQuestionsOnSpecsPage(t *testing.T) {
+	e := workEnv(t)
+	ctx := context.Background()
+	id, err := e.srv.opts.Work.Create(ctx, store.WorkItem{ProjectID: 1, Type: store.WorkFeature, Title: "Export"}, true, e.actor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := e.st.Agent(ctx, "module_to_specs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := e.st.StartRun(ctx, 1, writer, 0, e.actor.ID, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.ApplyWorkItemSpecs(ctx, e.item(t, id), run, writer.ActorID, nil,
+		[]store.Question{{Question: "Which format?"}}, "", "", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	open := func() (project, overview int) {
+		t.Helper()
+		c, err := e.st.ProjectCounts(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o, err := e.st.Overview(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.OpenQuestions, o.Projects[0].OpenQuestions
+	}
+	if p, o := open(); p != 1 || o != 1 {
+		t.Fatalf("open questions: %d, overview %d", p, o)
+	}
+	if board := get(t, e.ts.URL+"/projects/1"); !strings.Contains(board, `<a href="/projects/1/specs">1 question to answer</a>`) {
+		t.Error("the board doesn't link to the question")
+	}
+	if page := get(t, e.ts.URL+"/projects/1/specs"); !strings.Contains(page, `<a href="/projects/1/work/1"><strong>Export</strong></a>`) ||
+		!strings.Contains(page, "1 open") {
+		t.Error("the specs page doesn't show the item's question")
+	}
+
+	e.act(t, id, workflow.EvCancel, "")
+	if w := e.item(t, id); w.State != store.WorkCancelled {
+		t.Fatalf("cancel: %s", w.State)
+	}
+	if p, o := open(); p != 0 || o != 0 {
+		t.Errorf("after cancel: %d, overview %d", p, o)
+	}
+	if page := get(t, e.ts.URL+"/projects/1/specs"); strings.Contains(page, "1 open") {
+		t.Error("a cancelled item's question still shows")
+	}
+}

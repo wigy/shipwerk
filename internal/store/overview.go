@@ -90,7 +90,7 @@ func (s *Store) Overview(ctx context.Context) (Overview, error) {
 			func(p *ProjectOverview, k string, n int) { p.Milestones[k] = n }},
 		{`SELECT project_id, status, COUNT(*) FROM modules GROUP BY project_id, status`,
 			func(p *ProjectOverview, k string, n int) { p.Modules[k] = n }},
-		{`SELECT project_id, NULL, COUNT(*) FROM questions WHERE TRIM(answer) = '' GROUP BY project_id`,
+		{`SELECT project_id, NULL, COUNT(*) FROM questions q WHERE ` + openQuestion + ` GROUP BY project_id`,
 			func(p *ProjectOverview, _ string, n int) { p.OpenQuestions = n }},
 		{`SELECT project_id, NULL, COUNT(*) FROM agent_runs WHERE status = 'running' GROUP BY project_id`,
 			func(p *ProjectOverview, _ string, n int) { p.RunningRuns = n }},
@@ -135,7 +135,7 @@ type ProjectCounts struct {
 	OpenWork      int // work items neither done nor cancelled
 	WorkAttention int // work items waiting for approval or failed
 	WorkApprovals int // work items waiting for approval
-	OpenQuestions int // unanswered questions of any topic
+	OpenQuestions int // open questions of any topic, but finished work items'
 	PlanQuestions int // unanswered planning questions
 	ToRelease     int // work items waiting in the release stage, and specs merged without one
 	Testing       int // active jobs in the qa stage
@@ -151,7 +151,7 @@ func (s *Store) ProjectCounts(ctx context.Context, projectID int64) (ProjectCoun
 		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND state NOT IN ('done', 'cancelled')),
 		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND state IN ('waiting_approval', 'failed')),
 		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND state = 'waiting_approval'),
-		(SELECT COUNT(*) FROM questions WHERE project_id = ?1 AND TRIM(answer) = ''),
+		(SELECT COUNT(*) FROM questions q WHERE q.project_id = ?1 AND `+openQuestion+`),
 		(SELECT COUNT(*) FROM questions WHERE project_id = ?1 AND TRIM(answer) = '' AND topic = ?2),
 		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND stage = 'release' AND state = 'running') +
 			(SELECT COUNT(*) FROM jobs j JOIN specs s ON s.id = j.spec_id WHERE j.project_id = ?1 AND `+unreleasedJobs+`

@@ -84,6 +84,18 @@ func (s *Store) Questions(ctx context.Context, projectID int64, topic string) ([
 	return s.queryQuestions(ctx, `WHERE q.project_id = ? AND q.topic = ?`, projectID, topic)
 }
 
+// openQuestion is the condition on questions q for one that still waits for
+// an answer: a done or cancelled work item's no longer does.
+const openQuestion = `TRIM(q.answer) = '' AND NOT (COALESCE(q.source_kind, '') = 'work_item' AND EXISTS (
+	SELECT 1 FROM work_items wi WHERE wi.project_id = q.project_id AND wi.id = CAST(q.source_ref AS INTEGER)
+		AND wi.state IN ('done', 'cancelled')))`
+
+// OpenWorkItemQuestions returns a project's open questions about work items,
+// oldest first.
+func (s *Store) OpenWorkItemQuestions(ctx context.Context, projectID int64) ([]Question, error) {
+	return s.queryQuestions(ctx, `WHERE q.project_id = ? AND q.source_kind = ? AND `+openQuestion, projectID, SourceWorkItem)
+}
+
 // SourceQuestions returns the questions on one topic about one source, oldest
 // first.
 func (s *Store) SourceQuestions(ctx context.Context, projectID int64, topic, kind, ref string) ([]Question, error) {
