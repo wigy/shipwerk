@@ -13,9 +13,9 @@
       </form>
       {{if and .Modules (not .Running)}}
       <form method="post" action="/projects/{{.Project.ID}}/planning/specs">
-        <button type="submit" class="secondary" {{if or .Queued (not .Needing)}}disabled{{end}}
-                title="The spec writer makes specs for every module that isn't complete and has none yet, one module after another">
-          {{if .Queued}}Making specs: {{.Queued}} queued{{else}}Make Specs for All{{if .Needing}} ({{.Needing}}){{end}}{{end}}
+        <button type="submit" class="secondary{{if not (or .Queued .Needing)}} unavailable{{end}}" {{if or .Queued (not .Needing)}}disabled{{end}}
+                title="{{if or .Queued .Needing}}The spec writer makes specs for every module that isn't complete and has none yet, one module after another{{else}}Every module is complete, has specs already or is having them written{{end}}">
+          {{if .Queued}}Making specs: {{.Queued}} queued{{else if .Needing}}Make Specs for All ({{.Needing}}){{else}}No modules need specs{{end}}
         </button>
       </form>
       {{end}}

@@ -127,6 +127,9 @@ button:disabled { background:#98a2b3; cursor:progress; box-shadow:none; }
 button.busy, button.busy:hover { opacity:.55; cursor:progress; box-shadow:none; }
 button.secondary, a.button.secondary { background:var(--surface); color:var(--fg-2); border-color:var(--line-2); }
 button.secondary:hover, a.button.secondary:hover { background:var(--gray-bg); }
+button.secondary:disabled { background:var(--gray-bg); color:var(--muted); }
+/* Disabled because there is nothing to do, not because work is under way. */
+button.unavailable:disabled { cursor:not-allowed; }
 button.approve, .decision .approve { background:#079455; }
 button.approve:hover { background:var(--green); }
 button.reject, .decision .reject { background:#d92d20; }

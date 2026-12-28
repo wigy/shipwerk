@@ -60,3 +60,17 @@ func TestMakeAllSpecs(t *testing.T) {
 		t.Errorf("spec runs for %v, want a and d", got)
 	}
 }
+
+// With nothing to make specs for, the button says so and doesn't look busy.
+func TestMakeAllSpecsNothingToDo(t *testing.T) {
+	e := newEnv(t, Options{})
+	e.plan(t, "a")
+	mods, _ := e.st.Modules(t.Context(), 1)
+	if err := e.st.SetModuleStatus(t.Context(), 1, mods[0].ID, "complete", e.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	p := get(t, e.ts.URL+"/projects/1/planning")
+	if !strings.Contains(p, "No modules need specs") || !strings.Contains(p, `class="secondary unavailable" disabled`) || strings.Contains(p, "Make Specs for All") {
+		t.Error("planning page: want a disabled button that says no modules need specs")
+	}
+}
