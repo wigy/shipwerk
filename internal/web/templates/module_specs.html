@@ -3,7 +3,7 @@
 <nav class="crumbs"><a href="/projects/{{.Project.ID}}/specs">Specs</a> / {{.Title}}</nav>
 <div class="items">
   <h1>{{.Title}}</h1>
-  <p class="muted">{{if .InPlan}}Specs and questions for this <a href="/projects/{{.Project.ID}}/planning#m-{{.Key}}">module</a>.{{else}}This module is no longer in the plan.{{end}}</p>
+  <p class="muted">{{if .InPlan}}Specs and questions for this <a href="/projects/{{.Project.ID}}/planning#m-{{.Key}}">module</a>.{{else if .Cron}}Specs and questions from the service agent, written in one of this project's <a href="/projects/{{.Project.ID}}/cron">cron jobs</a>.{{else}}This module is no longer in the plan.{{end}}</p>
 
   {{if and .InPlan .Complete}}
   <p class="complete-note"><span class="pill pill-complete">complete</span> This module is complete, so no more specs are written for it. Set its status on the <a href="/projects/{{.Project.ID}}/planning#m-{{.Key}}">planning</a> page to change that.</p>

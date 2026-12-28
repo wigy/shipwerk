@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -252,7 +253,7 @@ func (r *Releaser) Plan(ctx context.Context, projectID int64) (Plan, error) {
 		}
 		if in {
 			p.Specs = append(p.Specs, sp)
-			feature = true // a module's spec adds to the product
+			feature = feature || !sp.Upkeep // a module's spec adds to the product
 		} else {
 			p.LaterSpecs = append(p.LaterSpecs, sp)
 		}
@@ -597,7 +598,7 @@ func (r *Releaser) BuildVersion(ctx context.Context, projectID int64, commit str
 		if err != nil {
 			return "", err
 		}
-		feature = feature || len(specs) > 0
+		feature = feature || slices.ContainsFunc(specs, func(sp store.ReleaseSpec) bool { return !sp.Upkeep })
 	}
 	next, _ := Next(base, len(done), feature, done)
 	n := 0

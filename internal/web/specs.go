@@ -112,7 +112,7 @@ func (s *Server) specsPage(w http.ResponseWriter, r *http.Request) {
 		InModule   bool // a work item whose specs are counted under its module
 	}
 	rows := map[string]*moduleRow{}
-	var inPlan, removed, items []*moduleRow
+	var inPlan, removed, items, scheduled []*moduleRow
 	for _, m := range mods {
 		row := &moduleRow{Key: m.Key, Title: m.Title, Counts: map[string]int{}}
 		rows[m.Key] = row
@@ -124,7 +124,11 @@ func (s *Server) specsPage(w http.ResponseWriter, r *http.Request) {
 		}
 		row := &moduleRow{Key: key, Title: title, Counts: map[string]int{}}
 		rows[key] = row
-		removed = append(removed, row)
+		if store.IsCronKey(key) {
+			scheduled = append(scheduled, row)
+		} else {
+			removed = append(removed, row)
+		}
 		return row
 	}
 	var waiting []store.Spec
@@ -165,7 +169,7 @@ func (s *Server) specsPage(w http.ResponseWriter, r *http.Request) {
 		items[i].Open++
 	}
 	s.render(w, "specs", map[string]any{"Project": p, "Waiting": waiting, "Modules": inPlan,
-		"Removed": removed, "Items": items, "Statuses": store.SpecLabels, "Total": len(specs)})
+		"Removed": removed, "Items": items, "Scheduled": scheduled, "Statuses": store.SpecLabels, "Total": len(specs)})
 }
 
 // questionSource is a module the spec writer has asked about.
@@ -255,7 +259,7 @@ func (s *Server) moduleSpecsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	open, answered := splitQuestions(qs)
-	data := map[string]any{"Project": p, "InLine": line, "Key": key, "Title": title, "InPlan": inPlan,
+	data := map[string]any{"Project": p, "InLine": line, "Key": key, "Title": title, "InPlan": inPlan, "Cron": store.IsCronKey(key),
 		"Specs": specs, "Open": open, "Answered": answered}
 	if inPlan {
 		var moduleID int64

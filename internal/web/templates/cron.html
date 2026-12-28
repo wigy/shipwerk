@@ -1,0 +1,86 @@
+{{define "title"}}Cron Jobs · {{.Project.Name}} · Shipwerk{{end}}
+{{define "content"}}{{$id := .Project.ID}}
+<div class="page-head">
+  <h1>Cron Jobs</h1>
+  <p class="lead">What Shipwerk does for this project on a schedule: it calls the app's API, or gives the service agent a task. The agent reads the code; what it finds becomes specs, which wait for approval and are built like any others.</p>
+</div>
+{{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}
+{{if not .Enabled}}<p class="muted">Cron jobs are not available in this server.</p>{{else}}
+{{if .Agent.Stopped}}<p class="warn">The {{.Agent.Name}} is stopped, so audits and agent tasks fail. Start it on the <a href="/overview">overview</a>.</p>{{end}}
+{{if .Project.Stopped}}<p class="warn">The project is stopped: audits and agent tasks don't start on their own. API calls go on.</p>{{end}}
+
+<section class="card cron-job" id="audit">
+  {{with .Audit}}
+  <div class="bar"><h2>Automatic audit</h2>
+    <span class="pill{{if .Enabled}} pill-release-done{{end}}">{{if .Enabled}}on{{else}}off{{end}}</span>
+    {{if .ID}}{{template "cron-run" (dict "Job" . "ID" $id "Label" "Audit now")}}{{end}}</div>
+  <p class="small muted">Once a day the service agent audits the code for security, vulnerable dependencies, wrong results and leaks, in the way of its programming language, and writes a spec for each problem worth fixing, at most 5 a day. A day with no new code and no new advisory is skipped.</p>
+  <form method="post" action="/projects/{{$id}}/cron/audit" class="cron-line">
+    <label class="inline"><input type="checkbox" name="enabled" value="1"{{if .Enabled}} checked{{end}}> <strong>Audit every day</strong></label>
+    <label class="inline">at <input type="time" name="at" value="{{$.AuditAt}}" required></label>
+    <label class="inline">time zone <input name="tz" value="{{.TZ}}" placeholder="the server's" spellcheck="false"></label>
+    <label class="inline">language <select name="language"><option value="">found from the code</option>{{$l := .Language}}{{range $.Languages}}<option value="{{.Key}}"{{if eq .Key $l}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+    <button type="submit" class="small">Save</button>
+  </form>
+  {{if .ID}}<p class="small">{{with .Next}}Next: {{.}}. {{end}}<a href="/projects/{{$id}}/specs/modules/{{.SpecKey}}">Specs it wrote</a></p>{{end}}
+  {{template "cron-runs" .}}
+  {{end}}
+</section>
+
+{{range .Jobs}}
+<section class="card cron-job" id="job-{{.ID}}">
+  <div class="bar"><h2>{{.Name}}</h2>
+    <span class="pill">{{if eq .Kind "http"}}API call{{else}}agent task{{end}}</span>
+    {{if not .Enabled}}<span class="pill">off</span>{{end}}
+    {{template "cron-run" (dict "Job" . "ID" $id "Label" "Run now")}}</div>
+  <p class="small">{{if eq .Kind "http"}}<code>{{.Method}} {{.URL}}</code>{{else}}<a href="/projects/{{$id}}/specs/modules/{{.SpecKey}}">Specs it wrote</a>{{if .URL}} · report sent to <code>{{.URL}}</code>{{end}}{{end}}
+    · <code>{{.Schedule}}</code>{{with .Next}} · next: {{.}}{{end}}</p>
+  {{template "cron-runs" .}}
+  <details{{if .Error}} open{{end}}><summary>Change</summary>
+    {{template "cron-form" (dict "Job" . "ID" $id "Methods" $.Methods "New" false)}}
+    <form method="post" action="/projects/{{$id}}/cron/{{.ID}}/delete" data-confirm="Delete “{{.Name}}” and its history?"><button type="submit" class="secondary small">Delete</button></form>
+  </details>
+</section>
+{{else}}<p class="muted">No other cron jobs yet.</p>{{end}}
+
+<details class="card cron-job" id="new"{{if .New.Error}} open{{end}}><summary><strong>New cron job</strong></summary>
+  {{template "cron-form" (dict "Job" .New "ID" $id "Methods" .Methods "New" true)}}
+</details>
+<p class="muted small">The model, prompt and limits of the {{.Agent.Name}} ({{.Agent.Model}}) are in the <a href="/settings">settings</a>, for all projects.</p>
+{{end}}
+{{end}}
+
+{{define "cron-run"}}<form method="post" action="/projects/{{.ID}}/cron/{{.Job.ID}}/run" class="inline"><button type="submit" class="secondary small"{{if .Job.Running}} disabled{{end}}>{{if .Job.Running}}Running…{{else}}{{.Label}}{{end}}</button></form>{{end}}
+
+{{define "cron-runs"}}{{if .Runs}}
+<ul class="list compact">
+  {{range $i, $r := .Runs}}{{if lt $i 5}}<li><span class="pill pill-release-{{if eq .Status "running"}}deploying{{else}}{{.Status}}{{end}}">{{.Status}}</span>
+    <span class="small">{{.Message}}</span> <span class="muted small">{{.StartedAt}} · {{.StartedBy}}</span>
+    {{if .Detail}}<details class="small"><summary>{{if .AgentRunID}}Report{{else}}The app's reply{{end}}</summary>{{if .AgentRunID}}{{markdown .Detail}}{{else}}<pre class="log small">{{.Detail}}</pre>{{end}}</details>{{end}}</li>{{end}}{{end}}
+</ul>{{end}}{{end}}
+
+{{define "cron-form"}}{{$j := .Job}}
+<form method="post" action="/projects/{{.ID}}/cron{{if not .New}}/{{$j.ID}}{{end}}" class="stack cron-form">
+  {{if $j.Error}}<p class="err" role="alert">{{$j.Error}}</p>{{end}}
+  {{if .New}}<fieldset class="inline"><legend>What it does</legend>
+    <label><input type="radio" name="kind" value="http"{{if ne $j.Kind "agent"}} checked{{end}}> Calls the app's API</label>
+    <label><input type="radio" name="kind" value="agent"{{if eq $j.Kind "agent"}} checked{{end}}> Gives the service agent a task</label>
+  </fieldset>{{end}}
+  <label>Name <input name="name" value="{{$j.Name}}" required maxlength="100"></label>
+  <label>Schedule <span class="muted small">(minute, hour, day of month, month, day of week: <code>0 4 * * *</code> every day at 04:00, <code>*/15 * * * *</code> every 15 minutes, <code>30 8 * * 1</code> Mondays at 08:30)</span>
+    <input name="schedule" value="{{$j.Schedule}}" required spellcheck="false"></label>
+  <label>Time zone <input name="tz" value="{{$j.TZ}}" placeholder="the server's" spellcheck="false"></label>
+  {{if or .New (eq $j.Kind "agent")}}<label class="for-agent">Task <span class="muted small">(Markdown: what the agent should look at, when something should become a spec, and what its report should say)</span>
+    <textarea name="task" rows="6">{{$j.Task}}</textarea></label>{{end}}
+  {{if or .New (eq $j.Kind "http")}}<label class="for-http">Method <select name="method">{{range .Methods}}<option{{if eq . $j.Method}} selected{{end}}>{{.}}</option>{{end}}</select></label>{{end}}
+  <label>URL {{if or .New (eq $j.Kind "agent")}}<span class="muted small for-agent">(optional for an agent task: where its report is posted, as JSON)</span>{{end}}
+    <input name="url" type="url" value="{{$j.URL}}" placeholder="https://app.example.com/api/…" spellcheck="false"></label>
+  <label>Token <span class="muted small">(sent as <code>Authorization: Bearer …</code>{{if $j.HasToken}}; one is stored, empty keeps it{{end}})</span>
+    <input name="token" type="password" autocomplete="new-password"></label>
+  {{if $j.HasToken}}<label class="inline"><input type="checkbox" name="no_token" value="1"> Remove the stored token</label>{{end}}
+  {{if or .New (eq $j.Kind "http")}}<label class="for-http">Body <span class="muted small">(JSON, optional)</span>
+    <textarea name="body" rows="3" spellcheck="false">{{$j.Body}}</textarea></label>{{end}}
+  <label class="inline"><input type="checkbox" name="enabled" value="1"{{if $j.Enabled}} checked{{end}}> Runs on its schedule</label>
+  <div><button type="submit">{{if .New}}Create{{else}}Save{{end}}</button></div>
+</form>
+{{end}}

@@ -21,10 +21,11 @@ const nextSpecs = `WHERE s.status = 'approved' AND s.implemented_at IS NULL
 // NextSpecs returns, for every module of every project that nothing holds,
 // the approved spec to implement next. Specs of work items are left out
 // (their coding stage starts them), and so are those of modules that are
-// complete or no longer in the plan.
+// complete or no longer in the plan. A cron job's specs stand like a
+// module's.
 func (s *Store) NextSpecs(ctx context.Context) ([]Spec, error) {
 	sps, err := s.querySpecs(ctx, nextSpecs+` AND s.work_item_id IS NULL
-		AND EXISTS (SELECT 1 FROM modules nm WHERE nm.id = s.module_id AND nm.status != 'complete')
+		AND (s.module_key LIKE 'cron:%' OR EXISTS (SELECT 1 FROM modules nm WHERE nm.id = s.module_id AND nm.status != 'complete'))
 		ORDER BY s.project_id, s.module_key, s.run_id, s.position, s.id`)
 	if err != nil {
 		return nil, err

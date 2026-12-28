@@ -140,6 +140,7 @@ type ProjectCounts struct {
 	ToRelease     int // work items waiting in the release stage, and specs merged without one
 	Testing       int // active jobs in the qa stage
 	ToTest        int // of those, the ones waiting for a person
+	CronFailed    int // enabled cron jobs whose latest run failed
 }
 
 // ProjectCounts counts one project's open items in a single query.
@@ -158,8 +159,10 @@ func (s *Store) ProjectCounts(ctx context.Context, projectID int64) (ProjectCoun
 				AND j.repository_id = COALESCE((SELECT repository_id FROM deploy_targets WHERE project_id = ?1 AND env = 'production'),
 					(SELECT id FROM repositories WHERE project_id = ?1 ORDER BY position, id LIMIT 1))),
 		(SELECT COUNT(*) FROM jobs WHERE project_id = ?1 AND stage = 'qa' AND status IN ('queued', 'running', 'waiting')),
-		(SELECT COUNT(*) FROM jobs WHERE project_id = ?1 AND stage = 'qa' AND status = 'waiting')`, projectID, TopicPlanning).
+		(SELECT COUNT(*) FROM jobs WHERE project_id = ?1 AND stage = 'qa' AND status = 'waiting'),
+		(SELECT COUNT(*) FROM cron_jobs c WHERE c.project_id = ?1 AND c.enabled AND
+			(SELECT status FROM cron_runs WHERE job_id = c.id AND status != 'running' ORDER BY id DESC LIMIT 1) = 'failed')`, projectID, TopicPlanning).
 		Scan(&c.WaitingSpecs, &c.ActiveJobs, &c.OpenWork, &c.WorkAttention, &c.WorkApprovals, &c.OpenQuestions, &c.PlanQuestions, &c.ToRelease,
-			&c.Testing, &c.ToTest)
+			&c.Testing, &c.ToTest, &c.CronFailed)
 	return c, err
 }

@@ -42,6 +42,18 @@
   </table>
 </section>
 {{end}}
+{{if .Scheduled}}
+<section class="items">
+  <h2>Cron jobs</h2>
+  <p class="muted small">Written by the service agent in this project's <a href="/projects/{{.Project.ID}}/cron">cron jobs</a>, such as the audit.</p>
+  <table class="counts">
+    <thead><tr><th>Job</th>{{range $.Statuses}}<th>{{label .}}</th>{{end}}<th>Questions</th></tr></thead>
+    <tbody>
+    {{range .Scheduled}}{{template "spec-row" (dict "Row" . "Statuses" $.Statuses "Project" $.Project)}}{{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}
 {{if .Removed}}
 <section class="items">
   <h2>Removed from the plan</h2>

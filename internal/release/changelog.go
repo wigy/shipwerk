@@ -30,6 +30,10 @@ func Notes(v Version, date time.Time, items []Item, specs []store.ReleaseSpec, o
 		if sp.Module != "" {
 			line = "**" + sp.Module + "**: " + sp.Title
 		}
+		if sp.Upkeep {
+			fixes = append(fixes, line)
+			continue
+		}
 		features = append(features, line)
 	}
 	for _, it := range items {

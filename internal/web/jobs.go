@@ -88,7 +88,7 @@ func (s *Server) inLine(ctx context.Context, projectID int64, specs []store.Spec
 	}
 	out := map[int64]string{}
 	for _, sp := range specs {
-		if sp.Status != store.SpecApproved || sp.Implemented() || sp.WorkItemID != 0 || !open[sp.ModuleID] {
+		if sp.Status != store.SpecApproved || sp.Implemented() || sp.WorkItemID != 0 || !open[sp.ModuleID] && !store.IsCronKey(sp.ModuleKey) {
 			continue
 		}
 		if jobs, err := s.store.SpecJobs(ctx, projectID, sp.ID); err != nil {

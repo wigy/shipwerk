@@ -22,6 +22,7 @@ import (
 	"github.com/yuin/goldmark/extension"
 
 	"github.com/wigy/shipwerk/internal/checkout"
+	"github.com/wigy/shipwerk/internal/cron"
 	"github.com/wigy/shipwerk/internal/deploy"
 	"github.com/wigy/shipwerk/internal/importer"
 	"github.com/wigy/shipwerk/internal/instrument"
@@ -68,6 +69,8 @@ type Options struct {
 	Work *workflow.Service
 	// Deployer deploys to projects' servers; nil disables deploying.
 	Deployer *deploy.Deployer
+	// Cron runs the projects' cron jobs; nil disables them.
+	Cron *cron.Runner
 	// Releaser makes releases; nil disables them.
 	Releaser *release.Releaser
 	// Auth turns on Google sign-in; nil: no login.
@@ -148,7 +151,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"asset":   asset,
 		"iconURL": iconURL,
 	}
-	for _, page := range []string{"projects", "board", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job", "login", "setup", "telemetry", "telemetry_name"} {
+	for _, page := range []string{"projects", "board", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job", "login", "setup", "telemetry", "telemetry_name", "cron"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/deploy_form.html", "templates/checkout_status.html", "templates/project_head.html", "templates/make_specs.html", "templates/plan_button.html", "templates/"+page+".html")
 		if err != nil {
@@ -237,6 +240,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /projects/{id}/releases/{rel}/qa", s.deployOldRelease(store.EnvQA))
 	mux.HandleFunc("POST /projects/{id}/releases/{rel}/production", s.deployOldRelease(store.EnvProduction))
 	mux.HandleFunc("GET /projects/{id}/telemetry", s.telemetryPage)
+	mux.HandleFunc("GET /projects/{id}/cron", s.cronPage)
+	mux.HandleFunc("POST /projects/{id}/cron", s.saveCronJob)
+	mux.HandleFunc("POST /projects/{id}/cron/audit", s.saveAudit)
+	mux.HandleFunc("POST /projects/{id}/cron/{job}", s.saveCronJob)
+	mux.HandleFunc("POST /projects/{id}/cron/{job}/run", s.runCronJob)
+	mux.HandleFunc("POST /projects/{id}/cron/{job}/delete", s.deleteCronJob)
 	mux.HandleFunc("GET /projects/{id}/telemetry/{kind}", s.telemetryNamePage)
 	mux.HandleFunc("POST /projects/{id}/telemetry/setup", s.setUpTelemetry)
 	mux.HandleFunc("POST /projects/{id}/telemetry/token", s.replaceTelemetryToken)

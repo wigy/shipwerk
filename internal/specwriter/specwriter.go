@@ -77,7 +77,11 @@ type Input struct {
 	// is then the module it belongs to, if any, and Feedback holds the
 	// comments of people who rejected earlier specs.
 	WorkItem *store.WorkItem
-	Feedback []string
+	// Task, when set, is what the service agent does instead (task.go), and
+	// TaskNotes what looking at the code beforehand gave.
+	Task      *Task
+	TaskNotes string
+	Feedback  []string
 
 	Questions         []store.Question // asked by the spec writer about this module
 	PlanningQuestions []store.Question
@@ -169,6 +173,7 @@ QA Runner builds the image from the Dockerfile and runs it with QA_PUBLIC_URL, Q
 type Output struct {
 	Specs     []store.Spec
 	Questions []store.Question // Question, Reason and Suggestion are set
+	Report    string           // of a task
 }
 
 func System(agentPrompt string) string {
@@ -226,6 +231,12 @@ func Prompt(in Input) string {
 			b.WriteString("\n" + d + "\n")
 		}
 	}
+	if t := in.Task; t != nil {
+		fmt.Fprintf(&b, "\n# Your task: %s\n\n%s\n", t.Title, strings.TrimSpace(t.Body))
+		if n := strings.TrimSpace(in.TaskNotes); n != "" {
+			b.WriteString("\n" + n + "\n")
+		}
+	}
 	if m.Key != "" {
 		heading := "Module to implement"
 		if w != nil {
@@ -265,7 +276,9 @@ func Prompt(in Input) string {
 	}
 
 	if len(in.ExistingSpecs) > 0 {
-		if w != nil {
+		if in.Task != nil {
+			b.WriteString("\n# Specs earlier runs of this task wrote (never report the same thing again: not one that waits, is being built or is implemented, and not one a person rejected, unless the code has changed so that their reason no longer holds)\n")
+		} else if w != nil {
 			b.WriteString("\n# Specs already written for this item (do not repeat approved ones; replace rejected ones)\n")
 		} else {
 			b.WriteString("\n# Specs this module already has (do not repeat them)\n")
@@ -317,6 +330,8 @@ func Prompt(in Input) string {
 	about := "this module"
 	if w != nil {
 		about = "this item"
+	} else if in.Task != nil {
+		about = "this task"
 	}
 	questions("Your earlier questions about "+about+" (do not ask again)", in.Questions)
 	questions("Planning questions of the project (do not ask again)", in.PlanningQuestions)
@@ -391,6 +406,8 @@ func Prompt(in Input) string {
 		b.WriteString("\n# Manual testing\n\nThis project does no manual testing: leave manual_test empty.\n")
 	}
 	switch {
+	case in.Task != nil:
+		b.WriteString("\nDo your task now, write its report, and write specs only for what should change.")
 	case w != nil && w.Type == store.WorkBug:
 		b.WriteString("\nWrite the specs to fix this bug: usually one small spec, including a test that reproduces it.")
 	case w != nil:
@@ -417,6 +434,8 @@ type Rules struct {
 	// RunnerManifest: the first spec creates shipwerk.yml (its title,
 	// summary or plan names it).
 	RunnerManifest bool
+	// Task: the reply has a report, and may have nothing else.
+	Task bool
 }
 
 // Parser returns a parser that also applies rules.
@@ -433,7 +452,8 @@ func parse(text string, rules Rules) (Output, error) {
 		return Output{}, err
 	}
 	var r struct {
-		Specs []struct {
+		Report string `json:"report"`
+		Specs  []struct {
 			Title   string `json:"title"`
 			Summary string `json:"summary"`
 			Plan    string `json:"plan"`
@@ -453,6 +473,14 @@ func parse(text string, rules Rules) (Output, error) {
 		return Output{}, fmt.Errorf("reply has %d specs; write at most %d larger ones", len(r.Specs), MaxSpecs)
 	}
 	var out Output
+	if rules.Task {
+		if len(r.Specs) > MaxTaskSpecs {
+			return Output{}, fmt.Errorf("reply has %d specs; keep the %d most important", len(r.Specs), MaxTaskSpecs)
+		}
+		if out.Report = strings.TrimSpace(r.Report); out.Report == "" {
+			return Output{}, errors.New("reply has no report")
+		}
+	}
 	for i, sp := range r.Specs {
 		title, plan := strings.TrimSpace(sp.Title), strings.TrimSpace(sp.Plan)
 		if title == "" || plan == "" {
@@ -482,7 +510,7 @@ func parse(text string, rules Rules) (Output, error) {
 			out.Questions = append(out.Questions, store.Question{Question: t, Reason: strings.TrimSpace(q.Reason), Suggestion: strings.TrimSpace(q.Suggest)})
 		}
 	}
-	if len(out.Specs) == 0 && len(out.Questions) == 0 {
+	if !rules.Task && len(out.Specs) == 0 && len(out.Questions) == 0 {
 		return Output{}, errors.New("reply has no specs and no questions")
 	}
 	return out, nil

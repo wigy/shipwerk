@@ -558,3 +558,10 @@ fieldset.plain[disabled] { opacity:.75; }
 .checkout p { overflow-wrap:anywhere; }
 .in-line { color:var(--muted); font-style:italic; }
 .live-note { position:fixed; left:50%; bottom:1rem; transform:translateX(-50%); margin:0; padding:.4rem .9rem; background:var(--surface); border:1px solid currentColor; border-radius:var(--radius-sm); z-index:50; }
+
+/* Cron jobs */
+.cron-line { display:flex; flex-wrap:wrap; gap:.5rem 1rem; align-items:center; }
+.cron-line input[name=tz] { width:11em; }
+.cron-job > details, .cron-job > .list { margin-top:.6rem; }
+.cron-form:has(input[name=kind][value=http]:checked) .for-agent,
+.cron-form:has(input[name=kind][value=agent]:checked) .for-http { display:none; }

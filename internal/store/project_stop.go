@@ -11,7 +11,7 @@ var ErrProjectStopped = ValidationError("this project is stopped, so nothing new
 
 // startsWork are the agents whose runs begin new work, which a stopped
 // project refuses. The others carry on jobs and stages already started.
-var startsWork = map[string]bool{"vision_to_plan": true, "module_to_specs": true, "code_to_project": true}
+var startsWork = map[string]bool{"vision_to_plan": true, "module_to_specs": true, "code_to_project": true, ServiceAgent: true}
 
 // StopProject is the project's master switch: until StartProject no job,
 // planning, spec writing, import or work item stage starts. Jobs and runs

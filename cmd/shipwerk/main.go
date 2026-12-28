@@ -17,6 +17,7 @@ import (
 	_ "time/tzdata" // release times in any zone, also where the system has no zone files
 
 	"github.com/wigy/shipwerk/internal/checkout"
+	"github.com/wigy/shipwerk/internal/cron"
 	"github.com/wigy/shipwerk/internal/deploy"
 	"github.com/wigy/shipwerk/internal/github"
 	"github.com/wigy/shipwerk/internal/instrument"
@@ -58,6 +59,9 @@ func main() {
 	defer tdb.Close()
 
 	if err := st.FailStaleRuns(ctx); err != nil {
+		log.Fatal(err)
+	}
+	if err := st.FailStaleCronRuns(ctx); err != nil {
 		log.Fatal(err)
 	}
 	if err := st.FailStaleDeployments(ctx); err != nil {
@@ -120,7 +124,9 @@ func main() {
 	collected := make(chan struct{})
 	go func() { collector.Run(collectorCtx); close(collected) }()
 	otlp := &telemetry.Receiver{Collector: collector, Project: web.TelemetrySource(st)}
+	jobs := &cron.Runner{Store: st}
 	srv, err := web.New(st, actor, web.Options{
+		Cron:            jobs,
 		Auth:            auth,
 		LocalLLM:        localdev.New(2),
 		LocalLLMBaseURL: localBase + "/local-llm",
@@ -137,6 +143,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	jobs.Tasks = srv.SpecLauncher()
 	work.Register(workflow.StageSpecs, workflow.SpecsStage{Store: st, Writer: srv.SpecLauncher()})
 	work.Register(workflow.StageCoding, workflow.CodingStage{Store: st, Coding: workflow.Jobs{Store: st, Orchestrator: orch}})
 	work.Register(workflow.StageQA, workflow.QAStage{Store: st, Deploy: deployer, Tester: tester})
@@ -154,6 +161,7 @@ func main() {
 		work.Shutdown(shutdown)
 		orch.Shutdown(shutdown)
 		deployer.Shutdown()
+		jobs.Shutdown()
 		stopInstrument(shutdown) // sends what Shipwerk recorded about itself
 	}()
 	orch.Start(ctx, 5*time.Second) // also resumes jobs of the previous process
@@ -165,6 +173,7 @@ func main() {
 	deployer.Tend(ctx, 30*time.Second)                                             // deployments on QA Runners
 	releaser.Start(ctx, time.Minute, engine.ID)                                    // automatic releases, at each project's release times
 	(&visionfile.Syncer{Store: st, ActorID: engine.ID}).Start(ctx, 10*time.Minute) // icons from shipwerk.yml
+	jobs.Start(ctx, 15*time.Second, engine.ID)                                     // the projects' cron jobs
 	log.Printf("shipwerk on http://%s (acting as %s, db %s, telemetry %s)", *addr, actor.Name, *dbPath, *telemetryPath)
 	if err := hs.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatal(err)

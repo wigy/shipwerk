@@ -40,9 +40,10 @@ type ReleaseSpec struct {
 	Title, Module string
 	Commit        string // the merge
 	Tested        bool   // passed testing before it merged
+	Upkeep        bool   // a cron job's: a fix, not a feature
 }
 
-const releaseSpecs = `SELECT j.id, j.spec_id, j.spec_title, s.module_title, j.merge_commit, j.test_status = 'passed'
+const releaseSpecs = `SELECT j.id, j.spec_id, j.spec_title, s.module_title, j.merge_commit, j.test_status = 'passed', s.module_key LIKE 'cron:%'
 	FROM jobs j JOIN specs s ON s.id = j.spec_id `
 
 // unreleasedJobs are merged jobs (j) of specs (s) without a work item that
@@ -59,7 +60,7 @@ func (s *Store) queryReleaseSpecs(ctx context.Context, where string, args ...any
 	var out []ReleaseSpec
 	for rows.Next() {
 		var r ReleaseSpec
-		if err := rows.Scan(&r.JobID, &r.SpecID, &r.Title, &r.Module, &r.Commit, &r.Tested); err != nil {
+		if err := rows.Scan(&r.JobID, &r.SpecID, &r.Title, &r.Module, &r.Commit, &r.Tested, &r.Upkeep); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

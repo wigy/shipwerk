@@ -34,7 +34,7 @@ func TestLivePages(t *testing.T) {
 	token := get(t, ts.URL+"/changes")
 	for _, page := range []string{"/", "/projects/1", "/projects/1/planning", "/projects/1/planning/questions", "/projects/1/specs",
 		"/projects/1/milestones", "/projects/1/decisions", "/projects/1/jobs", "/projects/1/work", "/projects/1/workflows",
-		"/projects/1/testing", "/projects/1/releases"} {
+		"/projects/1/testing", "/projects/1/releases", "/projects/1/cron"} {
 		body := get(t, ts.URL+page)
 		if !strings.Contains(body, "<main data-live>") || !strings.Contains(body, `data-changes="`+token+`"`) {
 			t.Errorf("%s isn't live", page)

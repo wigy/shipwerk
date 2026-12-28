@@ -199,8 +199,8 @@ func brief(ctx context.Context, db *telemetry.DB, projectID int64) string {
 	return t
 }
 
-func (l *Launcher) agent(ctx context.Context) (store.Agent, error) {
-	agent, err := l.Store.Agent(ctx, AgentKey)
+func (l *Launcher) agent(ctx context.Context, key string) (store.Agent, error) {
+	agent, err := l.Store.Agent(ctx, key)
 	if err != nil {
 		return agent, err
 	}
@@ -241,33 +241,33 @@ func (l *Launcher) start(projectID, moduleID, actorID int64, agent store.Agent, 
 func (l *Launcher) run(ctx context.Context, agent store.Agent, runID int64, in Input,
 	apply func(ctx context.Context, runID int64, out Output, text string, inTok, outTok int) error) error {
 	bg := context.WithoutCancel(ctx)
-	if l.Checkouts != nil {
-		for i, r := range in.Repositories {
-			// On a failure the agent is told that there is no code, and why.
-			if got, err := l.Checkouts.Ensure(ctx, r.ProjectID, r.ID); got.ID != 0 {
-				in.Repositories[i] = got
-			} else if err != nil {
-				in.Repositories[i].CheckoutError = err.Error()
-			}
-		}
-	}
-	code, err := agentkit.Snapshot(ctx, in.Repositories)
+	code, err := l.copyCode(ctx, &in)
 	if err != nil {
 		return l.Store.FailRun(bg, runID, "", "copying the code: "+err.Error(), 0, 0)
 	}
 	defer code.Remove()
-	in.Code = code.Notes
+	return l.ask(ctx, agent, runID, in, code, apply)
+}
+
+// ask runs the agent in its copy of the code and applies a usable reply.
+func (l *Launcher) ask(ctx context.Context, agent store.Agent, runID int64, in Input, code agentkit.Code,
+	apply func(ctx context.Context, runID int64, out Output, text string, inTok, outTok int) error) error {
+	bg := context.WithoutCancel(ctx)
 	if in.QARunner != nil {
 		m := *in.QARunner // in is shared with the recorded prompt
 		settleManifest(ctx, &m, code, in.Repositories)
 		in.QARunner = &m
 	}
 	prompt, parse := Prompt(in), Parser(Rules{ManualTest: in.ManualTesting, AutomatedTests: checkpoint.TestsRequirement(in.AutomatedTests) != "",
-		RunnerManifest: in.QARunner.MustCreate(), Known: known(in.OtherSpecs)})
+		RunnerManifest: in.QARunner.MustCreate(), Known: known(in.OtherSpecs), Task: in.Task != nil})
+	system := System(agent.SystemPrompt)
+	if in.Task != nil {
+		system = taskSystem(agent.SystemPrompt)
+	}
 	var text string
 	var inTok, outTok int
 	for attempt := 0; attempt < 2; attempt++ {
-		res, err := l.Runner.RunAgent(ctx, agent, code.Dir, System(agent.SystemPrompt), Tools, prompt, func(string, ...any) {})
+		res, err := l.Runner.RunAgent(ctx, agent, code.Dir, system, Tools, prompt, func(string, ...any) {})
 		text, inTok, outTok = res.Result, inTok+res.Usage.InputTokens, outTok+res.Usage.OutputTokens
 		switch {
 		case ctx.Err() != nil:
@@ -304,7 +304,7 @@ func clip(s string) string {
 // returns store.ErrRunActive if one runs already, and the refusals of
 // runctl (busy, stopped).
 func (l *Launcher) Module(ctx context.Context, projectID int64, m store.Module, actorID int64) (int64, error) {
-	agent, err := l.agent(ctx)
+	agent, err := l.agent(ctx, AgentKey)
 	if err != nil {
 		return 0, err
 	}
@@ -342,7 +342,7 @@ func (l *Launcher) Module(ctx context.Context, projectID int64, m store.Module, 
 // feedback are comments on rejected earlier specs; approveNote, if set,
 // approves the new specs with that note.
 func (l *Launcher) WorkItem(ctx context.Context, w store.WorkItem, feedback []string, approveNote string, actorID int64) (int64, error) {
-	agent, err := l.agent(ctx)
+	agent, err := l.agent(ctx, AgentKey)
 	if err != nil {
 		return 0, err
 	}
