@@ -35,7 +35,7 @@
     <label class="wide only-runner">QA Runner address <input name="runner_api" value="{{.Target.RunnerAPI}}" placeholder="https://qa.example.com" spellcheck="false"></label>
     <label class="wide only-runner">API token {{if and .Configured .Target.Runner}}<span class="muted">(saved; leave empty to keep it)</span>{{end}}
       <input name="runner_token" type="password" autocomplete="new-password" spellcheck="false"></label>
-    <p class="muted small wide only-runner"><a href="https://github.com/wigy/qa-runner" target="_blank" rel="noopener">QA Runner</a> builds each change as <code>qa-runner.yml</code> in the repository's root says and gives it its own address. Shipwerk stops it once it is tested; otherwise it expires. A private repository's access token is sent along for each launch.</p>
+    <p class="muted small wide only-runner"><a href="https://github.com/wigy/qa-runner" target="_blank" rel="noopener">QA Runner</a> builds each change as <code>shipwerk.yml</code> in the repository's root says and gives it its own address. Shipwerk stops it once it is tested; otherwise it expires. A private repository's access token is sent along for each launch.</p>
     {{end}}
     <label class="wide only-ssh only-local">URL <span class="muted">(where testers reach it; checked after launch)</span> <input name="url" value="{{.Target.URL}}" placeholder="http://127.0.0.1:8081" spellcheck="false"></label>
     <div class="actions">

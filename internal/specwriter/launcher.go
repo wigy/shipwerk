@@ -13,6 +13,7 @@ import (
 	"github.com/wigy/shipwerk/internal/agentkit"
 	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/checkpoint"
+	"github.com/wigy/shipwerk/internal/manifest"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
@@ -132,11 +133,8 @@ func known(specs []store.Spec) map[int64]bool {
 	return m
 }
 
-// ManifestFile is QA Runner's manifest, in the repository's root.
-const ManifestFile = "qa-runner.yml"
-
 // runnerManifest is set when the project's QA server is a QA Runner: its
-// repository, and which spec, if any, is to create qa-runner.yml. Whether
+// repository, and which spec, if any, is to write its manifest. Whether
 // the repository has one is found in the run's copy of the code
 // (settleManifest).
 func runnerManifest(ctx context.Context, st *store.Store, projectID int64) (*RunnerManifest, error) {
@@ -153,7 +151,7 @@ func runnerManifest(ctx context.Context, st *store.Store, projectID int64) (*Run
 		return nil, err
 	}
 	for _, sp := range specs {
-		if sp.Status != store.SpecRejected && !sp.Implemented() && strings.Contains(sp.Title+"\n"+sp.Summary+"\n"+sp.BodyMD, ManifestFile) {
+		if sp.Status != store.SpecRejected && !sp.Implemented() && strings.Contains(sp.Title+"\n"+sp.Summary+"\n"+sp.BodyMD, manifest.FileName) {
 			m.Pending = sp.Title
 			break
 		}
@@ -161,8 +159,8 @@ func runnerManifest(ctx context.Context, st *store.Store, projectID int64) (*Run
 	return m, nil
 }
 
-// settleManifest sets whether the QA Runner's repository has qa-runner.yml:
-// in the copy of its default branch, or missing when the repository is
+// settleManifest sets whether the QA Runner's manifest says how to run
+// it (a service section): in the copy of its default branch, or missing when the repository is
 // still empty. Unknown when there is no code to look at.
 func settleManifest(ctx context.Context, m *RunnerManifest, code agentkit.Code, repos []store.Repository) {
 	if m == nil {
@@ -170,8 +168,12 @@ func settleManifest(ctx context.Context, m *RunnerManifest, code agentkit.Code, 
 	}
 	if dir, ok := code.Repos[m.Repository]; ok {
 		m.Have = ManifestMissing
-		if _, err := os.Stat(filepath.Join(dir, ManifestFile)); err == nil {
-			m.Have = ManifestPresent
+		for _, name := range []string{manifest.FileName, manifest.OldFileName} {
+			data, err := os.ReadFile(filepath.Join(dir, name))
+			if err == nil && manifest.HasService(data) {
+				m.Have, m.OldName = ManifestPresent, name == manifest.OldFileName
+				break
+			}
 		}
 		return
 	}

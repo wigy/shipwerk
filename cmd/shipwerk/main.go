@@ -27,6 +27,7 @@ import (
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
 	"github.com/wigy/shipwerk/internal/telemetry"
+	"github.com/wigy/shipwerk/internal/visionfile"
 	"github.com/wigy/shipwerk/internal/web"
 	"github.com/wigy/shipwerk/internal/workflow"
 )
@@ -161,8 +162,9 @@ func main() {
 	if err := deployer.Resume(ctx); err != nil {
 		log.Printf("resuming deployments: %v", err)
 	}
-	deployer.Tend(ctx, 30*time.Second)          // deployments on QA Runners
-	releaser.Start(ctx, time.Minute, engine.ID) // automatic releases, at each project's release times
+	deployer.Tend(ctx, 30*time.Second)                                             // deployments on QA Runners
+	releaser.Start(ctx, time.Minute, engine.ID)                                    // automatic releases, at each project's release times
+	(&visionfile.Syncer{Store: st, ActorID: engine.ID}).Start(ctx, 10*time.Minute) // icons from shipwerk.yml
 	log.Printf("shipwerk on http://%s (acting as %s, db %s, telemetry %s)", *addr, actor.Name, *dbPath, *telemetryPath)
 	if err := hs.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatal(err)

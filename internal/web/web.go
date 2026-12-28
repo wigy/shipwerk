@@ -140,12 +140,13 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 			return m
 		},
 		// Arithmetic for SVG coordinates.
-		"add":   func(a, b any) float64 { return num(a) + num(b) },
-		"mul":   func(a, b any) float64 { return num(a) * num(b) },
-		"half":  func(a any) float64 { return num(a) / 2 },
-		"ms":    formatMS,
-		"pct":   formatPct,
-		"asset": asset,
+		"add":     func(a, b any) float64 { return num(a) + num(b) },
+		"mul":     func(a, b any) float64 { return num(a) * num(b) },
+		"half":    func(a any) float64 { return num(a) / 2 },
+		"ms":      formatMS,
+		"pct":     formatPct,
+		"asset":   asset,
+		"iconURL": iconURL,
 	}
 	for _, page := range []string{"projects", "board", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job", "login", "setup", "telemetry", "telemetry_name"} {
 		t, err := template.New("layout.html").Funcs(funcs).
@@ -164,6 +165,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /changes", s.changes)
 	mux.HandleFunc("GET /projects/{id}/nav", s.projectNavLive)
+	mux.HandleFunc("GET /projects/{id}/icon", s.projectIcon)
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("GET /auth/google", s.googleStart)
 	mux.HandleFunc("GET /auth/google/callback", s.googleCallback)

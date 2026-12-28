@@ -12,7 +12,7 @@
   <h2>Projects</h2>
   {{range .Overview.Projects}}{{$p := .}}
   <article class="card ov-project">
-    <div class="bar"><h3><a href="/projects/{{.ID}}">{{.Name}}</a></h3>
+    <div class="bar"><h3 class="with-mark">{{template "project-mark" .Project}}<a href="/projects/{{.ID}}">{{.Name}}</a></h3>
       {{if .RunningRuns}}<span class="pill pill-running">{{.RunningRuns}} running</span>{{end}}</div>
     <dl class="facts-grid">
       <dt>Vision</dt><dd>{{if .HasVision}}<a href="/projects/{{.ID}}/docs/vision">written</a>{{else}}<a href="/projects/{{.ID}}/docs/vision">not written yet</a>{{end}}</dd>

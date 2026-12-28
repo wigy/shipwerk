@@ -20,7 +20,7 @@ import (
 )
 
 // A QA Runner (github.com/wigy/qa-runner) builds and runs a commit by
-// itself, as the repository's qa-runner.yml says, and gives each deployment
+// itself, as the repository's shipwerk.yml says, and gives each deployment
 // its own address. Shipwerk only uses its API: launch, poll, stop. Its
 // deployments expire, so Tend watches those Shipwerk made and stops the
 // ones nobody tests any more.

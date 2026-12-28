@@ -175,9 +175,9 @@ func TestRunnerDeploy(t *testing.T) {
 	}
 
 	// Why a launch fails is told.
-	f.steps, f.reason = []string{"failed"}, "manifest: invalid qa-runner.yml:\n  - service.port: required"
+	f.steps, f.reason = []string{"failed"}, "manifest: invalid shipwerk.yml:\n  - service.port: required"
 	d := e.deploy(t)
-	if d.Status != store.DeployFailed || d.Error != "manifest: invalid qa-runner.yml (see the log)" || !strings.Contains(d.Log, "service.port: required") {
+	if d.Status != store.DeployFailed || d.Error != "manifest: invalid shipwerk.yml (see the log)" || !strings.Contains(d.Log, "service.port: required") {
 		t.Errorf("failed launch: %q\n%s", d.Error, d.Log)
 	}
 }

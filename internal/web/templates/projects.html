@@ -5,7 +5,7 @@
 <div class="project-grid">
 {{range .Projects}}
   <a class="card project-card" href="/projects/{{.ID}}">
-    <span class="side-mark">{{printf "%.1s" .Name}}</span>
+    {{template "project-mark" .}}
     <span><strong>{{.Name}}{{if .Stopped}} <span class="pill pill-stopped">stopped</span>{{end}}</strong>{{if .Description}}<span class="muted small">{{.Description}}</span>{{end}}
       {{with index $.Jobs .ID}}{{if .Total}}<span class="fleet">
         <span class="boats" aria-hidden="true">{{range .Working}}<i class="boat sailing">{{template "icon" "logo"}}</i>{{end}}{{range .Needy}}<i class="boat needy">{{template "icon" "logo"}}</i>{{end}}{{range .InLine}}<i class="boat">{{template "icon" "logo"}}</i>{{end}}</span>

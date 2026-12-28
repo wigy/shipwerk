@@ -116,6 +116,7 @@ type Plan struct {
 	Modules   []Module // Key, Title, Summary, BodyMD are used; Status if set
 	Relations []Relation
 	Questions []Question // new questions: Question, Reason are used
+	Icon      string     // the project's icon (SVG), used while it has none
 }
 
 const isoNow = `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
@@ -287,9 +288,14 @@ func (s *Store) ApplyPlan(ctx context.Context, projectID, runID, actorID int64, 
 }
 
 // applyPlan replaces the project's modules and relations with plan and adds
-// its questions, inside tx. A module with a Status gets it (an import knows
+// its questions, and its icon if the project has none, inside tx. A module with a Status gets it (an import knows
 // what exists); otherwise a module keeps its status.
 func applyPlan(ctx context.Context, tx *sql.Tx, projectID, runID, actorID int64, plan Plan) error {
+	if plan.Icon != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE projects SET icon = ? WHERE id = ? AND icon = ''`, plan.Icon, projectID); err != nil {
+			return err
+		}
+	}
 	ids := map[string]int64{}
 	for i, m := range plan.Modules {
 		var id int64

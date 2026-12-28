@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"strings"
 
 	"github.com/wigy/shipwerk/internal/agentkit"
 	"github.com/wigy/shipwerk/internal/llm"
+	"github.com/wigy/shipwerk/internal/manifest"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -61,6 +63,8 @@ type Input struct {
 	// Telemetry is what the running app reported (telemetry.DB.Brief);
 	// empty: nothing.
 	Telemetry string
+	// NeedsIcon: the project has no icon, so the planner draws one.
+	NeedsIcon bool
 }
 
 // Prompt builds the user message for a run.
@@ -130,6 +134,9 @@ func Prompt(in Input) string {
 			"This shows how the app is used and where it is slow or fails. The plan follows the vision, not these numbers: " +
 			"use them to describe modules accurately (e.g. a module whose routes fail or are slow says so) and to ask about them.\n")
 	}
+	if in.NeedsIcon {
+		b.WriteString("\n" + manifest.IconGuide)
+	}
 	b.WriteString("\nReturn the complete updated plan.")
 	return b.String()
 }
@@ -169,6 +176,7 @@ type reply struct {
 		Question string `json:"question"`
 		Reason   string `json:"reason"`
 	} `json:"questions"`
+	Icon any `json:"icon"`
 }
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
@@ -235,6 +243,12 @@ func Parse(text string) (store.Plan, error) {
 	for _, q := range r.Questions {
 		if t := strings.TrimSpace(q.Question); t != "" {
 			plan.Questions = append(plan.Questions, store.Question{Question: t, Reason: strings.TrimSpace(q.Reason)})
+		}
+	}
+	// A plan is worth keeping without its icon: the next run draws another.
+	if svg, ok := r.Icon.(string); ok && svg != "" {
+		if plan.Icon, err = manifest.CleanIcon(svg); err != nil {
+			log.Printf("planner: %v", err)
 		}
 	}
 	return plan, nil

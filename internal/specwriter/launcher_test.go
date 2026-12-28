@@ -223,7 +223,7 @@ func TestLauncherUnusableTwice(t *testing.T) {
 }
 
 // When the QA server is a QA Runner and the repository has no
-// qa-runner.yml, the first spec must create it; once one is written, other
+// shipwerk.yml, the first spec must create it; once one is written, other
 // runs are told so; with the file in the code, specs keep it up to date.
 func TestLauncherRunnerManifest(t *testing.T) {
 	ctx := context.Background()
@@ -268,7 +268,7 @@ func TestLauncherRunnerManifest(t *testing.T) {
 	feature := `{"specs":[{"title":"Feature","plan":"Do it.","manual_test":"Look."}]}`
 
 	// No QA Runner: no section.
-	if call, _ := specRun("a", feature); strings.Contains(call.prompt, "qa-runner.yml") {
+	if call, _ := specRun("a", feature); strings.Contains(call.prompt, "shipwerk.yml") {
 		t.Errorf("QA Runner section without a QA Runner:\n%s", call.prompt)
 	}
 
@@ -278,13 +278,13 @@ func TestLauncherRunnerManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	call, r := specRun("b", feature, feature)
-	if r.Status != "failed" || !strings.Contains(r.Error, "spec 1 (Feature) doesn't create qa-runner.yml") {
+	if r.Status != "failed" || !strings.Contains(r.Error, "spec 1 (Feature) doesn't write shipwerk.yml") {
 		t.Errorf("run: %s %q", r.Status, r.Error)
 	}
-	if !strings.Contains(call.prompt, "# QA Runner") || !strings.Contains(call.prompt, "has no qa-runner.yml yet") || !strings.Contains(call.prompt, "version: 1") {
+	if !strings.Contains(call.prompt, "# QA Runner") || !strings.Contains(call.prompt, "has no shipwerk.yml with a service section yet") || !strings.Contains(call.prompt, "version: 1") {
 		t.Errorf("prompt:\n%s", call.prompt)
 	}
-	_, r = specRun("b", `{"specs":[{"title":"Build and run it on QA Runner","summary":"Adds qa-runner.yml and a Dockerfile.","plan":"Write them.","manual_test":"Deploy."},`+
+	_, r = specRun("b", `{"specs":[{"title":"Build and run it on QA Runner","summary":"Adds shipwerk.yml and a Dockerfile.","plan":"Write them.","manual_test":"Deploy."},`+
 		`{"title":"Feature","plan":"Do it.","manual_test":"Look."}]}`)
 	if r.Status != "done" {
 		t.Fatalf("run: %s %q", r.Status, r.Error)
@@ -293,12 +293,12 @@ func TestLauncherRunnerManifest(t *testing.T) {
 	// Another module's run is told which spec creates it, and may write
 	// specs without it.
 	call, r = specRun("c", feature)
-	if r.Status != "done" || !strings.Contains(call.prompt, `The spec "Build and run it on QA Runner" creates qa-runner.yml: don't create it again.`) {
+	if r.Status != "done" || !strings.Contains(call.prompt, `The spec "Build and run it on QA Runner" writes shipwerk.yml's service section: don't write it again.`) {
 		t.Errorf("run %s %q, prompt:\n%s", r.Status, r.Error, call.prompt)
 	}
 
 	// Merged: the code has it.
-	os.WriteFile(filepath.Join(upstream, "qa-runner.yml"), []byte("version: 1\n"), 0o644)
+	os.WriteFile(filepath.Join(upstream, "shipwerk.yml"), []byte("version: 1\nservice:\n  port: 80\n"), 0o644)
 	run(t, upstream, "git", "add", ".")
 	run(t, upstream, "git", "commit", "-qm", "manifest")
 	specs, _ := st.ModuleSpecs(ctx, 1, "b")
@@ -313,12 +313,12 @@ func TestLauncherRunnerManifest(t *testing.T) {
 		}
 	}
 	call, r = specRun("d", feature)
-	if r.Status != "done" || !strings.Contains(call.prompt, "The repository has qa-runner.yml.") {
+	if r.Status != "done" || !strings.Contains(call.prompt, "The repository has shipwerk.yml with a service section.") {
 		t.Errorf("run %s %q, prompt:\n%s", r.Status, r.Error, call.prompt)
 	}
 }
 
-// An empty repository (just created) has no qa-runner.yml; without a
+// An empty repository (just created) has no shipwerk.yml; without a
 // checkout nobody knows.
 func TestSettleManifestEmptyRepository(t *testing.T) {
 	ctx := context.Background()
@@ -401,5 +401,28 @@ func TestLauncherAutoAnswers(t *testing.T) {
 	}
 	if got["How long are records kept?"] != "30 days." || got["Who may delete?"] != "Admins only." || got["Colour?"] != "" {
 		t.Errorf("answers: %v", got)
+	}
+}
+
+// A manifest with only what Shipwerk writes doesn't tell a QA Runner how to
+// run the app; one under the old name does.
+func TestSettleManifestNeedsService(t *testing.T) {
+	for _, c := range []struct {
+		file, body, have string
+		old              bool
+	}{
+		{"shipwerk.yml", "version: 1\nproject:\n  name: App\n", ManifestMissing, false},
+		{"shipwerk.yml", "version: 1\nservice:\n  port: 80\n", ManifestPresent, false},
+		{"qa-runner.yml", "version: 1\nservice:\n  port: 80\n", ManifestPresent, true},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, c.file), []byte(c.body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		m := &RunnerManifest{Repository: "app"}
+		settleManifest(context.Background(), m, agentkit.Code{Repos: map[string]string{"app": dir}}, nil)
+		if m.Have != c.have || m.OldName != c.old {
+			t.Errorf("%s %q: %+v", c.file, c.body, m)
+		}
 	}
 }

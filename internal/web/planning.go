@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/manifest"
 	"github.com/wigy/shipwerk/internal/planner"
 	"github.com/wigy/shipwerk/internal/specwriter"
 	"github.com/wigy/shipwerk/internal/store"
@@ -237,7 +238,7 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 		log.Printf("telemetry brief for project %d: %v", p.ID, err) // planning goes on without it
 	}
 	prompt := planner.Prompt(planner.Input{Vision: vision.BodyMD, Decisions: decisions,
-		Milestones: milestones, Modules: mods, Relations: rels, Questions: qs, OtherAnswers: others, Telemetry: brief})
+		Milestones: milestones, Modules: mods, Relations: rels, Questions: qs, OtherAnswers: others, Telemetry: brief, NeedsIcon: p.Icon == ""})
 	run, err := s.opts.Runs.Begin(context.Background(), p.ID, agent, 0, s.who(r.Context()).ID, prompt)
 	if errors.Is(err, store.ErrRunActive) {
 		http.Redirect(w, r, planningURL(p.ID), http.StatusSeeOther)
@@ -270,7 +271,8 @@ func (s *Server) startPlanning(w http.ResponseWriter, r *http.Request) {
 }
 
 // publishVision commits the vision a finished planning run was made from to
-// the project's repository as VISION.md and pushes it, cloning the
+// the project's repository as VISION.md, with the project's shipwerk.yml, and
+// pushes it, cloning the
 // repository first if needed. The outcome is noted on the
 // run; a failure doesn't affect the plan.
 func (s *Server) publishVision(ctx context.Context, projectID, runID int64, vision string) {
@@ -279,7 +281,10 @@ func (s *Server) publishVision(ctx context.Context, projectID, runID int64, visi
 	if err == nil && len(repos) > 0 {
 		var repo store.Repository
 		if repo, err = s.checkouts.Ensure(ctx, projectID, repos[0].ID); err == nil {
-			note, err = visionfile.Publish(ctx, repo, vision)
+			var meta manifest.Meta
+			if meta, err = s.projectMeta(ctx, projectID, repo); err == nil {
+				note, err = visionfile.Publish(ctx, repo, vision, meta)
+			}
 		}
 	}
 	if err != nil {
@@ -292,6 +297,16 @@ func (s *Server) publishVision(ctx context.Context, projectID, runID int64, visi
 	if err := s.store.SetRunNote(ctx, runID, note); err != nil {
 		log.Printf("planning run %d: %v", runID, err)
 	}
+}
+
+// projectMeta is what the project's manifest tells about it.
+func (s *Server) projectMeta(ctx context.Context, projectID int64, repo store.Repository) (manifest.Meta, error) {
+	p, err := s.store.Project(ctx, projectID)
+	if err != nil {
+		return manifest.Meta{}, err
+	}
+	rs, err := s.store.ProjectReleaseSettings(ctx, projectID)
+	return manifest.Meta{Name: p.Name, Description: p.Description, Icon: p.Icon, TestCmd: repo.TestCmd, Changelog: rs.Changelog}, err
 }
 
 // isPublishing reports whether a planning run of the project hasn't

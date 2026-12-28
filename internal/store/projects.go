@@ -48,6 +48,13 @@ func (s *Store) CreateProject(ctx context.Context, name, description string, act
 	return id, committed(ctx, tx, "project.created", id)
 }
 
+// SetProjectIcon replaces a project's icon (an SVG that passed
+// manifest.CleanIcon). An unchanged icon writes nothing.
+func (s *Store) SetProjectIcon(ctx context.Context, projectID int64, icon string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE projects SET icon = ? WHERE id = ? AND icon != ?`, icon, projectID, icon)
+	return err
+}
+
 //go:embed example.sql
 var exampleSQL string
 

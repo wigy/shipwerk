@@ -103,16 +103,18 @@ type Input struct {
 	// own suggestions (the answer_questions checkpoint).
 	AutoAnswers bool
 	// QARunner is set when the project's QA server is a QA Runner, which
-	// builds each commit as the repository's qa-runner.yml says.
+	// builds each commit as the repository's shipwerk.yml says.
 	QARunner *RunnerManifest
 }
 
-// RunnerManifest is how a QA Runner project's qa-runner.yml stands.
+// RunnerManifest is how a QA Runner project's shipwerk.yml stands.
 type RunnerManifest struct {
 	Repository string // the repository QA Runner deploys
-	// Have is ManifestPresent, ManifestMissing, or "" when Shipwerk has no
+	// Have is ManifestPresent (with a service section), ManifestMissing, or "" when Shipwerk has no
 	// checkout to look in.
 	Have string
+	// OldName: the file is still called qa-runner.yml.
+	OldName bool
 	// Pending names a spec, not yet implemented, that creates it.
 	Pending string
 }
@@ -128,11 +130,14 @@ func (m *RunnerManifest) MustCreate() bool {
 	return m != nil && m.Have == ManifestMissing && m.Pending == ""
 }
 
-// manifestFormat is QA Runner's qa-runner.yml, for the spec writer.
-const manifestFormat = `The format (version 1; parsing is strict: unknown fields are refused):
+// manifestFormat is shipwerk.yml, for the spec writer.
+const manifestFormat = `The format (version 1; parsing is strict: unknown fields are refused). Specs write only the service section and keep the others as they are:
 
 ` + "```yaml" + `
 version: 1                 # required
+project: ...               # name, description and icon, written by Shipwerk
+test: ...                  # the test command, written by Shipwerk
+release: ...               # the changelog's path, written by Shipwerk
 service:                   # exactly one service
   build:
     context: .             # default "."; inside the repository
@@ -347,20 +352,25 @@ func Prompt(in Input) string {
 			"the first spec that adds server-side code adds it, with the helper the catch clauses call.\n")
 	}
 	if m := in.QARunner; m != nil {
-		fmt.Fprintf(&b, "\n# QA Runner\n\nThe project's QA server is a QA Runner: it builds and runs each commit of the repository %s as the file qa-runner.yml in its root says, from a Dockerfile. ", m.Repository)
+		fmt.Fprintf(&b, "\n# QA Runner\n\nThe project's QA server is a QA Runner: it builds and runs each commit of the repository %s as the file shipwerk.yml in its root says, from a Dockerfile. ", m.Repository)
 		switch {
 		case m.Pending != "":
-			fmt.Fprintf(&b, "The spec %q creates qa-runner.yml: don't create it again. When a spec changes how the app is built or started, its port, its readiness path or the database it needs, its plan updates qa-runner.yml to match.\n", m.Pending)
+			fmt.Fprintf(&b, "The spec %q writes shipwerk.yml's service section: don't write it again. When a spec changes how the app is built or started, its port, its readiness path or the database it needs, its plan updates shipwerk.yml to match.\n", m.Pending)
 		case m.Have == ManifestPresent:
-			b.WriteString("The repository has qa-runner.yml. When a spec changes how the app is built or started, its port, its readiness path or the database it needs, its plan updates qa-runner.yml (and the Dockerfile) to match.\n")
+			if m.OldName {
+				b.WriteString("The repository's manifest still has its old name, qa-runner.yml: the first spec that changes it renames it to shipwerk.yml, with every reference to it. ")
+			} else {
+				b.WriteString("The repository has shipwerk.yml with a service section. ")
+			}
+			b.WriteString("When a spec changes how the app is built or started, its port, its readiness path or the database it needs, its plan updates shipwerk.yml (and the Dockerfile) to match.\n")
 		case m.Have == ManifestMissing:
-			b.WriteString("The repository has no qa-runner.yml yet, so nothing can be tested there. The first spec you write creates it, before anything else: " +
-				"qa-runner.yml and, if the repository has none, a Dockerfile that builds and runs the app, with the port, a readiness path if the app has one, " +
+			b.WriteString("The repository has no shipwerk.yml with a service section yet, so nothing can be tested there. The first spec you write adds it (creating the file if there is none), before anything else: " +
+				"the service section and, if the repository has none, a Dockerfile that builds and runs the app, with the port, a readiness path if the app has one, " +
 				"the database it needs (sqlite embedded, or a postgres sidecar) and a seed command if testers need data. " +
-				"Name qa-runner.yml in that spec's title or summary. If there is no app to run yet, it creates the smallest server that answers on the port.\n")
+				"Name shipwerk.yml in that spec's title or summary. If there is no app to run yet, it creates the smallest server that answers on the port.\n")
 		default:
-			b.WriteString("If the code has no qa-runner.yml, the first spec you write creates it, and a Dockerfile if there is none. " +
-				"Otherwise, when a spec changes how the app is built or started, its port, its readiness path or the database it needs, its plan updates qa-runner.yml to match.\n")
+			b.WriteString("If the code has no shipwerk.yml with a service section, the first spec you write adds it, and a Dockerfile if there is none. " +
+				"Otherwise, when a spec changes how the app is built or started, its port, its readiness path or the database it needs, its plan updates shipwerk.yml to match.\n")
 		}
 		b.WriteString("\n" + manifestFormat + "\n")
 	}
@@ -404,7 +414,7 @@ type Rules struct {
 	// Known are the spec ids depends_on may name (Input.OtherSpecs);
 	// others are dropped.
 	Known map[int64]bool
-	// RunnerManifest: the first spec creates qa-runner.yml (its title,
+	// RunnerManifest: the first spec creates shipwerk.yml (its title,
 	// summary or plan names it).
 	RunnerManifest bool
 }
@@ -455,8 +465,8 @@ func parse(text string, rules Rules) (Output, error) {
 		if rules.AutomatedTests && !automatedTests.MatchString(plan) {
 			return Output{}, fmt.Errorf(`spec %d (%s) has no "## Automated tests" section in its plan; every spec needs one`, i+1, title)
 		}
-		if i == 0 && rules.RunnerManifest && !strings.Contains(title+"\n"+sp.Summary+"\n"+plan, "qa-runner.yml") {
-			return Output{}, fmt.Errorf("spec 1 (%s) doesn't create qa-runner.yml; the repository has none and the QA Runner needs it, so the first spec creates it", title)
+		if i == 0 && rules.RunnerManifest && !strings.Contains(title+"\n"+sp.Summary+"\n"+plan, "shipwerk.yml") {
+			return Output{}, fmt.Errorf("spec 1 (%s) doesn't write shipwerk.yml; the repository's has no service section and the QA Runner needs it, so the first spec adds it", title)
 		}
 		var deps []int64
 		for _, d := range sp.Deps {

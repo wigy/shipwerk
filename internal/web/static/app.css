@@ -56,6 +56,8 @@ main { padding:1.75rem 2rem 3rem; min-width:0; }
 .side-project { display:flex; align-items:center; gap:.65rem; padding:.45rem .5rem .85rem; margin-bottom:.35rem; border-bottom:1px solid var(--line); color:var(--fg); }
 .side-project:hover { text-decoration:none; }
 .side-mark { display:inline-grid; place-items:center; flex:none; width:2.1rem; height:2.1rem; border-radius:8px; background:linear-gradient(135deg,#3654d9,#7a5af8); color:#fff; font-weight:700; text-transform:uppercase; }
+img.side-mark { background:none; }
+.with-mark { display:flex; align-items:center; gap:.6rem; }
 .side-name { display:flex; flex-direction:column; min-width:0; line-height:1.2; }
 .side-name strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .side-name small { color:var(--muted); font-size:.75rem; }

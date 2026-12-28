@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/wigy/shipwerk/internal/agentkit"
+	"github.com/wigy/shipwerk/internal/manifest"
 	"github.com/wigy/shipwerk/internal/planner"
 	"github.com/wigy/shipwerk/internal/store"
 )
@@ -95,6 +96,9 @@ func Prompt(in Input) string {
 		b.WriteString("No code is available.\n")
 	} else {
 		b.WriteString(strings.Join(in.Code, "\n") + "\n")
+	}
+	if in.Project.Icon == "" {
+		b.WriteString("\n" + manifest.IconGuide)
 	}
 	b.WriteString("\nFind or sketch the project's vision and map its code into modules.")
 	return b.String()

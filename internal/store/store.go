@@ -125,6 +125,7 @@ type Project struct {
 	ID          int64
 	Name        string
 	Description string
+	Icon        string // SVG (manifest.CleanIcon), empty until there is one
 	StoppedAt   string // set while the project is stopped (StopProject)
 	StoppedBy   string
 }
@@ -132,7 +133,7 @@ type Project struct {
 // Stopped tells whether nothing new may start in the project.
 func (p Project) Stopped() bool { return p.StoppedAt != "" }
 
-const projectColumns = `p.id, p.name, p.description, COALESCE(p.stopped_at, ''), COALESCE(a.name, '')
+const projectColumns = `p.id, p.name, p.description, p.icon, COALESCE(p.stopped_at, ''), COALESCE(a.name, '')
 	FROM projects p LEFT JOIN actors a ON a.id = p.stopped_by`
 
 type Context struct {
@@ -175,7 +176,7 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 	var out []Project
 	for rows.Next() {
 		var p Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.StoppedAt, &p.StoppedBy); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Icon, &p.StoppedAt, &p.StoppedBy); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -187,7 +188,7 @@ func (s *Store) Project(ctx context.Context, id int64) (Project, error) {
 	var p Project
 	err := s.db.QueryRowContext(ctx,
 		`SELECT `+projectColumns+` WHERE p.id = ?`, id).
-		Scan(&p.ID, &p.Name, &p.Description, &p.StoppedAt, &p.StoppedBy)
+		Scan(&p.ID, &p.Name, &p.Description, &p.Icon, &p.StoppedAt, &p.StoppedBy)
 	return p, notFound(err)
 }
 
