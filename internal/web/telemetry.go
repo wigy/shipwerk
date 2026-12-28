@@ -118,6 +118,12 @@ func (s *Server) telemetryPage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	status, err := s.telemetryStatus(ctx, p.ID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	data["Status"], data["CanSetUp"] = status, s.opts.Work != nil
 	if db := s.opts.Telemetry; db != nil {
 		seen, err := db.Seen(ctx, p.ID, q.since.Add(-30*24*time.Hour))
 		if err != nil {

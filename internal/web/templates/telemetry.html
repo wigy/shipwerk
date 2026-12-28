@@ -16,6 +16,19 @@
 </section>
 {{if not .Enabled}}<p class="muted">Telemetry is not available in this server.</p>{{else}}
 
+{{with .Status}}
+<section class="card" id="status">
+  <div class="bar"><h2>Status</h2>
+    {{if .ItemID}}<a class="button small" href="/projects/{{$id}}/work/{{.ItemID}}">Setup is under way</a>
+    {{else if and .Missing $.CanSetUp}}<form method="post" action="/projects/{{$id}}/telemetry/setup"><button type="submit">Set up telemetry</button></form>{{end}}</div>
+  <ul class="list compact">
+    {{range .Checks}}<li>{{if .OK}}<span class="pill pill-release-done">ok</span>{{else}}<span class="pill">missing</span>{{end}} {{.Text}}{{if .Dep}} <a class="small" href="/projects/{{$id}}/deployments/{{.Dep}}">log</a>{{end}}</li>
+    {{end}}
+  </ul>
+  {{if and .Missing (not .ItemID) $.CanSetUp}}<p class="muted small">Shipwerk passes the settings, but the app's own code does the reporting. <strong>Set up telemetry</strong> starts a work item for the agents to add or fix that code; it goes through specs, coding, QA and release like any other. Untick above what the app doesn't have, such as a database.</p>{{end}}
+</section>
+{{end}}
+
 <form method="get" class="filters">
   <label>Period <select name="window">{{range .Windows}}<option value="{{.Key}}"{{if eq .Key $q.Window}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
   <label>Environment <select name="env"><option value="">all</option>{{range .Seen.Envs}}<option value="{{.}}"{{if eq . $q.Env}} selected{{end}}>{{if .}}{{.}}{{else}}(none){{end}}</option>{{end}}</select></label>
@@ -23,7 +36,7 @@
   <label>Compare with <select name="compare"><option value="">nothing</option>{{range .Seen.Versions}}{{if .}}<option value="{{.}}"{{if eq . $q.Compare}} selected{{end}}>{{.}}</option>{{end}}{{end}}</select></label>
   <button type="submit" class="secondary">Show</button>
 </form>
-{{if .Seen.Last.IsZero}}<p class="warn">No telemetry has arrived yet. See <a href="#setup">setup</a> below.</p>
+{{if .Seen.Last.IsZero}}<p class="warn">No telemetry has arrived yet. The <a href="#status">status</a> above shows what is missing.</p>
 {{else}}<p class="muted small">Data last arrived in the minute of {{.Seen.Last.Format "2006-01-02 15:04"}} UTC.</p>{{end}}
 
 {{range .Kinds}}{{$kind := .}}{{$rows := index $.Sections .}}

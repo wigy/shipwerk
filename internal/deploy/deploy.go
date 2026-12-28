@@ -253,7 +253,7 @@ func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, comm
 	}
 	logw.Printf("Deploying %s %s to %s\n", t.RepoName, name, t.Label())
 	if len(otel) > 0 {
-		logw.Printf("The app sends OpenTelemetry data to Shipwerk (OTEL_* variables)\n")
+		logw.Printf("The app gets the settings to send telemetry to Shipwerk %s\n", telemetryMark)
 	} else if otelNote != "" {
 		logw.Printf("%s\n", otelNote)
 	}

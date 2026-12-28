@@ -64,3 +64,11 @@ func (d *Deployer) telemetryEnv(ctx context.Context, t store.DeployTarget, ver s
 func attrValue(s string) string {
 	return strings.NewReplacer("%", "%25", ",", "%2C", "=", "%3D", " ", "%20").Replace(s)
 }
+
+// telemetryMark ends the log line of a deployment that passed the app the
+// telemetry settings.
+const telemetryMark = "(OTEL_* variables)"
+
+// PassedTelemetry tells from a deployment's log whether it passed the app
+// the telemetry settings.
+func PassedTelemetry(log string) bool { return strings.Contains(log, telemetryMark) }

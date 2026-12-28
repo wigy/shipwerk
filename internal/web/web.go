@@ -238,6 +238,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /projects/{id}/releases/{rel}/production", s.deployOldRelease(store.EnvProduction))
 	mux.HandleFunc("GET /projects/{id}/telemetry", s.telemetryPage)
 	mux.HandleFunc("GET /projects/{id}/telemetry/{kind}", s.telemetryNamePage)
+	mux.HandleFunc("POST /projects/{id}/telemetry/setup", s.setUpTelemetry)
 	mux.HandleFunc("POST /projects/{id}/telemetry/token", s.replaceTelemetryToken)
 	mux.HandleFunc("PUT /projects/{id}/telemetry/kinds", s.saveTelemetryKinds)
 	mux.HandleFunc("GET /overview", s.overview)
