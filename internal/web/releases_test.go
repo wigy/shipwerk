@@ -114,6 +114,45 @@ func TestReleasesPage(t *testing.T) {
 	if res, _ := e.post(t, "/projects/1/releases/99/retry", url.Values{}); res.StatusCode != http.StatusNotFound {
 		t.Errorf("retry of nothing: %d", res.StatusCode)
 	}
+
+	// And to production, once there is one.
+	prod := strings.TrimSuffix(old, "qa") + "production"
+	if strings.Contains(get(t, e.ts.URL+"/projects/1/releases"), "Deploy to production") {
+		t.Error("Deploy to production offered without a production server")
+	}
+	if res, body := e.post(t, prod, url.Values{}); res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Production has no deployment configured") {
+		t.Errorf("production deploy without a server: %d", res.StatusCode)
+	}
+	if err := e.st.SetDeployTarget(ctx, store.DeployTarget{ProjectID: 1, Env: store.EnvProduction, RepositoryID: repo[0].ID,
+		Host: "p", Dir: "/srv/app", Container: "app", URL: e.ts.URL + "/healthz"}, e.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(t, e.ts.URL+"/projects/1/releases"); !strings.Contains(body, `action="`+prod+`"`) || !strings.Contains(body, `data-confirm="Deploy v0.2.0 to production?"`) {
+		t.Error("history lacks Deploy to production, or it doesn't ask")
+	}
+	if res, _ := e.post(t, prod, url.Values{}); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("old release to production: %d", res.StatusCode)
+	}
+	d.Wait()
+	if dep, err := e.st.LatestDeployment(ctx, 1, store.EnvProduction); err != nil || dep.Commit != rels[0].Commit || dep.Version != "v0.2.0" || !dep.Up() {
+		t.Errorf("old release in production %+v %v", dep, err)
+	}
+	if body := get(t, e.ts.URL+"/projects/1/releases"); !strings.Contains(body, "In production now.") {
+		t.Error("history doesn't say the release is in production")
+	}
+	if res, _ := e.post(t, "/projects/1/releases/99/production", url.Values{}); res.StatusCode != http.StatusNotFound {
+		t.Errorf("missing release to production: %d", res.StatusCode)
+	}
+	// A failed release is retried instead: its tag may be missing.
+	if err := e.st.SetReleaseError(ctx, rels[0].ID, "pushing the tag failed"); err != nil {
+		t.Fatal(err)
+	}
+	if res, body := e.post(t, prod, url.Values{}); res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "retry it instead") || strings.Contains(body, `action="`+prod+`"`) {
+		t.Errorf("failed release to production: %d", res.StatusCode)
+	}
+	if err := e.st.SetReleaseError(ctx, rels[0].ID, ""); err != nil {
+		t.Fatal(err)
+	}
 	if rel, err := e.st.ItemRelease(ctx, id, ""); err != nil || rel.Version != "v0.2.0" {
 		t.Errorf("item release %+v %v", rel, err)
 	}

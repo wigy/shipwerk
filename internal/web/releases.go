@@ -198,41 +198,49 @@ func (s *Server) deployReleaseQA(w http.ResponseWriter, r *http.Request) {
 		s.renderReleases(w, r, p, plan.Problem, http.StatusUnprocessableEntity)
 		return
 	}
-	s.deployCommitQA(w, r, p, plan.Commit, "")
+	s.deployCommit(w, r, p, store.EnvQA, plan.Commit, "")
 }
 
-// deployOldReleaseQA deploys a release already made to the QA server.
-func (s *Server) deployOldReleaseQA(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.loadProject(w, r)
-	if !ok {
-		return
+// deployOldRelease deploys a release already made to env's server again, on
+// production also to go back to an older version.
+func (s *Server) deployOldRelease(env string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, ok := s.loadProject(w, r)
+		if !ok {
+			return
+		}
+		id, err := strconv.ParseInt(r.PathValue("rel"), 10, 64)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		rel, err := s.store.Release(r.Context(), p.ID, id)
+		if errors.Is(err, store.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		if env == store.EnvProduction && rel.Status == store.ReleaseFailed {
+			// Retry also makes the tag that may be missing.
+			s.renderReleases(w, r, p, rel.Version+" failed: retry it instead", http.StatusUnprocessableEntity)
+			return
+		}
+		s.deployCommit(w, r, p, env, rel.Commit, rel.Version)
 	}
-	id, err := strconv.ParseInt(r.PathValue("rel"), 10, 64)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	rel, err := s.store.Release(r.Context(), p.ID, id)
-	if errors.Is(err, store.ErrNotFound) {
-		http.NotFound(w, r)
-		return
-	}
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	s.deployCommitQA(w, r, p, rel.Commit, rel.Version)
 }
 
-// deployCommitQA deploys commit to the QA server and returns to the
-// releases page. An empty version is named by the deployer.
-func (s *Server) deployCommitQA(w http.ResponseWriter, r *http.Request, p store.Project, commit, version string) {
+// deployCommit deploys commit to env's server and returns to the releases
+// page. An empty version is named by the deployer.
+func (s *Server) deployCommit(w http.ResponseWriter, r *http.Request, p store.Project, env, commit, version string) {
 	ctx := r.Context()
 	err := error(errNoDeployer)
 	if s.opts.Deployer != nil {
-		_, err = s.opts.Deployer.Deploy(ctx, deploy.Request{ProjectID: p.ID, Env: store.EnvQA, Commit: commit, Version: version, ActorID: s.who(ctx).ID})
+		_, err = s.opts.Deployer.Deploy(ctx, deploy.Request{ProjectID: p.ID, Env: env, Commit: commit, Version: version, ActorID: s.who(ctx).ID})
 		if errors.Is(err, store.ErrNotFound) {
-			err = store.ValidationError("QA has no deployment configured: add one in the project's settings")
+			err = store.ValidationError(store.EnvLabel(env) + " has no deployment configured: add one in the project's settings")
 		}
 	}
 	switch {

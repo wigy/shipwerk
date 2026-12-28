@@ -96,6 +96,11 @@
       {{if $.QAHolder}}data-confirm="Job {{$.QAHolder}} is being tested on QA. Deploy {{.Version}} there in its place?"{{end}}><button type="submit" class="secondary small">Deploy to QA</button></form>
     {{$commit := .Commit}}{{with $.QA}}{{if eq .Commit $commit}}{{if .Up}}<span class="muted small">On QA now.</span>{{if .URL}} <a class="button small" href="{{.URL}}" target="_blank" rel="noopener">Open app ↗</a>{{end}}{{else if eq .Status "running"}}<span class="muted small">Deploying to QA…</span>{{end}}{{end}}{{end}}
     {{end}}
+    {{if and $.ProductionTarget (ne .Status "failed")}}{{$version := .Version}}
+    <form method="post" action="/projects/{{$id}}/releases/{{.ID}}/production" class="inline"
+      data-confirm="Deploy {{.Version}} to production{{with $.Production}}{{if and .Up .Version (ne .Version $version)}} in place of {{.Version}}{{end}}{{end}}?"><button type="submit" class="secondary small">Deploy to production</button></form>
+    {{$commit := .Commit}}{{with $.Production}}{{if eq .Commit $commit}}{{if .Up}}<span class="muted small">In production now.</span>{{else if eq .Status "running"}}<span class="muted small">Deploying to production…</span>{{end}}{{end}}{{end}}
+    {{end}}
   </li>
   {{end}}
 </ul>
