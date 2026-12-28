@@ -246,6 +246,11 @@ func (l *Launcher) run(ctx context.Context, agent store.Agent, runID int64, in I
 		return l.Store.FailRun(bg, runID, "", "copying the code: "+err.Error(), 0, 0)
 	}
 	defer code.Remove()
+	if in.Request != nil {
+		if err := l.attach(ctx, *in.Request, code.Dir); err != nil {
+			return l.Store.FailRun(bg, runID, "", "copying the request's files: "+err.Error(), 0, 0)
+		}
+	}
 	return l.ask(ctx, agent, runID, in, code, apply)
 }
 
@@ -259,7 +264,7 @@ func (l *Launcher) ask(ctx context.Context, agent store.Agent, runID int64, in I
 		in.QARunner = &m
 	}
 	prompt, parse := Prompt(in), Parser(Rules{ManualTest: in.ManualTesting, AutomatedTests: checkpoint.TestsRequirement(in.AutomatedTests) != "",
-		RunnerManifest: in.QARunner.MustCreate(), Known: known(in.OtherSpecs), Task: in.Task != nil})
+		RunnerManifest: in.QARunner.MustCreate(), Known: known(in.OtherSpecs), Task: in.Task != nil, Request: in.Request != nil})
 	system := System(agent.SystemPrompt)
 	if in.Task != nil {
 		system = taskSystem(agent.SystemPrompt)
@@ -278,6 +283,9 @@ func (l *Launcher) ask(ctx context.Context, agent store.Agent, runID int64, in I
 			return l.Store.FailRun(bg, runID, text, "the agent reported an error: "+clip(text), inTok, outTok)
 		}
 		out, perr := parse(text)
+		if perr == nil && out.Declined != "" {
+			return l.Store.FailRun(bg, runID, text, DeclinedPrefix+out.Declined, inTok, outTok)
+		}
 		if perr == nil {
 			if err := apply(ctx, runID, out, text, inTok, outTok); err != nil {
 				return errors.Join(err, l.Store.FailRun(bg, runID, text, "saving result: "+err.Error(), inTok, outTok))
@@ -355,6 +363,13 @@ func (l *Launcher) WorkItem(ctx context.Context, w store.WorkItem, feedback []st
 		if m.ID == w.ModuleID {
 			in.Module = m
 		}
+	}
+	if w.Requested {
+		r, err := l.Store.AppRequest(ctx, w.ID)
+		if err != nil {
+			return 0, err
+		}
+		in.Request = &r
 	}
 	if in.ExistingSpecs, err = l.Store.WorkItemSpecs(ctx, w.ProjectID, w.ID); err != nil {
 		return 0, err

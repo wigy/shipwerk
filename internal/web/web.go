@@ -219,6 +219,8 @@ func (s *Server) Handler() http.Handler {
 	s.itemRoutes(mux)
 	mux.HandleFunc("GET /projects/{id}/settings", s.projectSettings)
 	mux.HandleFunc("PUT /projects/{id}/settings/jobs", s.saveMaxJobs)
+	mux.HandleFunc("POST /projects/{id}/settings/requests", s.saveRequestSettings)
+	mux.HandleFunc("GET /projects/{id}/work/{item}/files/{file}", s.requestFile)
 	mux.HandleFunc("PUT /projects/{id}/releases/settings", s.saveReleaseSettings)
 	mux.HandleFunc("POST /projects/{id}/repositories", s.addRepository)
 	mux.HandleFunc("PUT /projects/{id}/repositories/{repo}", s.saveRepository)
@@ -267,17 +269,17 @@ func (s *Server) Handler() http.Handler {
 	// Requests are recorded inside sign-in, where the ServeMux's pattern
 	// names them, and outside withUser, whose writer render looks for.
 	app := sameOrigin(s.withAuth(instrument.Handler(s.withUser(mux))))
-	if s.opts.OTLP == nil {
-		return app
-	}
-	// Apps' exporters authenticate with the project's token, not a
-	// sign-in, and send no Origin.
+	// Apps authenticate with a token of the project, not a sign-in, and
+	// send no Origin.
 	outer := http.NewServeMux()
-	outer.Handle("/otlp/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Receiving telemetry isn't reported, or Shipwerk sending its own
-		// telemetry to itself would report on every export.
-		s.opts.OTLP.ServeHTTP(w, r.WithContext(instrument.Suppress(r.Context())))
-	}))
+	outer.Handle("/api/", instrument.Handler(s.requestsAPI()))
+	if s.opts.OTLP != nil {
+		outer.Handle("/otlp/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Receiving telemetry isn't reported, or Shipwerk sending its own
+			// telemetry to itself would report on every export.
+			s.opts.OTLP.ServeHTTP(w, r.WithContext(instrument.Suppress(r.Context())))
+		}))
+	}
 	outer.Handle("/", app)
 	return outer
 }

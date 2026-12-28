@@ -40,6 +40,8 @@
   {{if .Allowed.cancel}}
   <form method="post" action="/projects/{{.Project.ID}}/work/{{.Item.ID}}/actions" data-confirm="Cancel this item? Its current work is stopped and it can't be restarted.">
     <input type="hidden" name="version" value="{{.Item.Version}}">
+    {{if .Item.Requested}}<label class="small" for="why">Why, for the person who asked <span class="muted">(optional; the app shows it to them)</span></label>
+    <textarea id="why" name="comment" rows="2">{{.Declined}}</textarea>{{end}}
     <button type="submit" name="event" value="cancel" class="reject small">Cancel item</button>
   </form>
   {{end}}
@@ -49,7 +51,11 @@
 <section class="card">
   {{if .Item.ModuleTitle}}<p class="muted small">Module: <a href="/projects/{{.Project.ID}}/planning#m-{{.Item.ModuleKey}}">{{.Item.ModuleTitle}}</a></p>{{end}}
   {{if .Item.DescriptionMD}}<div class="md">{{.DescriptionHTML}}</div>{{else}}<p class="muted">No description.</p>{{end}}
-  <p class="muted small">Created {{.Item.CreatedAt}} by {{.Item.CreatedBy}}</p>
+  {{if .Item.Requested}}{{$r := .Request}}
+  <p class="muted small">Sent by the app {{.Item.CreatedAt}}{{with $r.Requester}}, asked for by <strong>{{.}}</strong>{{end}} (its reference: <code>{{$r.Ref}}</code>). The text above is that person's: read it before you start the work.</p>
+  {{if $r.Files}}<p class="small">Attached: {{range $i, $f := $r.Files}}{{if $i}}, {{end}}<a href="/projects/{{$.Project.ID}}/work/{{$.Item.ID}}/files/{{.ID}}">{{.Name}}</a>{{end}}</p>{{end}}
+  {{with $r.Instructions}}<details class="small"><summary>The app's instructions for the agents</summary><pre class="log small">{{.}}</pre></details>{{end}}
+  {{else}}<p class="muted small">Created {{.Item.CreatedAt}} by {{.Item.CreatedBy}}</p>{{end}}
 </section>
 
 <section>

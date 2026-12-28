@@ -123,6 +123,20 @@ func (s *Service) Create(ctx context.Context, w store.WorkItem, start bool, acto
 	return id, s.Apply(ctx, w.ProjectID, id, EvStart, actorID, "", 1)
 }
 
+// CreateRequested is Create for a request a project's app sent; one it sent
+// before is found instead, and created is false.
+func (s *Service) CreateRequested(ctx context.Context, w store.WorkItem, r store.AppRequest, start bool, actorID int64) (id int64, created bool, err error) {
+	d, ok := Definitions[w.Type]
+	if !ok {
+		return 0, false, store.ValidationError("type: feature or bug")
+	}
+	id, created, err = s.st.CreateAppRequest(ctx, w, r, d.Stages[0].Key, actorID)
+	if err != nil || !created || !start {
+		return id, created, err
+	}
+	return id, created, s.Apply(ctx, w.ProjectID, id, EvStart, actorID, "", 1)
+}
+
 // Allowed lists what a person may do with the item now.
 func (s *Service) Allowed(ctx context.Context, w store.WorkItem) ([]string, error) {
 	d, err := s.Definition(ctx, w)

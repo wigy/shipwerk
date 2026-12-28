@@ -68,6 +68,7 @@ type WorkItem struct {
 	CreatedBy     string
 	CreatedAt     string
 	UpdatedAt     string
+	Requested     bool // the project's app sent it (AppRequest)
 }
 
 // What an active stage run waits for.
@@ -158,7 +159,7 @@ const workItemColumns = `
 	w.id, w.project_id, w.type, w.title, w.description_md, COALESCE(w.module_id, 0),
 	COALESCE(m.key, ''), COALESCE(m.title, ''), w.stage, w.state, w.paused, w.message,
 	COALESCE((SELECT r.waits FROM work_item_runs r WHERE r.work_item_id = w.id AND r.status = 'active'), ''), w.version,
-	c.name, w.created_at, w.updated_at
+	c.name, w.created_at, w.updated_at, EXISTS (SELECT 1 FROM app_requests q WHERE q.work_item_id = w.id)
 	FROM work_items w
 	JOIN actors c ON c.id = w.created_by
 	LEFT JOIN modules m ON m.id = w.module_id`
@@ -166,7 +167,7 @@ const workItemColumns = `
 func scanWorkItem(sc interface{ Scan(...any) error }) (WorkItem, error) {
 	var w WorkItem
 	err := sc.Scan(&w.ID, &w.ProjectID, &w.Type, &w.Title, &w.DescriptionMD, &w.ModuleID, &w.ModuleKey,
-		&w.ModuleTitle, &w.Stage, &w.State, &w.Paused, &w.Message, &w.Waits, &w.Version, &w.CreatedBy, &w.CreatedAt, &w.UpdatedAt)
+		&w.ModuleTitle, &w.Stage, &w.State, &w.Paused, &w.Message, &w.Waits, &w.Version, &w.CreatedBy, &w.CreatedAt, &w.UpdatedAt, &w.Requested)
 	return w, err
 }
 

@@ -81,7 +81,9 @@ type Input struct {
 	// TaskNotes what looking at the code beforehand gave.
 	Task      *Task
 	TaskNotes string
-	Feedback  []string
+	// Request, when set, is what the project's app sent as WorkItem.
+	Request  *store.AppRequest
+	Feedback []string
 
 	Questions         []store.Question // asked by the spec writer about this module
 	PlanningQuestions []store.Question
@@ -174,6 +176,7 @@ type Output struct {
 	Specs     []store.Spec
 	Questions []store.Question // Question, Reason and Suggestion are set
 	Report    string           // of a task
+	Declined  string           // why a request needs no change
 }
 
 func System(agentPrompt string) string {
@@ -227,7 +230,9 @@ func Prompt(in Input) string {
 			kind = "Bug to fix"
 		}
 		fmt.Fprintf(&b, "\n# %s: %s\n", kind, w.Title)
-		if d := strings.TrimSpace(w.DescriptionMD); d != "" {
+		if in.Request != nil {
+			b.WriteString(requestPrompt(*w, *in.Request))
+		} else if d := strings.TrimSpace(w.DescriptionMD); d != "" {
 			b.WriteString("\n" + d + "\n")
 		}
 	}
@@ -436,6 +441,8 @@ type Rules struct {
 	RunnerManifest bool
 	// Task: the reply has a report, and may have nothing else.
 	Task bool
+	// Request: the reply may decline instead.
+	Request bool
 }
 
 // Parser returns a parser that also applies rules.
@@ -452,8 +459,9 @@ func parse(text string, rules Rules) (Output, error) {
 		return Output{}, err
 	}
 	var r struct {
-		Report string `json:"report"`
-		Specs  []struct {
+		Report  string `json:"report"`
+		Decline string `json:"decline"`
+		Specs   []struct {
 			Title   string `json:"title"`
 			Summary string `json:"summary"`
 			Plan    string `json:"plan"`
@@ -509,6 +517,13 @@ func parse(text string, rules Rules) (Output, error) {
 		if t := strings.TrimSpace(q.Question); t != "" {
 			out.Questions = append(out.Questions, store.Question{Question: t, Reason: strings.TrimSpace(q.Reason), Suggestion: strings.TrimSpace(q.Suggest)})
 		}
+	}
+	if d := strings.TrimSpace(r.Decline); d != "" && rules.Request {
+		if len(out.Specs) > 0 || len(out.Questions) > 0 {
+			return Output{}, errors.New("reply declines the request and also has specs or questions; choose one")
+		}
+		out.Declined = d
+		return out, nil
 	}
 	if !rules.Task && len(out.Specs) == 0 && len(out.Questions) == 0 {
 		return Output{}, errors.New("reply has no specs and no questions")

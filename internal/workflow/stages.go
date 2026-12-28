@@ -19,6 +19,21 @@ type SpecWriter interface {
 	Stop(ctx context.Context, runID, actorID int64) error
 }
 
+const (
+	declinedMessage = "The spec writer found nothing to change: "
+	declinedAdvice  = " Cancel the item if you agree, or retry."
+)
+
+// Declined returns the spec writer's reason when it found that an item needs
+// no change, else "".
+func Declined(w store.WorkItem) string {
+	why, ok := strings.CutPrefix(w.Message, declinedMessage)
+	if !ok || w.State != store.WorkFailed {
+		return ""
+	}
+	return strings.TrimSuffix(why, declinedAdvice)
+}
+
 // SpecsStage writes an item's specs with the spec writer agent. When the
 // item's workflow asks for approval after specs, the specs wait for it (the
 // approval approves them); otherwise they are approved at once.
@@ -107,6 +122,10 @@ func (h SpecsStage) Poll(ctx context.Context, run Run, ref string) (Outcome, err
 			return Outcome{Status: Pending, Message: "Restarted the spec writer after a server restart.", Ref: ref}, nil
 		case "stopped":
 			return Outcome{Status: Failed, Message: "The spec run was stopped by " + r.StoppedBy + "."}, nil
+		}
+		if why, ok := strings.CutPrefix(r.Error, store.DeclinedPrefix); ok {
+			return Outcome{Status: Failed, ActorID: agent.ActorID,
+				Message: declinedMessage + why + declinedAdvice}, nil
 		}
 		return Outcome{Status: Failed, Message: "The spec writer failed: " + r.Error}, nil
 	}

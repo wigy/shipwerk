@@ -351,3 +351,28 @@ func TestDeployRollback(t *testing.T) {
 		t.Errorf("nothing kept: %d\n%s", code, out)
 	}
 }
+
+// Only production gets the requests API, and only while the project takes
+// requests.
+func TestRequestsEnv(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t, "true")
+	e.d.TelemetryURL = "https://shipwerk.example.com/"
+	prod := store.DeployTarget{ProjectID: 1, Env: store.EnvProduction, Kind: store.TargetSSH}
+	if env, err := e.d.requestsEnv(ctx, prod); err != nil || env != nil {
+		t.Errorf("off: %v, %v", env, err)
+	}
+	if err := e.st.ReplaceRequestToken(ctx, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	set, _ := e.st.ProjectRequestSettings(ctx, 1)
+	env, err := e.d.requestsEnv(ctx, prod)
+	if err != nil || strings.Join(env, " ") != "SHIPWERK_API_URL=https://shipwerk.example.com/api/v1 SHIPWERK_API_TOKEN="+string(set.Token) {
+		t.Errorf("on: %v, %v", env, err)
+	}
+	qa := prod
+	qa.Env = store.EnvQA
+	if env, _ := e.d.requestsEnv(ctx, qa); env != nil {
+		t.Errorf("qa: %v", env)
+	}
+}

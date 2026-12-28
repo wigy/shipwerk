@@ -2,7 +2,7 @@
 {{define "content"}}
 <h1>Settings</h1>
 <p class="muted">Only for this project. Agent settings and the global checkpoints are under <a href="/settings">Settings</a>. The <a href="/projects/{{.Project.ID}}/setup">setup wizard</a> goes through the main choices step by step.</p>
-<nav class="tabs"><a href="#repositories">Git repositories</a><a href="#deployment">Deployment</a><a href="#checkpoints">Checkpoints</a></nav>
+<nav class="tabs"><a href="#repositories">Git repositories</a><a href="#deployment">Deployment</a><a href="#requests">App requests</a><a href="#checkpoints">Checkpoints</a></nav>
 
 <h2 id="repositories">Git repositories</h2>
 <p class="muted small">Where the project's code lives. Changes save automatically. Shipwerk keeps its own clone of each, which agents work from.</p>
@@ -69,6 +69,24 @@
     <span id="jobs-status" class="muted small"></span>
   </form>
   <p class="muted small">How many of this project's specs Shipwerk codes at once (jobs queued, running or waiting for a person); 0 means no limit. Jobs that run side by side often change the same files and keep having to merge each other's work, so one at a time is the default. You can still start a spec yourself.</p>
+</section>
+
+<h2 id="requests">App requests</h2>
+<section class="card">
+  <p class="muted small">The project's app can send its users' bug reports and wishes here. Each becomes a <a href="/projects/{{.Project.ID}}/work">work item</a>, and the app can ask how it is doing.</p>
+  {{with .Requests}}
+  <form method="post" action="/projects/{{$.Project.ID}}/settings/requests" class="checks">
+    <label><input type="checkbox" name="start_bugs" value="1"{{if .StartBugs}} checked{{end}}> Bugs start on their own</label>
+    <label><input type="checkbox" name="start_features" value="1"{{if .StartFeatures}} checked{{end}}> Features start on their own</label>
+    <p class="muted small">Otherwise each waits until a person starts it. Anyone who can use the app can write these, and the agents act on them: let them start on their own only while a person approves the specs or confirms the merge.</p>
+    <div class="actions"><button type="submit">Save</button>
+      <button type="submit" class="secondary" name="action" value="token" data-confirm="Replace the token? The app can't send requests until it is deployed again.">Replace token</button>
+      <button type="submit" class="secondary" name="action" value="off" data-confirm="Take no more requests? The app's token stops working. The work items stay.">Turn off</button></div>
+  </form>
+  <p class="muted small">Production deployments pass the app <code>SHIPWERK_API_URL</code> and <code>SHIPWERK_API_TOKEN</code>. Deploy after turning this on. Token made by {{.CreatedBy}} {{.CreatedAt}}; it only lets its holder send requests and follow those.</p>
+  {{else}}
+  <form method="post" action="/projects/{{.Project.ID}}/settings/requests"><button type="submit" name="action" value="token">Take requests from the app</button></form>
+  {{end}}
 </section>
 
 <h2 id="checkpoints">Checkpoints</h2>

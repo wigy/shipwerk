@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -122,6 +123,10 @@ func (d *Deployer) Deploy(ctx context.Context, req Request) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	api, err := d.requestsEnv(ctx, t)
+	if err != nil {
+		return 0, err
+	}
 	runnerAPI := ""
 	if t.Runner() {
 		runnerAPI = t.RunnerAPI // so a restart resumes it
@@ -131,7 +136,7 @@ func (d *Deployer) Deploy(ctx context.Context, req Request) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	d.background(id, func(ctx context.Context) { d.run(ctx, id, t, commit, ver, otel, otelNote) })
+	d.background(id, func(ctx context.Context) { d.run(ctx, id, t, commit, ver, otel, otelNote, api) })
 	return id, nil
 }
 
@@ -245,7 +250,7 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
-func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, commit, ver string, otel []string, otelNote string) {
+func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, commit, ver string, otel []string, otelNote string, api []string) {
 	logw := &logWriter{st: d.Store, id: id}
 	name := commit[:12]
 	if ver != "" {
@@ -257,13 +262,16 @@ func (d *Deployer) run(ctx context.Context, id int64, t store.DeployTarget, comm
 	} else if otelNote != "" {
 		logw.Printf("%s\n", otelNote)
 	}
+	if len(api) > 0 {
+		logw.Printf("Passing the app the requests API (SHIPWERK_API_* variables)\n")
+	}
 	var err error
 	if t.Runner() {
 		t.URL, err = d.launch(ctx, id, t, commit, "", logw)
 	} else if t.Local() {
-		err = d.local(ctx, t, commit, ver, otel, logw)
+		err = d.local(ctx, t, commit, ver, slices.Concat(otel, api), logw)
 	} else {
-		err = d.remote(ctx, t, commit, ver, otel, logw)
+		err = d.remote(ctx, t, commit, ver, slices.Concat(otel, api), logw)
 	}
 	var h hooks
 	if t.Kind == store.TargetSSH {

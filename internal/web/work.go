@@ -39,6 +39,8 @@ type workRow struct {
 
 func (s *Server) attention(ctx context.Context, w store.WorkItem) string {
 	switch {
+	case w.State == store.WorkNew && w.Requested:
+		return "request"
 	case w.State == store.WorkApproval:
 		return "approval"
 	case w.State == store.WorkFailed:
@@ -309,6 +311,11 @@ func (s *Server) renderWorkItem(w http.ResponseWriter, r *http.Request, p store.
 		s.fail(w, err)
 		return
 	}
+	request, err := s.store.AppRequest(ctx, item.ID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.fail(w, err)
+		return
+	}
 	var stages []stageView
 	state := "done"
 	for _, st := range def.Stages {
@@ -328,7 +335,7 @@ func (s *Server) renderWorkItem(w http.ResponseWriter, r *http.Request, p store.
 	}
 	// Newest first.
 	slices.Reverse(history)
-	s.renderStatus(w, code, "work_item", map[string]any{"Project": p, "Item": item,
+	s.renderStatus(w, code, "work_item", map[string]any{"Project": p, "Item": item, "Request": request, "Declined": workflow.Declined(item),
 		"DescriptionHTML": s.renderHTML(item.DescriptionMD), "Stages": stages, "Allowed": allowed,
 		"Manual": work.Manual(item.Stage), "History": history, "Specs": rows, "Questions": questions,
 		"Message": msg, "QA": qa, "Active": item.State == store.WorkRunning || item.State == store.WorkReady})

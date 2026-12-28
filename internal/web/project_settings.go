@@ -64,6 +64,13 @@ func (s *Server) renderProjectSettingsWith(w http.ResponseWriter, r *http.Reques
 		s.fail(w, err)
 		return
 	}
+	var requests *store.RequestSettings
+	if set, err := s.store.ProjectRequestSettings(r.Context(), p.ID); err == nil {
+		requests = &set
+	} else if !errors.Is(err, store.ErrNotFound) {
+		s.fail(w, err)
+		return
+	}
 	code := http.StatusOK
 	if addErr != "" || deployErr != "" {
 		code = http.StatusUnprocessableEntity
@@ -71,7 +78,7 @@ func (s *Server) renderProjectSettingsWith(w http.ResponseWriter, r *http.Reques
 	s.renderStatus(w, code, "project_settings", map[string]any{
 		"Project": p, "Repos": s.repoViews(repos), "Draft": draft, "AddError": addErr,
 		"Checkpoints": groupProjectCheckpoints(cps), "Envs": envs, "Deployments": deployments,
-		"CanDeploy": s.opts.Deployer != nil, "MaxJobs": maxJobs, "MaxJobsLimit": store.MaxJobsLimit,
+		"CanDeploy": s.opts.Deployer != nil, "MaxJobs": maxJobs, "MaxJobsLimit": store.MaxJobsLimit, "Requests": requests,
 	})
 }
 

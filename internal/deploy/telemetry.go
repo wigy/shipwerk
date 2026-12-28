@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/wigy/shipwerk/internal/store"
@@ -72,3 +73,27 @@ const telemetryMark = "(OTEL_* variables)"
 // PassedTelemetry tells from a deployment's log whether it passed the app
 // the telemetry settings.
 func PassedTelemetry(log string) bool { return strings.Contains(log, telemetryMark) }
+
+// requestsEnv tells the app in production where to send its users' requests,
+// while the project takes them. Other environments get nothing: a test
+// server's requests aren't work.
+func (d *Deployer) requestsEnv(ctx context.Context, t store.DeployTarget) ([]string, error) {
+	if t.Env != store.EnvProduction || t.Runner() {
+		return nil, nil
+	}
+	base := d.TelemetryURL
+	if t.Local() && d.LocalTelemetryURL != "" {
+		base = d.LocalTelemetryURL
+	}
+	if base == "" {
+		return nil, nil
+	}
+	set, err := d.Store.ProjectRequestSettings(ctx, t.ProjectID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return []string{"SHIPWERK_API_URL=" + strings.TrimRight(base, "/") + "/api/v1", "SHIPWERK_API_TOKEN=" + string(set.Token)}, nil
+}

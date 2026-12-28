@@ -133,7 +133,7 @@ type ProjectCounts struct {
 	WaitingSpecs  int // specs waiting for approval
 	ActiveJobs    int // queued, running or waiting jobs
 	OpenWork      int // work items neither done nor cancelled
-	WorkAttention int // work items waiting for approval or failed
+	WorkAttention int // work items waiting for approval or failed, and the app's requests nobody started
 	WorkApprovals int // work items waiting for approval
 	OpenQuestions int // open questions of any topic, but finished work items'
 	PlanQuestions int // unanswered planning questions
@@ -150,7 +150,8 @@ func (s *Store) ProjectCounts(ctx context.Context, projectID int64) (ProjectCoun
 		(SELECT COUNT(*) FROM specs WHERE project_id = ?1 AND status = 'waiting_approval'),
 		(SELECT COUNT(*) FROM jobs WHERE project_id = ?1 AND status IN ('queued', 'running', 'waiting')),
 		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND state NOT IN ('done', 'cancelled')),
-		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND state IN ('waiting_approval', 'failed')),
+		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND (state IN ('waiting_approval', 'failed') OR
+			state = 'new' AND id IN (SELECT work_item_id FROM app_requests))),
 		(SELECT COUNT(*) FROM work_items WHERE project_id = ?1 AND state = 'waiting_approval'),
 		(SELECT COUNT(*) FROM questions q WHERE q.project_id = ?1 AND `+openQuestion+`),
 		(SELECT COUNT(*) FROM questions WHERE project_id = ?1 AND TRIM(answer) = '' AND topic = ?2),
