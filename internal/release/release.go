@@ -26,6 +26,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wigy/shipwerk/internal/checkout"
@@ -107,8 +108,9 @@ type Plan struct {
 	// already contains.
 	Untested []Item
 	// Other are the commits since the last release that no job made, such
-	// as pull requests people merged themselves: only a person releases
-	// them on their own.
+	// as pull requests people merged themselves: on their own they are
+	// released by a person, or automatically when the project's release
+	// settings say so (outside.go).
 	Other   []Commit
 	Problem string // why there can't be a release now
 }
@@ -124,6 +126,12 @@ type Releaser struct {
 	Checkouts *checkout.Checkouts
 	// Now is the clock (nil: time.Now).
 	Now func() time.Time
+	// CI tells whether commits made outside Shipwerk may be released
+	// automatically (nil: they never are).
+	CI CI
+
+	mu      sync.Mutex
+	outside map[int64]outsideWait // by project
 }
 
 func (r *Releaser) now() time.Time {
@@ -293,6 +301,10 @@ func (r *Releaser) Plan(ctx context.Context, projectID int64) (Plan, error) {
 	return p, nil
 }
 
+// changelogCommit is the subject of Shipwerk's changelog commits. Their
+// author doesn't tell them: Git's environment may set another.
+var changelogCommit = regexp.MustCompile(`^Changelog for v\d+\.\d+\.\d+$`)
+
 // other lists the commits after from up to to that no job merged, but
 // Shipwerk's own changelog commits, oldest first.
 func (r *Releaser) other(ctx context.Context, projectID int64, dir, from, to string) ([]Commit, error) {
@@ -303,17 +315,17 @@ func (r *Releaser) other(ctx context.Context, projectID int64, dir, from, to str
 	if _, err := git(ctx, dir, "cat-file", "-e", from+"^{commit}"); err != nil {
 		return nil, nil // not in this repository (it changed): nothing to tell
 	}
-	out, err := git(ctx, dir, "log", "--reverse", "--first-parent", "--format=%H%x09%ae%x09%s", from+".."+to)
+	out, err := git(ctx, dir, "log", "--reverse", "--first-parent", "--format=%H%x09%s", from+".."+to)
 	if err != nil {
 		return nil, err
 	}
 	var cs []Commit
 	for _, l := range strings.Split(out, "\n") {
-		f := strings.SplitN(l, "\t", 3)
-		if len(f) < 3 || jobs[f[0]] || f[1] == shipwerkEmail && strings.HasPrefix(f[2], "Changelog for ") {
+		f := strings.SplitN(l, "\t", 2)
+		if len(f) < 2 || jobs[f[0]] || changelogCommit.MatchString(f[1]) {
 			continue
 		}
-		cs = append(cs, Commit{SHA: f[0], Subject: f[2]})
+		cs = append(cs, Commit{SHA: f[0], Subject: f[1]})
 	}
 	return cs, nil
 }
@@ -439,6 +451,12 @@ func (r *Releaser) Release(ctx context.Context, projectID int64, version string,
 	if err != nil {
 		return 0, err
 	}
+	return r.release(ctx, projectID, p, version, actorID)
+}
+
+// release makes the release p plans.
+func (r *Releaser) release(ctx context.Context, projectID int64, p Plan, version string, actorID int64) (int64, error) {
+	var err error
 	if p.Problem != "" {
 		return 0, store.ValidationError(p.Problem)
 	}

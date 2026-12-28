@@ -40,6 +40,7 @@ func (s *Server) renderReleases(w http.ResponseWriter, r *http.Request, p store.
 			return
 		}
 		data["Plan"] = plan
+		data["OutsideWaits"] = s.opts.Releaser.OutsideWaits(p.ID, plan.Commit)
 	}
 	rels, err := s.store.Releases(ctx, p.ID)
 	if err != nil {
@@ -124,7 +125,7 @@ func weekdays(rs store.ReleaseSettings) []weekday {
 }
 
 // saveReleaseSettings stores the project's changelog file and release
-// times (autosaved form: changelog, day (repeated), from, to, tz).
+// times (autosaved form: changelog, day (repeated), from, to, tz, outside).
 func (s *Server) saveReleaseSettings(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.loadProject(w, r)
 	if !ok {
@@ -141,7 +142,7 @@ func (s *Server) saveReleaseSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rs := store.ReleaseSettings{Changelog: r.PostFormValue("changelog"), Days: days,
-		From: r.PostFormValue("from"), To: r.PostFormValue("to"), TZ: r.PostFormValue("tz")}
+		From: r.PostFormValue("from"), To: r.PostFormValue("to"), TZ: r.PostFormValue("tz"), Outside: r.PostFormValue("outside") != ""}
 	var invalid store.ValidationError
 	if err := s.store.SetProjectReleaseSettings(r.Context(), p.ID, rs); errors.As(err, &invalid) {
 		http.Error(w, invalid.Error(), http.StatusUnprocessableEntity)

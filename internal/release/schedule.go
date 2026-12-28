@@ -11,7 +11,8 @@ import (
 
 // Automatic releases: while a project's release_live checkpoint is
 // automatic, whatever waits (work items in the release stage, specs merged
-// without one) is released at the times its release settings allow. A
+// without one, and commits made outside Shipwerk when the project says so)
+// is released at the times its release settings allow. A
 // release is not made while the latest one deploys or failed (a person
 // retries it), while production deploys, or while the project is stopped.
 
@@ -69,10 +70,24 @@ func (r *Releaser) ReleaseIfDue(ctx context.Context, projectID, actorID int64) (
 		return 0, err
 	}
 	p, err := r.Plan(ctx, projectID)
-	if err != nil || p.Problem != "" || len(p.Items)+len(p.Specs) == 0 {
+	if err != nil || p.Problem != "" || len(p.Items)+len(p.Specs) == 0 && !p.OnlyOther() {
 		return 0, err
 	}
-	return r.Release(ctx, projectID, "", actorID)
+	if p.OnlyOther() {
+		settings, err := r.Store.ProjectReleaseSettings(ctx, projectID)
+		if err != nil || !settings.Outside {
+			return 0, err
+		}
+		why, err := r.outsideHeld(ctx, projectID, p, settings.Changelog)
+		if err != nil {
+			return 0, err
+		}
+		if r.setOutside(projectID, p.Commit, why); why != "" {
+			return 0, nil
+		}
+	}
+	// This plan, not a new one: CI passed on its commit.
+	return r.release(ctx, projectID, p, "", actorID)
 }
 
 // Start looks at every project every interval until ctx ends and makes the

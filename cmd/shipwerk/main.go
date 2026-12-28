@@ -84,7 +84,7 @@ func main() {
 	orch.Checkouts = checkouts
 	work := workflow.New(st)
 	deployer := &deploy.Deployer{Store: st, Checkouts: checkouts}
-	releaser := &release.Releaser{Store: st, Deploy: deployer, Checkouts: checkouts}
+	releaser := &release.Releaser{Store: st, Deploy: deployer, Checkouts: checkouts, CI: github.CLI{}}
 	deployer.Version = releaser.BuildVersion // builds are named vX.Y.Z or vX.Y.Z-rc.N+commit
 	tester := &qa.Tester{Store: st, Runs: runs, Runner: orch, Telemetry: tdb, Browser: qa.FindBrowser()}
 	if tester.Browser == nil {

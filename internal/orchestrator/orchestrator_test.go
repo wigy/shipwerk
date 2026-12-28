@@ -1063,31 +1063,6 @@ func TestRestartDiscardsHalfDoneWork(t *testing.T) {
 	}
 }
 
-func TestAggregate(t *testing.T) {
-	run := func(status, conclusion string) github.WorkflowRun {
-		return github.WorkflowRun{Status: status, Conclusion: conclusion}
-	}
-	cases := []struct {
-		runs []github.WorkflowRun
-		want ciResult
-	}{
-		{nil, ciNone},
-		{[]github.WorkflowRun{run("completed", "success"), run("completed", "skipped")}, ciPassed},
-		{[]github.WorkflowRun{run("completed", "success"), run("in_progress", "")}, ciPending},
-		{[]github.WorkflowRun{run("completed", "failure"), run("queued", "")}, ciPending},
-		{[]github.WorkflowRun{run("completed", "failure"), run("completed", "success")}, ciFailed},
-		{[]github.WorkflowRun{run("completed", "timed_out")}, ciFailed},
-		{[]github.WorkflowRun{run("completed", "cancelled")}, ciFailed},
-		{[]github.WorkflowRun{run("action_required", "")}, ciApproval},
-		{[]github.WorkflowRun{run("completed", "action_required")}, ciApproval},
-	}
-	for i, c := range cases {
-		if got := aggregate(c.runs); got != c.want {
-			t.Errorf("case %d: %s, want %s", i, got, c.want)
-		}
-	}
-}
-
 func TestParseVerdict(t *testing.T) {
 	good := []string{
 		"Fine.\n" + `{"verdict":"approve","summary":"ok","findings":[]}`,

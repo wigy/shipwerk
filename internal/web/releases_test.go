@@ -4,10 +4,14 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/wigy/shipwerk/internal/github"
 	"github.com/wigy/shipwerk/internal/release"
 	"github.com/wigy/shipwerk/internal/store"
 	"github.com/wigy/shipwerk/internal/workflow"
@@ -158,6 +162,72 @@ func TestReleasesPage(t *testing.T) {
 	}
 }
 
+type passedCI struct{ status string }
+
+func (c passedCI) WorkflowRuns(ctx context.Context, r github.Repo, sha string) ([]github.WorkflowRun, error) {
+	return []github.WorkflowRun{{Status: c.status, Conclusion: "success"}}, nil
+}
+
+// The page says when commits made outside Shipwerk are released, and what
+// they wait for.
+func TestReleasesPageOutsideCommits(t *testing.T) {
+	ctx := context.Background()
+	e, d, _ := deployEnv(t)
+	rl := &release.Releaser{Store: e.st, Deploy: d, CI: passedCI{"in_progress"}}
+	e.srv.opts.Releaser = rl
+	repos, _ := e.st.Repositories(ctx, 1)
+	repo := repos[0]
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", repo.LocalPath, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if _, err := e.st.CreateRelease(ctx, store.Release{ProjectID: 1, Version: "v0.1.0", Minor: 1, Repository: "r",
+		Commit: git("rev-parse", "origin/main"), Reason: "new features"}, nil, nil, e.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo.LocalPath, "fix.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "fix.txt")
+	git("commit", "--quiet", "-m", "Fix by hand")
+	git("push", "--quiet", "origin", "HEAD:main")
+	page := func(want string, not ...string) {
+		t.Helper()
+		body := get(t, e.ts.URL+"/projects/1/releases")
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+		for _, n := range not {
+			if strings.Contains(body, n) {
+				t.Errorf("page has %q", n)
+			}
+		}
+	}
+	page("released when a person presses Release.", "or automatically if")
+	e.st.SetCheckpoint(ctx, "release_live", "auto", e.actor.ID)
+	page("or automatically if", "Released automatically within a minute")
+	if err := e.st.SetProjectReleaseSettings(ctx, 1, store.ReleaseSettings{Outside: true}); err != nil {
+		t.Fatal(err)
+	}
+	page("released automatically once CI has passed on", "presses Release", "Now: CI")
+	if id, err := rl.ReleaseIfDue(ctx, 1, e.actor.ID); id != 0 || err != nil {
+		t.Fatalf("released before CI passed: %d %v", id, err)
+	}
+	page("Now: CI is running on")
+	rl.CI = passedCI{"completed"}
+	if id, err := rl.ReleaseIfDue(ctx, 1, e.actor.ID); id == 0 || err != nil {
+		t.Fatalf("not released: %d %v", id, err)
+	}
+	if rel, err := e.st.LatestRelease(ctx, 1); err != nil || rel.Commit != git("rev-parse", "HEAD") || rel.Status != store.ReleaseDone {
+		t.Fatalf("%+v %v", rel, err)
+	}
+	page("Nothing waits to be released")
+}
+
 // The changelog file and release times are autosaved on the Releases page,
 // and a release shows its changelog entry.
 func TestReleaseSettings(t *testing.T) {
@@ -184,10 +254,10 @@ func TestReleaseSettings(t *testing.T) {
 		}
 		return res.StatusCode, b.String()
 	}
-	if code, body := put(url.Values{"changelog": {"CHANGELOG.md"}, "day": {"1", "3"}, "from": {"03:00"}, "to": {"05:00"}, "tz": {"Europe/Helsinki"}}); code != http.StatusOK {
+	if code, body := put(url.Values{"changelog": {"CHANGELOG.md"}, "day": {"1", "3"}, "from": {"03:00"}, "to": {"05:00"}, "tz": {"Europe/Helsinki"}, "outside": {"1"}}); code != http.StatusOK {
 		t.Fatalf("%d %s", code, body)
 	}
-	if rs, _ := e.st.ProjectReleaseSettings(ctx, 1); rs != (store.ReleaseSettings{Changelog: "CHANGELOG.md", Days: "13", From: "03:00", To: "05:00", TZ: "Europe/Helsinki"}) {
+	if rs, _ := e.st.ProjectReleaseSettings(ctx, 1); rs != (store.ReleaseSettings{Changelog: "CHANGELOG.md", Days: "13", From: "03:00", To: "05:00", TZ: "Europe/Helsinki", Outside: true}) {
 		t.Fatalf("%+v", rs)
 	}
 	if code, body := put(url.Values{"day": {"1"}, "from": {"03:00"}}); code != http.StatusUnprocessableEntity || !strings.Contains(body, "both the start and the end") {
@@ -197,7 +267,7 @@ func TestReleaseSettings(t *testing.T) {
 		t.Errorf("no day: %d", code)
 	}
 	body := get(t, e.ts.URL+"/projects/1/releases")
-	for _, want := range []string{`name="changelog" value="CHANGELOG.md"`, `value="1" checked`, `value="2">`, `name="from" value="03:00"`, "Mon, Wed 03:00–05:00 (Europe/Helsinki)"} {
+	for _, want := range []string{`name="changelog" value="CHANGELOG.md"`, `value="1" checked`, `value="2">`, `name="outside" value="1" checked`, `name="from" value="03:00"`, "Mon, Wed 03:00–05:00 (Europe/Helsinki)"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
 		}

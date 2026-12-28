@@ -23,6 +23,9 @@ type ReleaseSettings struct {
 	From, To string
 	// TZ is an IANA time zone; empty: the server's.
 	TZ string
+	// Outside also releases commits no job made on their own, once CI passed
+	// on them.
+	Outside bool
 }
 
 var clock = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
@@ -142,8 +145,8 @@ func (rs ReleaseSettings) Window() string {
 // ProjectReleaseSettings returns a project's release settings.
 func (s *Store) ProjectReleaseSettings(ctx context.Context, projectID int64) (ReleaseSettings, error) {
 	var rs ReleaseSettings
-	err := s.db.QueryRowContext(ctx, `SELECT changelog_path, release_days, release_from, release_to, release_tz FROM projects WHERE id = ?`,
-		projectID).Scan(&rs.Changelog, &rs.Days, &rs.From, &rs.To, &rs.TZ)
+	err := s.db.QueryRowContext(ctx, `SELECT changelog_path, release_days, release_from, release_to, release_tz, release_outside FROM projects WHERE id = ?`,
+		projectID).Scan(&rs.Changelog, &rs.Days, &rs.From, &rs.To, &rs.TZ, &rs.Outside)
 	return rs, notFound(err)
 }
 
@@ -153,7 +156,7 @@ func (s *Store) SetProjectReleaseSettings(ctx context.Context, projectID int64, 
 	if err := rs.Validate(); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE projects SET changelog_path = ?, release_days = ?, release_from = ?, release_to = ?, release_tz = ? WHERE id = ?`,
-		rs.Changelog, rs.Days, rs.From, rs.To, rs.TZ, projectID)
+	_, err := s.db.ExecContext(ctx, `UPDATE projects SET changelog_path = ?, release_days = ?, release_from = ?, release_to = ?, release_tz = ?, release_outside = ? WHERE id = ?`,
+		rs.Changelog, rs.Days, rs.From, rs.To, rs.TZ, rs.Outside, projectID)
 	return err
 }

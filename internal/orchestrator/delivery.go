@@ -130,41 +130,6 @@ func (o *Orchestrator) prBody(ctx context.Context, j store.Job) string {
 	return b.String()
 }
 
-// ciResult is the combined state of a commit's workflow runs.
-type ciResult string
-
-const (
-	ciNone     ciResult = "none"     // no workflow run for the commit yet
-	ciPending  ciResult = "pending"  // some run hasn't finished
-	ciApproval ciResult = "approval" // a run waits for approval on GitHub
-	ciPassed   ciResult = "passed"   // all succeeded or were skipped
-	ciFailed   ciResult = "failed"   // some failed, was cancelled or timed out
-)
-
-// aggregate combines workflow runs: pending while any is unfinished, failed
-// once all finished and any failed, passed if all succeeded or were
-// skipped.
-func aggregate(runs []github.WorkflowRun) ciResult {
-	if len(runs) == 0 {
-		return ciNone
-	}
-	result := ciPassed
-	for _, r := range runs {
-		switch {
-		case r.Status == "action_required" || r.Status == "waiting" || r.Conclusion == "action_required":
-			return ciApproval
-		case r.Status != "completed":
-			result = ciPending
-		case r.Conclusion == "success" || r.Conclusion == "skipped" || r.Conclusion == "neutral":
-		default:
-			if result != ciPending {
-				result = ciFailed
-			}
-		}
-	}
-	return result
-}
-
 // ci waits for the pull request's GitHub Actions runs on the job's head.
 // Failures go back to the coding agent with the end of the failed logs, at
 // most fix_limit times.
@@ -206,9 +171,9 @@ func (o *Orchestrator) ci(ctx context.Context, s *step) outcome {
 		}
 		fmt.Fprintf(&details, "%s: %s %s\n", r.Name, state, r.URL)
 	}
-	result := aggregate(runs)
+	result := github.Aggregate(runs)
 	status := string(result)
-	if result == ciNone || result == ciApproval {
+	if result == github.CINone || result == github.CIApproval {
 		status = "pending"
 	}
 	if err := s.update(ctx, store.JobFields{"ci_status": status, "ci_details": details.String()}); err != nil {
@@ -216,7 +181,7 @@ func (o *Orchestrator) ci(ctx context.Context, s *step) outcome {
 	}
 	waited := s.since(j.CISince)
 	switch result {
-	case ciNone:
+	case github.CINone:
 		if waited >= NoCIAfter {
 			// GitHub starts no pull request workflows while it conflicts.
 			pr, err := o.GitHub.GetPR(ctx, gr, j.PRNumber)
@@ -229,14 +194,14 @@ func (o *Orchestrator) ci(ctx context.Context, s *step) outcome {
 			return wait(j, fmt.Sprintf("No CI run appeared for %s within %s. Continue without CI, or retry to wait again.", short(j.HeadCommit), NoCIAfter))
 		}
 		return later(j, CIPollInterval, "Waiting for CI to start")
-	case ciApproval:
+	case github.CIApproval:
 		return wait(j, "A workflow run waits for approval on GitHub. Approve it there, then retry.")
-	case ciPending:
+	case github.CIPending:
 		if waited >= CITimeout {
 			return wait(j, fmt.Sprintf("CI is still running after %s. Retry to keep waiting.", CITimeout))
 		}
 		return later(j, CIPollInterval, "Waiting for CI")
-	case ciPassed:
+	case github.CIPassed:
 		if err := s.settle(ctx, disputeCI, disputeRerun); err != nil {
 			return fail(j, err.Error())
 		}
