@@ -15,6 +15,10 @@ import (
 // target, edited on the project settings page; deployments are listed there
 // and each has a page with its log.
 
+// noServer is the form's "No QA server": it isn't a kind of target, but
+// having none.
+const noServer = "none"
+
 // envView is one environment's section on the settings page.
 type envView struct {
 	Env, Label, Hint string
@@ -39,7 +43,7 @@ func (s *Server) deployViews(r *http.Request, projectID int64, draft *store.Depl
 		if !ok {
 			kind := store.TargetSSH
 			if env == store.EnvQA {
-				kind = store.TargetLocal // a QA copy next to the development server
+				kind = noServer
 			}
 			v.Target = store.DeployTarget{Env: env, Kind: kind, Port: 22}
 		}
@@ -64,7 +68,8 @@ func (s *Server) loadEnv(w http.ResponseWriter, r *http.Request) (store.Project,
 	return p, env, true
 }
 
-// saveDeployTarget saves (action=save) or removes (action=remove) an
+// saveDeployTarget saves (action=save) or removes (action=remove, or for QA
+// the choice of no server) an
 // environment's target.
 func (s *Server) saveDeployTarget(w http.ResponseWriter, r *http.Request) {
 	p, env, ok := s.loadEnv(w, r)
@@ -76,7 +81,7 @@ func (s *Server) saveDeployTarget(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
-	if r.PostFormValue("action") == "remove" {
+	if r.PostFormValue("action") == "remove" || env == store.EnvQA && r.PostFormValue("kind") == noServer {
 		if err := s.store.DeleteDeployTarget(r.Context(), p.ID, env); err != nil {
 			s.fail(w, err)
 			return

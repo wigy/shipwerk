@@ -109,12 +109,14 @@
     setTimeout(tick, 2000);
   }
 
-  // Forms with data-confirm ask first; confirming adds confirm=1, so the
+  // Forms and buttons with data-confirm ask first; confirming adds confirm=1, so the
   // server skips its own confirmation page (shown when JavaScript is off).
   document.addEventListener("submit", (e) => {
     const f = e.target;
-    if (!(f instanceof HTMLFormElement) || !f.dataset.confirm) return;
-    if (!window.confirm(f.dataset.confirm)) { e.preventDefault(); return; }
+    if (!(f instanceof HTMLFormElement)) return;
+    const question = e.submitter?.dataset.confirm || f.dataset.confirm;
+    if (!question) return;
+    if (!window.confirm(question)) { e.preventDefault(); return; }
     if (!f.elements.confirm) {
       const c = document.createElement("input");
       Object.assign(c, { type: "hidden", name: "confirm", value: "1" });
@@ -228,6 +230,10 @@ document.querySelectorAll("form.deploy-form").forEach((form) => {
   const apply = () => {
     const kind = form.querySelector("input[name=kind]:checked")?.value || "ssh";
     if (section) section.dataset.kind = kind;
+    // Choosing no server removes the one there is: saving asks first.
+    const save = form.querySelector("[data-confirm-none]");
+    if (save && kind === "none") save.dataset.confirm = save.dataset.confirmNone;
+    else if (save) delete save.dataset.confirm;
     form.querySelectorAll(".only-ssh input, .only-local input, .only-runner input").forEach((input) => {
       input.disabled = !input.closest(".only-" + kind);
     });

@@ -76,11 +76,24 @@ func TestDeploySettings(t *testing.T) {
 	if body := get(t, e.ts.URL+res.Header.Get("Location")); !strings.Contains(body, "Started app") || !strings.Contains(body, "pill-deploy-done") {
 		t.Errorf("deployment page:\n%s", body)
 	}
-	if res, _ := e.post(t, "/projects/1/deploy/qa", url.Values{"action": {"remove"}}); res.StatusCode != http.StatusSeeOther {
+	const none = `value="none" checked`
+	if body := get(t, e.ts.URL+"/projects/1/settings"); !strings.Contains(body, "No QA server") || strings.Contains(body, none) {
+		t.Error("No QA server isn't offered, or chosen while there is one")
+	}
+	// Saving "No QA server" removes it, whatever else the form holds.
+	form.Set("kind", "none")
+	form.Set("action", "save")
+	if res, _ := e.post(t, "/projects/1/deploy/qa", form); res.StatusCode != http.StatusSeeOther {
 		t.Fatalf("remove: %d", res.StatusCode)
 	}
 	if _, err := e.st.TestTarget(ctx, 1); err != store.ErrNotFound {
 		t.Errorf("QA target kept: %v", err)
+	}
+	if body := get(t, e.ts.URL+"/projects/1/settings"); !strings.Contains(body, none) || !strings.Contains(body, `id="deploy-qa" data-kind="none"`) {
+		t.Error("No QA server isn't chosen without one")
+	}
+	if res, _ := e.post(t, "/projects/1/deploy/production", form); res.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("production on no server: %d", res.StatusCode)
 	}
 	if res, _ := e.post(t, "/projects/1/deploy/dev", form); res.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown env: %d", res.StatusCode)
@@ -135,8 +148,8 @@ func TestLocalTargetSettings(t *testing.T) {
 	ctx := context.Background()
 	e, _, repoID := deployEnv(t)
 	e.srv.opts.LocalLLMBaseURL = "http://127.0.0.1:8080/local-llm"
-	if body := get(t, e.ts.URL+"/projects/1/settings"); !strings.Contains(body, `id="deploy-qa" data-kind="local"`) {
-		t.Error("a new QA target doesn't default to this machine")
+	if body := get(t, e.ts.URL+"/projects/1/settings"); !strings.Contains(body, `id="deploy-qa" data-kind="none"`) {
+		t.Error("without a QA target the form doesn't say so")
 	}
 	form := url.Values{"kind": {"local"}, "repository": {strconv.FormatInt(repoID, 10)}, "dir": {"~/qa"},
 		"build_cmd": {"go build -o app ."}, "start_cmd": {"./app -addr 127.0.0.1:8080"}, "url": {"http://127.0.0.1:8080"}, "action": {"save"}}
