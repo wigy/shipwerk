@@ -86,7 +86,11 @@ RUN curl -fsSL https://claude.ai/install.sh | HOME=/opt/claude bash \
  && ln -s /opt/claude/.local/bin/claude /usr/local/bin/claude \
  && chmod -R a+rX /opt/claude \
  && claude --version
+# GitHub is reached with gh's login, over HTTPS, also where a repository's
+# address is an SSH one: the container has no SSH key for GitHub.
 RUN git config --system credential.https://github.com.helper '!gh auth git-credential' \
+ && git config --system --add url.https://github.com/.insteadOf git@github.com: \
+ && git config --system --add url.https://github.com/.insteadOf ssh://git@github.com/ \
  && useradd --uid 1000 --home-dir /data --no-create-home shipwerk \
  && install -d -o 1000 -g 1000 /data
 COPY --from=build /out/shipwerk /usr/local/bin/shipwerk
