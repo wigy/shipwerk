@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"net/url"
 	"strconv"
@@ -320,23 +322,40 @@ func (s *Store) FinishCronRun(ctx context.Context, r CronRun, seen string) error
 	return tx.Commit()
 }
 
+const cronRunColumns = `SELECT r.id, r.job_id, r.status, r.message, r.detail, COALESCE(r.agent_run_id, 0), a.name, r.started_at, r.finished_at
+	FROM cron_runs r JOIN actors a ON a.id = r.started_by `
+
+func scanCronRun(scan func(...any) error) (r CronRun, err error) {
+	err = scan(&r.ID, &r.JobID, &r.Status, &r.Message, &r.Detail, &r.AgentRunID, &r.StartedBy, &r.StartedAt, &r.FinishedAt)
+	return r, err
+}
+
 // CronRuns returns a job's latest runs, the newest first.
 func (s *Store) CronRuns(ctx context.Context, jobID int64, limit int) ([]CronRun, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT r.id, r.job_id, r.status, r.message, r.detail, COALESCE(r.agent_run_id, 0), a.name, r.started_at, r.finished_at
-		FROM cron_runs r JOIN actors a ON a.id = r.started_by WHERE r.job_id = ? ORDER BY r.id DESC LIMIT ?`, jobID, limit)
+	rows, err := s.db.QueryContext(ctx, cronRunColumns+`WHERE r.job_id = ? ORDER BY r.id DESC LIMIT ?`, jobID, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []CronRun
 	for rows.Next() {
-		var r CronRun
-		if err := rows.Scan(&r.ID, &r.JobID, &r.Status, &r.Message, &r.Detail, &r.AgentRunID, &r.StartedBy, &r.StartedAt, &r.FinishedAt); err != nil {
+		r, err := scanCronRun(rows.Scan)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// CronRun returns one run of a project's job.
+func (s *Store) CronRun(ctx context.Context, projectID, id int64) (CronRun, error) {
+	r, err := scanCronRun(s.db.QueryRowContext(ctx, cronRunColumns+`JOIN cron_jobs j ON j.id = r.job_id
+		WHERE r.id = ? AND j.project_id = ?`, id, projectID).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, ErrNotFound
+	}
+	return r, err
 }
 
 // FailStaleCronRuns ends the runs a restart interrupted.

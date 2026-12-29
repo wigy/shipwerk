@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/wigy/shipwerk/internal/cron"
 	"github.com/wigy/shipwerk/internal/store"
@@ -86,6 +87,44 @@ func (s *Server) renderCron(w http.ResponseWriter, r *http.Request, p store.Proj
 	s.renderStatus(w, code, "cron", map[string]any{"Project": p, "Enabled": s.opts.Cron != nil, "Audit": audit, "AuditAt": at,
 		"Jobs": rows, "New": fresh, "Languages": cron.Languages, "Language": cron.LanguageName(audit.Language), "Agent": agent, "Message": pageMsg,
 		"Methods": []string{"POST", "GET", "PUT", "DELETE"}})
+}
+
+// cronRunPage shows one run with the agent's report or the app's reply. It
+// has a page of its own so that later runs don't disturb someone reading.
+func (s *Server) cronRunPage(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("run"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	run, err := s.store.CronRun(r.Context(), p.ID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	job, err := s.store.CronJob(r.Context(), p.ID, run.JobID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "cron_run", map[string]any{"Project": p, "Job": job, "Run": run})
+}
+
+// minute shows a stored time to the minute, e.g. "2026-12-29 16:27 UTC".
+func minute(iso string) string {
+	t, err := time.Parse(time.RFC3339Nano, iso)
+	if err != nil {
+		return iso
+	}
+	return t.UTC().Format("2006-01-02 15:04 UTC")
 }
 
 // clockOf is a daily schedule's time as HH:MM.

@@ -1,0 +1,11 @@
+{{define "title"}}{{.Job.Name}} {{minute .Run.StartedAt}} · {{.Project.Name}} · Shipwerk{{end}}
+{{define "content"}}{{$id := .Project.ID}}
+<nav class="crumbs"><a href="/projects/{{$id}}/cron">Cron Jobs</a> / {{.Job.Name}}</nav>
+<div class="bar"><h1>{{.Job.Name}}</h1><span class="pill pill-release-{{if eq .Run.Status "running"}}deploying{{else}}{{.Run.Status}}{{end}}">{{.Run.Status}}</span></div>
+{{if .Run.Message}}<p class="{{if eq .Run.Status "failed"}}err{{else}}cron-message{{end}}">{{.Run.Message}}</p>{{end}}
+<p class="muted small">Started {{minute .Run.StartedAt}} by {{.Run.StartedBy}}{{with .Run.FinishedAt}} · finished {{minute .}}{{end}}{{if ne .Job.Kind "http"}} · <a href="/projects/{{$id}}/specs/modules/{{.Job.SpecKey}}">Specs this job wrote</a>{{end}}</p>
+{{if .Run.Detail}}<section class="card">
+  {{if .Run.AgentRunID}}<article class="md">{{markdown .Run.Detail}}</article>{{else}}<h2>The app's reply</h2>
+  <pre class="log">{{.Run.Detail}}</pre>{{end}}
+</section>{{else}}<p class="muted">{{if eq .Run.Status "running"}}Still running: the result shows here when it ends.{{else}}This run left no report.{{end}}</p>{{end}}
+{{end}}

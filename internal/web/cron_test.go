@@ -2,12 +2,14 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/wigy/shipwerk/internal/cron"
+	"github.com/wigy/shipwerk/internal/store"
 )
 
 func TestCronPage(t *testing.T) {
@@ -60,6 +62,28 @@ func TestCronPage(t *testing.T) {
 	post("/audit", 303, url.Values{"at": {"03:15"}})
 	if jobs, _ = e.st.CronJobs(context.Background(), 1); jobs[0].Enabled || !jobs[0].NextAt.IsZero() {
 		t.Errorf("turned off: %+v", jobs[0])
+	}
+	// A run's report is a page of its own; the list only links to it.
+	ctx := context.Background()
+	id, err := e.st.StartCronRun(ctx, 2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runPath := fmt.Sprintf("/projects/1/cron/runs/%d", id)
+	if b := get(t, e.ts.URL+runPath); !strings.Contains(b, "Still running") || !strings.Contains(b, "<main data-live>") {
+		t.Errorf("running: %s", b)
+	}
+	if err := e.st.FinishCronRun(ctx, store.CronRun{ID: id, JobID: 2, Status: store.CronDone, Message: "HTTP 200", Detail: "topped <up>"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if b := page(); !strings.Contains(b, runPath) || !strings.Contains(b, fmt.Sprintf(`id="run-%d"`, id)) || strings.Contains(b, "topped") {
+		t.Errorf("list: %s", b)
+	}
+	if b := get(t, e.ts.URL+runPath); !strings.Contains(b, "topped &lt;up&gt;") {
+		t.Errorf("run: %s", b)
+	}
+	if _, err := e.st.CronRun(ctx, 999, id); err != store.ErrNotFound {
+		t.Errorf("another project's run: %v", err)
 	}
 	post("/2/delete", 303, nil)
 	post("/2/run", 404, nil)

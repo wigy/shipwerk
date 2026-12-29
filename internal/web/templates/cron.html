@@ -23,7 +23,7 @@
     <div class="actions wide"><button type="submit">Save</button></div>
   </form>
   {{if .ID}}<p class="small">{{with .Next}}Next: {{.}}. {{end}}<a href="/projects/{{$id}}/specs/modules/{{.SpecKey}}">Specs it wrote</a></p>{{end}}
-  {{template "cron-runs" .}}
+  {{template "cron-runs" (dict "Runs" .Runs "ID" $id)}}
   {{end}}
 </section>
 
@@ -35,7 +35,7 @@
     {{template "cron-run" (dict "Job" . "ID" $id "Label" "Run now")}}</div>
   <p class="small">{{if eq .Kind "http"}}<code>{{.Method}} {{.URL}}</code>{{else}}<a href="/projects/{{$id}}/specs/modules/{{.SpecKey}}">Specs it wrote</a>{{if .URL}} · report sent to <code>{{.URL}}</code>{{end}}{{end}}
     · <code>{{.Schedule}}</code>{{with .Next}} · next: {{.}}{{end}}</p>
-  {{template "cron-runs" .}}
+  {{template "cron-runs" (dict "Runs" .Runs "ID" $id)}}
   <details{{if .Error}} open{{end}}><summary>Change</summary>
     {{template "cron-form" (dict "Job" . "ID" $id "Methods" $.Methods "New" false)}}
   </details>
@@ -51,11 +51,11 @@
 
 {{define "cron-run"}}<form method="post" action="/projects/{{.ID}}/cron/{{.Job.ID}}/run" class="inline"><button type="submit" class="secondary small"{{if .Job.Running}} disabled{{end}}>{{if .Job.Running}}Running…{{else}}{{.Label}}{{end}}</button></form>{{end}}
 
-{{define "cron-runs"}}{{if .Runs}}
-<ul class="list compact">
-  {{range $i, $r := .Runs}}{{if lt $i 5}}<li><span class="pill pill-release-{{if eq .Status "running"}}deploying{{else}}{{.Status}}{{end}}">{{.Status}}</span>
-    <span class="small">{{.Message}}</span> <span class="muted small">{{.StartedAt}} · {{.StartedBy}}</span>
-    {{if .Detail}}<details class="small"><summary>{{if .AgentRunID}}Report{{else}}The app's reply{{end}}</summary>{{if .AgentRunID}}{{markdown .Detail}}{{else}}<pre class="log small">{{.Detail}}</pre>{{end}}</details>{{end}}</li>{{end}}{{end}}
+{{define "cron-runs"}}{{$id := .ID}}{{if .Runs}}
+<ul class="list compact cron-runs">
+  {{range $i, $r := .Runs}}{{if lt $i 5}}<li id="run-{{.ID}}"><span class="pill pill-release-{{if eq .Status "running"}}deploying{{else}}{{.Status}}{{end}}">{{.Status}}</span>
+    <span class="cron-message small">{{.Message}} <span class="muted">{{minute .StartedAt}} · {{.StartedBy}}</span></span>
+    {{if .Detail}}<a class="small" href="/projects/{{$id}}/cron/runs/{{.ID}}">{{if .AgentRunID}}Read report{{else}}The app's reply{{end}}</a>{{end}}</li>{{end}}{{end}}
 </ul>{{end}}{{end}}
 
 {{define "cron-form"}}{{$j := .Job}}

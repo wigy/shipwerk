@@ -151,8 +151,9 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"asset":   asset,
 		"iconURL": iconURL,
 		"jobTip":  jobTip,
+		"minute":  minute,
 	}
-	for _, page := range []string{"projects", "board", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job", "login", "setup", "telemetry", "telemetry_name", "cron"} {
+	for _, page := range []string{"projects", "board", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job", "login", "setup", "telemetry", "telemetry_name", "cron", "cron_run"} {
 		t, err := template.New("layout.html").Funcs(funcs).
 			ParseFS(templatesFS, "templates/layout.html", "templates/question.html", "templates/deploy_form.html", "templates/checkout_status.html", "templates/project_head.html", "templates/make_specs.html", "templates/plan_button.html", "templates/job_actions.html", "templates/"+page+".html")
 		if err != nil {
@@ -244,6 +245,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /projects/{id}/releases/{rel}/production", s.deployOldRelease(store.EnvProduction))
 	mux.HandleFunc("GET /projects/{id}/telemetry", s.telemetryPage)
 	mux.HandleFunc("GET /projects/{id}/cron", s.cronPage)
+	mux.HandleFunc("GET /projects/{id}/cron/runs/{run}", s.cronRunPage)
 	mux.HandleFunc("POST /projects/{id}/cron", s.saveCronJob)
 	mux.HandleFunc("POST /projects/{id}/cron/audit", s.saveAudit)
 	mux.HandleFunc("POST /projects/{id}/cron/{job}", s.saveCronJob)
@@ -602,6 +604,8 @@ func pageTab(page string, data map[string]any) string {
 		return "testing"
 	case "telemetry_name":
 		return "telemetry"
+	case "cron_run":
+		return "cron"
 	case "item", "items":
 		if k, ok := data["Kind"].(store.ItemKind); ok {
 			return k.Key

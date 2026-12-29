@@ -18,7 +18,7 @@ var livePages = map[string]bool{
 	"projects": true, "board": true, "project": true, "planning": true, "planning_questions": true, "items": true,
 	"specs": true, "module_specs": true, "spec": true, "jobs": true, "job": true,
 	"work": true, "work_item": true, "workflows": true, "testing": true, "testing_job": true,
-	"releases": true, "deployment": true, "cron": true,
+	"releases": true, "deployment": true, "cron": true, "cron_run": true,
 }
 
 // processStart sets the tokens of different processes apart, because
