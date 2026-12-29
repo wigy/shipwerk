@@ -1,0 +1,19 @@
+{{/* What a person can do with a job; dot is a jobActs (jobs.go). */}}
+{{define "job-actions"}}<form method="post" action="/projects/{{.Job.ProjectID}}/jobs/{{.Job.ID}}/actions">
+    {{with .Back}}<input type="hidden" name="back" value="{{.}}">{{end}}
+    {{if .Can.send_back}}
+    <label for="note">Note for the coding agent {{if not .Can.accept_review}}<span class="muted">(required to send it back)</span>{{else}}<span class="muted">(added to the review's findings)</span>{{end}}</label>
+    <textarea id="note" name="note" rows="3"></textarea>
+    {{end}}
+    <div class="actions">
+      {{if .Can.confirm_publish}}<button type="submit" name="action" value="confirm_publish" class="approve">Push and open pull request</button>{{end}}
+      {{if .Can.confirm_merge}}<button type="submit" name="action" value="confirm_merge" class="approve">Merge pull request</button>{{end}}
+      {{if .Can.accept_review}}<button type="submit" name="action" value="accept_review" class="approve">{{if .Reviewed}}Accept review and continue{{else}}Accept the change{{end}}</button>{{end}}
+      {{if .Can.keep_work}}<button type="submit" name="action" value="keep_work" class="approve">Continue with the work as it is</button>{{end}}
+      {{if .Can.send_back}}<button type="submit" name="action" value="send_back">Send back to coding agent</button>{{end}}
+      {{if .Can.skip_tests}}<button type="submit" name="action" value="skip_tests" class="secondary"
+        data-confirm="Continue without running the automated tests on this change?">Continue without tests</button>{{end}}
+      {{if .Can.skip_ci}}<button type="submit" name="action" value="skip_ci" class="secondary">Continue without CI</button>{{end}}
+      {{if .Can.retry}}<button type="submit" name="action" value="retry" class="secondary">Retry {{.Job.Stage}}</button>{{end}}
+    </div>
+  </form>{{end}}

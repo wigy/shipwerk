@@ -13,11 +13,20 @@
 <ol class="stages" aria-label="Workflow">
   {{range .Stages}}<li class="stage stage-{{.State}}">{{.Label}}{{if eq .State "current"}}<span class="visually-hidden"> (current)</span>{{end}}</li>{{end}}
 </ol>
-{{if .Item.Message}}<p class="{{if eq .Item.State "failed"}}err{{else}}muted{{end}}">{{.Item.Message}}</p>{{end}}
+{{if .Item.Message}}<p class="{{if eq .Item.State "failed"}}err{{else if .Waiting}}{{if .Waiting.Job.Asks}}ask{{else}}warn{{end}}{{else}}muted{{end}} pre-line">{{links .Item.Message}}</p>{{end}}
+
+{{with .Waiting}}{{$job := printf "/projects/%d/jobs/%d" .Job.ProjectID .Job.ID}}
+<section class="card job-actions" id="waiting-job">
+  <h2>Job {{.Job.ID}} waits for you</h2>
+  <p class="small">{{if eq .Job.Stage "qa"}}<a class="button approve" href="/projects/{{.Job.ProjectID}}/testing/{{.Job.ID}}">Open the testing page</a>
+    {{else}}<a href="{{$job}}">{{if eq .Job.Stage "review"}}Read the change{{else}}Open job {{.Job.ID}}{{end}}</a>{{end}}{{if .Job.PRURL}} · <a href="{{.Job.PRURL}}" target="_blank" rel="noopener">PR #{{.Job.PRNumber}}</a>{{end}}</p>
+  {{if .Can}}{{template "job-actions" .}}{{end}}
+</section>
+{{end}}
 
 {{if .Allowed}}
 <section class="card job-actions">
-  <h2>What next</h2>
+  <h2>{{if .Waiting}}The whole item{{else}}What next{{end}}</h2>
   {{if .Allowed.approve}}<p class="muted small">{{if eq .Item.Stage "specs"}}Approving approves the specs below; rejecting rejects them and has new ones written.{{else}}Approve to continue to the next stage.{{end}}</p>{{end}}
   <form method="post" action="/projects/{{.Project.ID}}/work/{{.Item.ID}}/actions">
     <input type="hidden" name="version" value="{{.Item.Version}}">

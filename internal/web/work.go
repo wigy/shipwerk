@@ -294,6 +294,7 @@ func (s *Server) renderWorkItem(w http.ResponseWriter, r *http.Request, p store.
 		return
 	}
 	var rows []itemSpec
+	var waiting *jobActs // the job the coding stage waits for a person on
 	for _, sp := range specs {
 		row := itemSpec{Spec: sp, TestHTML: s.renderHTML(sp.TestMD)}
 		jobs, err := s.store.SpecJobs(ctx, p.ID, sp.ID)
@@ -302,7 +303,16 @@ func (s *Server) renderWorkItem(w http.ResponseWriter, r *http.Request, p store.
 			return
 		}
 		if len(jobs) > 0 {
-			row.Job = &jobs[len(jobs)-1]
+			row.Job = &jobs[0] // newest first
+			if j := *row.Job; waiting == nil && item.Stage == workflow.StageCoding && item.State == store.WorkRunning && j.Status == store.JobWaiting && s.opts.Orchestrator != nil {
+				reviews, err := s.store.JobReviews(ctx, j.ID)
+				if err != nil {
+					s.fail(w, err)
+					return
+				}
+				acts := newJobActs(j, reviews, backToWork+strconv.FormatInt(item.ID, 10))
+				waiting = &acts
+			}
 		}
 		rows = append(rows, row)
 	}
@@ -338,7 +348,7 @@ func (s *Server) renderWorkItem(w http.ResponseWriter, r *http.Request, p store.
 	s.renderStatus(w, code, "work_item", map[string]any{"Project": p, "Item": item, "Request": request, "Declined": workflow.Declined(item),
 		"DescriptionHTML": s.renderHTML(item.DescriptionMD), "Stages": stages, "Allowed": allowed,
 		"Manual": work.Manual(item.Stage), "History": history, "Specs": rows, "Questions": questions,
-		"Message": msg, "QA": qa, "Active": item.State == store.WorkRunning || item.State == store.WorkReady})
+		"Message": msg, "QA": qa, "Waiting": waiting, "Active": item.State == store.WorkRunning || item.State == store.WorkReady})
 }
 
 // workAction applies a person's event (form: event, version, comment).

@@ -158,6 +158,30 @@ type stageView struct {
 var stageLabels = map[string]string{store.StageImplement: "Implement", store.StageTest: "Tests", store.StageReview: "Review",
 	store.StagePublish: "Pull request", store.StageCI: "CI", store.StageQA: "QA", store.StageMerge: "Merge", store.StageDone: "Done"}
 
+// jobActs is what a person can do with a job now (the template job-actions),
+// on the job's own page and on the page of the work item it is for.
+type jobActs struct {
+	Job      store.Job
+	Can      map[string]bool // orchestrator.Actions
+	Reviewed bool            // a review agent has reviewed the job
+	Back     string          // where the action returns to; empty for the job's page
+}
+
+func newJobActs(j store.Job, reviews []store.JobReview, back string) jobActs {
+	hasReview := false
+	for _, rv := range reviews {
+		hasReview = hasReview || rv.Head == j.HeadCommit
+	}
+	a := jobActs{Job: j, Can: map[string]bool{}, Reviewed: len(reviews) > 0, Back: back}
+	for _, act := range orchestrator.Actions(j, hasReview) {
+		a.Can[act] = true
+	}
+	return a
+}
+
+// backToWork is the back value of an action on a work item's page.
+const backToWork = "work/"
+
 func (s *Server) renderJob(w http.ResponseWriter, r *http.Request, p store.Project, j store.Job, msg string, code int) {
 	ctx := r.Context()
 	events, err := s.store.JobEvents(ctx, j.ID)
@@ -174,14 +198,6 @@ func (s *Server) renderJob(w http.ResponseWriter, r *http.Request, p store.Proje
 	if err != nil {
 		s.fail(w, err)
 		return
-	}
-	hasReview := false
-	for _, rv := range reviews {
-		hasReview = hasReview || rv.Head == j.HeadCommit
-	}
-	actions := map[string]bool{}
-	for _, a := range orchestrator.Actions(j, hasReview) {
-		actions[a] = true
 	}
 	var stages []stageView
 	state := "done"
@@ -202,7 +218,7 @@ func (s *Server) renderJob(w http.ResponseWriter, r *http.Request, p store.Proje
 		reviews[i], reviews[k] = reviews[k], reviews[i]
 	}
 	data := map[string]any{"Project": p, "Job": j, "SummaryHTML": s.renderHTML(j.Summary),
-		"Events": events, "Reviews": reviews, "Feedback": feedback, "Actions": actions, "Stages": stages,
+		"Events": events, "Reviews": reviews, "Feedback": feedback, "Act": newJobActs(j, reviews, ""), "Stages": stages,
 		"Message": msg}
 	if j.Stage == store.StageReview && j.Status == store.JobWaiting {
 		// A person reviews here: show the change.
@@ -266,6 +282,13 @@ func (s *Server) jobAction(w http.ResponseWriter, r *http.Request) {
 	if r.PostFormValue("back") == "board" {
 		http.Redirect(w, r, fmt.Sprintf("/projects/%d", p.ID), http.StatusSeeOther)
 		return
+	}
+	if id, ok := strings.CutPrefix(r.PostFormValue("back"), backToWork); ok && s.opts.Work != nil {
+		if item, err := strconv.ParseInt(id, 10, 64); err == nil {
+			s.opts.Work.Wake() // so the item soon says what its job does now
+			http.Redirect(w, r, workItemURL(p.ID, item), http.StatusSeeOther)
+			return
+		}
 	}
 	http.Redirect(w, r, jobURL(p.ID, j.ID), http.StatusSeeOther)
 }

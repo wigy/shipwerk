@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wigy/shipwerk/internal/orchestrator"
+	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
 	"github.com/wigy/shipwerk/internal/workflow"
 )
@@ -220,4 +222,64 @@ func TestWorkItemQuestionsOnSpecsPage(t *testing.T) {
 	if page := get(t, e.ts.URL+"/projects/1/specs"); strings.Contains(page, "1 open") {
 		t.Error("a cancelled item's question still shows")
 	}
+}
+
+// An item whose job waits for a person offers the job's actions itself.
+func TestWorkItemJobWaits(t *testing.T) {
+	e := workEnv(t)
+	ctx := t.Context()
+	o := orchestrator.New(e.st, runctl.New(e.st), t.TempDir())
+	o.Shutdown(ctx) // act without running steps
+	e.srv.opts.Orchestrator = o
+	id, err := e.srv.opts.Work.Create(ctx, store.WorkItem{ProjectID: 1, Type: store.WorkBug, Title: "Celeborn"}, true, e.actor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.srv.opts.Work.Tick(ctx)
+	writer, _ := e.st.Agent(ctx, "module_to_specs")
+	run, err := e.st.StartRun(ctx, 1, writer, 0, e.actor.ID, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.ApplyWorkItemSpecs(ctx, e.item(t, id), run, writer.ActorID, []store.Spec{{Title: "Play it", BodyMD: "Plan"}}, nil, "A bug", "", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	e.act(t, id, workflow.EvSucceed, "") // a bug's specs need no approval
+	e.srv.opts.Work.Tick(ctx)
+	if w := e.item(t, id); w.Stage != workflow.StageCoding || w.State != store.WorkRunning {
+		t.Fatalf("item is in %s %s", w.Stage, w.State)
+	}
+	sps, _ := e.st.WorkItemSpecs(ctx, 1, id)
+	first, err := e.st.CreateJob(ctx, 1, sps[0].ID, 1, e.actor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Cancel(ctx, 1, first, e.actor.ID); err != nil {
+		t.Fatal(err)
+	}
+	job, err := e.st.CreateJob(ctx, 1, sps[0].ID, 1, e.actor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/projects/1/work/" + strconv.FormatInt(id, 10)
+	has(t, "waiting-job", get(t, e.ts.URL+path), false)
+	e.st.UpdateJob(ctx, job, store.JobFields{"disputed_by": "ci_rerun"})
+	e.st.BeginStep(ctx, job)
+	if _, err := e.st.EndStep(ctx, job, e.actor.ID, store.StepEnd{Status: store.JobWaiting, Stage: store.StageCI,
+		Reason: "CI failed again.", Kind: "wait"}); err != nil {
+		t.Fatal(err)
+	}
+	page := get(t, e.ts.URL+path)
+	// The newest job's, not the cancelled one's.
+	for _, want := range []string{`action="` + jobURL(1, job) + `/actions"`, `value="skip_ci"`, `value="retry"`, `value="send_back"`, `value="cancel"`} {
+		has(t, want, page, true)
+	}
+	res, body := e.post(t, jobURL(1, job)+"/actions", url.Values{"action": {"skip_ci"}, "back": {"work/" + strconv.FormatInt(id, 10)}})
+	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != path {
+		t.Fatalf("skip CI: %d %s %s", res.StatusCode, res.Header.Get("Location"), body)
+	}
+	if j, _ := e.st.Job(ctx, 1, job); j.Status != store.JobQueued {
+		t.Errorf("job is %s", j.Status)
+	}
+	has(t, "waiting-job", get(t, e.ts.URL+path), false)
 }

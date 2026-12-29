@@ -18,26 +18,10 @@
 {{if .Job.Reason}}<p class="{{if and (eq .Job.Status "waiting") .Job.Asks}}ask{{else if eq .Job.Status "waiting"}}warn{{else if eq .Job.Status "failed"}}err{{else}}muted{{end}} pre-line">{{links .Job.Reason}}</p>{{end}}
 {{if and (eq .Job.Stage "qa") .Job.Active}}<p><a class="button approve" href="/projects/{{.Project.ID}}/testing/{{.Job.ID}}">Open the testing page</a></p>{{end}}
 
-{{if .Actions}}
+{{if .Act.Can}}
 <section class="card job-actions">
   <h2>What next</h2>
-  <form method="post" action="/projects/{{.Project.ID}}/jobs/{{.Job.ID}}/actions">
-    {{if .Actions.send_back}}
-    <label for="note">Note for the coding agent {{if not .Actions.accept_review}}<span class="muted">(required to send it back)</span>{{else}}<span class="muted">(added to the review's findings)</span>{{end}}</label>
-    <textarea id="note" name="note" rows="3"></textarea>
-    {{end}}
-    <div class="actions">
-      {{if .Actions.confirm_publish}}<button type="submit" name="action" value="confirm_publish" class="approve">Push and open pull request</button>{{end}}
-      {{if .Actions.confirm_merge}}<button type="submit" name="action" value="confirm_merge" class="approve">Merge pull request</button>{{end}}
-      {{if .Actions.accept_review}}<button type="submit" name="action" value="accept_review" class="approve">{{if .Reviews}}Accept review and continue{{else}}Accept the change{{end}}</button>{{end}}
-      {{if .Actions.keep_work}}<button type="submit" name="action" value="keep_work" class="approve">Continue with the work as it is</button>{{end}}
-      {{if .Actions.send_back}}<button type="submit" name="action" value="send_back">Send back to coding agent</button>{{end}}
-      {{if .Actions.skip_tests}}<button type="submit" name="action" value="skip_tests" class="secondary"
-        data-confirm="Continue without running the automated tests on this change?">Continue without tests</button>{{end}}
-      {{if .Actions.skip_ci}}<button type="submit" name="action" value="skip_ci" class="secondary">Continue without CI</button>{{end}}
-      {{if .Actions.retry}}<button type="submit" name="action" value="retry" class="secondary">Retry {{.Job.Stage}}</button>{{end}}
-    </div>
-  </form>
+  {{template "job-actions" .Act}}
 </section>
 {{end}}
 
