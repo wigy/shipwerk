@@ -241,3 +241,19 @@ document.querySelectorAll("form.deploy-form").forEach((form) => {
   form.querySelectorAll("input[name=kind]").forEach((r) => r.addEventListener("change", apply));
   apply();
 });
+
+// Endless animations (boats, agents, job bars) follow the clock: one whose
+// element a refresh replaced or moved, or whose page was loaded again, goes
+// on where it was instead of jumping to its beginning.
+(() => {
+  function sync() {
+    for (const a of document.getAnimations?.() ?? []) {
+      const t = a.effect?.getComputedTiming();
+      if (t?.iterations !== Infinity || !(t.duration > 0)) continue;
+      const start = -(performance.timeOrigin % t.duration);
+      if (a.startTime === null || Math.abs(a.startTime - start) > 1) a.startTime = start;
+    }
+  }
+  sync();
+  document.addEventListener("refreshed", sync);
+})();

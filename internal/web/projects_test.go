@@ -45,12 +45,12 @@ func TestPagesShowAgentsAtWork(t *testing.T) {
 	e := newEnv(t, Options{})
 	ctx := t.Context()
 	pages := []string{"/", "/projects/1", "/projects/1/summary"}
-	check := func(when, text string, boats int) {
+	check := func(when, text string, robots int) {
 		t.Helper()
 		for _, u := range pages {
 			p := get(t, e.ts.URL+u)
-			if !strings.Contains(p, text) || strings.Count(p, `class="boat sailing"`) != boats {
-				t.Errorf("%s, %s: want %q and %d rocking boats\n%s", when, u, text, boats, p)
+			if !strings.Contains(p, text) || strings.Count(p, `class="agent"`) != robots {
+				t.Errorf("%s, %s: want %q and %d robots\n%s", when, u, text, robots, p)
 			}
 		}
 	}
