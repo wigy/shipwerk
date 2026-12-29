@@ -171,20 +171,18 @@ func (j Job) Working() bool {
 		j.Status == JobQueued && (j.Stage == StageCI || j.Stage == StageQA && j.QADeployment != 0)
 }
 
-// JobActivity counts a project's active jobs by what they do.
+// JobActivity is a project's active jobs by what they do, oldest first. The
+// jobs have only the fields JobActivities reads.
 type JobActivity struct {
-	Working int // being worked on (Job.Working)
-	Needy   int // waiting for a person
-	InLine  int // waiting for their turn
+	Working []Job // being worked on (Job.Working)
+	Needy   []Job // waiting for a person
+	InLine  []Job // waiting for their turn
 }
-
-// Total is all active jobs.
-func (a JobActivity) Total() int { return a.Working + a.Needy + a.InLine }
 
 // JobActivities returns the activity of every project with active jobs.
 func (s *Store) JobActivities(ctx context.Context) (map[int64]JobActivity, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT project_id, status, stage, COALESCE(qa_deployment, 0) FROM jobs
-		WHERE status IN ('queued', 'running', 'waiting')`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, project_id, spec_title, status, stage, reason, COALESCE(qa_deployment, 0) FROM jobs
+		WHERE status IN ('queued', 'running', 'waiting') ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -192,17 +190,17 @@ func (s *Store) JobActivities(ctx context.Context) (map[int64]JobActivity, error
 	out := map[int64]JobActivity{}
 	for rows.Next() {
 		var j Job
-		if err := rows.Scan(&j.ProjectID, &j.Status, &j.Stage, &j.QADeployment); err != nil {
+		if err := rows.Scan(&j.ID, &j.ProjectID, &j.SpecTitle, &j.Status, &j.Stage, &j.Reason, &j.QADeployment); err != nil {
 			return nil, err
 		}
 		a := out[j.ProjectID]
 		switch {
 		case j.Working():
-			a.Working++
+			a.Working = append(a.Working, j)
 		case j.Status == JobWaiting:
-			a.Needy++
+			a.Needy = append(a.Needy, j)
 		default:
-			a.InLine++
+			a.InLine = append(a.InLine, j)
 		}
 		out[j.ProjectID] = a
 	}

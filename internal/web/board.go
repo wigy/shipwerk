@@ -307,6 +307,24 @@ var boardDoing = map[string]string{
 	store.StageMerge:     "Merging",
 }
 
+// jobTip is the tooltip of a job's boat: which job it is and what happens
+// to it now.
+func jobTip(j store.Job) string {
+	now, _, _ := strings.Cut(strings.TrimSpace(j.Reason), "\n")
+	switch {
+	case j.Status == store.JobRunning:
+		now = boardDoing[j.Stage]
+	case j.Status == store.JobWaiting:
+		if now == "" {
+			now = "Waits for a person."
+		}
+		now = "Needs you: " + now
+	case now == "":
+		now = "Waiting for its turn"
+	}
+	return fmt.Sprintf("Job %d: %s\n%s", j.ID, j.SpecTitle, now)
+}
+
 // boardJob fills in what a job's card says and offers. Actions that need a
 // comment, or reading something first, lead to the job's own page.
 func (s *Server) boardJob(ctx context.Context, c *boardCard, tc testingContext) {

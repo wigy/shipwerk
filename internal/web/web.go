@@ -150,6 +150,7 @@ func New(s *store.Store, actor store.Actor, opts Options) (*Server, error) {
 		"pct":     formatPct,
 		"asset":   asset,
 		"iconURL": iconURL,
+		"jobTip":  jobTip,
 	}
 	for _, page := range []string{"projects", "board", "project", "document", "history", "settings", "planning", "item", "project_settings", "specs", "spec", "checkpoints", "job", "jobs", "module_specs", "overview", "confirm", "work", "work_new", "work_item", "items", "planning_questions", "workflows", "deployment", "releases", "testing", "testing_job", "login", "setup", "telemetry", "telemetry_name", "cron"} {
 		t, err := template.New("layout.html").Funcs(funcs).

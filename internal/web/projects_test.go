@@ -17,7 +17,7 @@ func TestProjectsShowJobs(t *testing.T) {
 			t.Errorf("%s: want %q and %d rocking boats\n%s", when, text, working, p)
 		}
 	}
-	check("waiting", `1 job: <span class="needs-you">1 needs you</span>`, 0)
+	check("waiting", "\nNeeds you: ", 0)
 	step := func(end store.StepEnd) {
 		t.Helper()
 		if _, err := e.st.EndStep(ctx, j.ID, e.actor.ID, end); err != nil {
@@ -27,11 +27,11 @@ func TestProjectsShowJobs(t *testing.T) {
 	if err := e.st.ResumeJob(ctx, 1, j.ID, e.actor.ID, "", nil, "again"); err != nil {
 		t.Fatal(err)
 	}
-	check("tested on the server", "1 job: <span>1 working</span>", 1)
+	check("tested on the server", `class="boat sailing" title="Job 1: `, 1)
 	e.st.BeginStep(ctx, j.ID)
-	check("running", "1 job: <span>1 working</span>", 1)
+	check("running", "\nBeing tested\"", 1)
 	step(store.StepEnd{Status: store.JobQueued, Stage: store.StageImplement, Kind: "back"})
-	check("queued", "1 job: <span>1 in line</span>", 0)
+	check("queued", "\nWaiting for its turn\"", 0)
 	e.st.BeginStep(ctx, j.ID)
 	step(store.StepEnd{Status: store.JobDone, Stage: store.StageDone, Kind: "done"})
 	if p := get(t, e.ts.URL+"/"); strings.Contains(p, "boat") {
@@ -49,7 +49,7 @@ func TestPagesShowAgentsAtWork(t *testing.T) {
 		t.Helper()
 		for _, u := range pages {
 			p := get(t, e.ts.URL+u)
-			if !strings.Contains(p, text) || strings.Count(p, `class="agent"`) != robots {
+			if !strings.Contains(p, text) || strings.Count(p, `class="agent" `) != robots {
 				t.Errorf("%s, %s: want %q and %d robots\n%s", when, u, text, robots, p)
 			}
 		}
@@ -70,7 +70,7 @@ func TestPagesShowAgentsAtWork(t *testing.T) {
 	start("coder")
 	check("coding", "", 0)
 	start("vision_to_plan")
-	check("planning", "Planning", 1)
+	check("planning", "title=\"Planning\nVision to plan agent (", 1)
 	start("module_to_specs")
-	check("planning and specs", "Writing specs", 2)
+	check("planning and specs", "title=\"Writing specs\n", 2)
 }

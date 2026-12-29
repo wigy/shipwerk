@@ -25,7 +25,6 @@
   {{if .Nav.ActiveJobs}}<a href="/projects/{{$id}}/jobs">{{.Nav.ActiveJobs}} active job(s)</a> will still be finished; those waiting for a person still need one.{{else if .Summary.RunningRuns}}{{.Summary.RunningRuns}} agent run(s) will still be finished.{{end}}</p>
 {{end}}
 {{if .Working}}
-<p class="fleet agents-now" id="agents-now"><span class="crew" aria-hidden="true">{{range .Working}}<i class="agent">{{template "icon" "agent"}}</i>{{end}}</span>
-  <span>{{range .Working}}<a href="{{.URL}}" title="{{.AgentName}}">{{.Doing}}…</a>{{end}}</span></p>
+<p class="fleet agents-now" id="agents-now"><span class="crew">{{range .Working}}<a class="agent" href="{{.URL}}" title="{{.Tip}}">{{template "icon" "agent"}}<span class="visually-hidden">{{.Tip}}</span></a>{{end}}</span></p>
 {{end}}
 {{end}}
