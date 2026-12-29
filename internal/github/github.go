@@ -326,8 +326,20 @@ func (c CLI) GetPR(ctx context.Context, r Repo, number int) (PR, error) {
 	return p.pr(), err
 }
 
+// WorkflowRuns asks for the commit's runs. GitHub's search by commit now and
+// then finds nothing for a run that exists, so an empty answer counts only
+// when the repository's latest runs have none for the commit either.
 func (c CLI) WorkflowRuns(ctx context.Context, r Repo, sha string) ([]WorkflowRun, error) {
-	b, err := c.api(ctx, "GET", repoPath(r)+"/actions/runs?per_page=100&head_sha="+url.QueryEscape(sha), nil)
+	runs, err := c.workflowRuns(ctx, r, sha, "&head_sha="+url.QueryEscape(sha))
+	if err != nil || len(runs) > 0 {
+		return runs, err
+	}
+	return c.workflowRuns(ctx, r, sha, "")
+}
+
+// workflowRuns lists the commit's runs among the latest 100 that match filter.
+func (c CLI) workflowRuns(ctx context.Context, r Repo, sha, filter string) ([]WorkflowRun, error) {
+	b, err := c.api(ctx, "GET", repoPath(r)+"/actions/runs?per_page=100"+filter, nil)
 	if err != nil {
 		return nil, err
 	}

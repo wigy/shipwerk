@@ -239,3 +239,35 @@ func TestCreateRepo(t *testing.T) {
 		}
 	}
 }
+
+// GitHub's search by commit may miss a run that its latest runs have.
+func TestWorkflowRuns(t *testing.T) {
+	const reply = "printf 'HTTP/2.0 200 OK\\r\\n\\r\\n'; echo '"
+	const none = `{"workflow_runs":[]}`
+	const other = `{"workflow_runs":[{"id":1,"name":"CI","status":"completed","conclusion":"failure","head_sha":"bbb"}]}`
+	const both = `{"workflow_runs":[{"id":1,"head_sha":"bbb"},{"id":2,"name":"CI","status":"completed","conclusion":"success","head_sha":"aaa"}]}`
+	for name, tc := range map[string]struct {
+		search, latest string
+		want           CIResult
+		calls          int
+	}{
+		"found":           {both, none, CIPassed, 1},
+		"missed":          {none, both, CIPassed, 2},
+		"none":            {none, none, CINone, 2},
+		"only for others": {none, other, CINone, 2},
+	} {
+		dir := t.TempDir()
+		bin := filepath.Join(dir, "gh")
+		script := "#!/bin/sh\necho x >> " + dir + "/calls\ncase \"$*\" in\n*head_sha=aaa*) " + reply + tc.search + "';;\n*) " + reply + tc.latest + "';;\nesac\n"
+		if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runs, err := CLI{Bin: bin}.WorkflowRuns(context.Background(), repo, "aaa")
+		if err != nil || Aggregate(runs) != tc.want {
+			t.Errorf("%s: %+v %v", name, runs, err)
+		}
+		if n := strings.Count(read(t, filepath.Join(dir, "calls")), "x"); n != tc.calls {
+			t.Errorf("%s: %d calls", name, n)
+		}
+	}
+}
