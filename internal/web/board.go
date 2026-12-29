@@ -115,7 +115,12 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "board", map[string]any{"Project": p, "Agent": agent, "Plan": plan, "Lanes": lanes, "Needy": needy, "Moving": moving,
+	works, err := s.store.AgentWorks(ctx)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "board", map[string]any{"Project": p, "Working": works[p.ID], "Agent": agent, "Plan": plan, "Lanes": lanes, "Needy": needy, "Moving": moving,
 		"Modules": mods, "Complete": complete, "Summary": store.ProjectOverview{RunningRuns: len(runs)}})
 }
 

@@ -38,3 +38,39 @@ func TestProjectsShowJobs(t *testing.T) {
 		t.Error("boats without active jobs")
 	}
 }
+
+// Agents also work outside jobs: planning shows on the project's card, its
+// board and its summary; a job's own agents show only as the job.
+func TestPagesShowAgentsAtWork(t *testing.T) {
+	e := newEnv(t, Options{})
+	ctx := t.Context()
+	pages := []string{"/", "/projects/1", "/projects/1/summary"}
+	check := func(when, text string, boats int) {
+		t.Helper()
+		for _, u := range pages {
+			p := get(t, e.ts.URL+u)
+			if !strings.Contains(p, text) || strings.Count(p, `class="boat sailing"`) != boats {
+				t.Errorf("%s, %s: want %q and %d rocking boats\n%s", when, u, text, boats, p)
+			}
+		}
+	}
+	start := func(key string) int64 {
+		t.Helper()
+		agent, err := e.st.Agent(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := e.st.StartRun(ctx, 1, agent, 0, e.actor.ID, "p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	check("idle", "", 0)
+	start("coder")
+	check("coding", "", 0)
+	start("vision_to_plan")
+	check("planning", "Planning", 1)
+	start("module_to_specs")
+	check("planning and specs", "Writing specs", 2)
+}

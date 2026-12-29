@@ -24,4 +24,8 @@
   {{.Project.StoppedBy}} stopped this project: no new jobs, planning, spec writing or work item stages start until it is started again.
   {{if .Nav.ActiveJobs}}<a href="/projects/{{$id}}/jobs">{{.Nav.ActiveJobs}} active job(s)</a> will still be finished; those waiting for a person still need one.{{else if .Summary.RunningRuns}}{{.Summary.RunningRuns}} agent run(s) will still be finished.{{end}}</p>
 {{end}}
+{{if .Working}}
+<p class="fleet agents-now" id="agents-now"><span class="boats" aria-hidden="true">{{range .Working}}<i class="boat sailing">{{template "icon" "logo"}}</i>{{end}}</span>
+  <span>{{range .Working}}<a href="{{.URL}}" title="{{.AgentName}}">{{.Doing}}…</a>{{end}}</span></p>
+{{end}}
 {{end}}

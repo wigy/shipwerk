@@ -332,7 +332,12 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "projects", map[string]any{"Projects": ps, "Jobs": jobs})
+	works, err := s.store.AgentWorks(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "projects", map[string]any{"Projects": ps, "Jobs": jobs, "Agents": works})
 }
 
 func (s *Server) project(w http.ResponseWriter, r *http.Request) {
@@ -410,7 +415,12 @@ func (s *Server) project(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, "project", map[string]any{"Project": p, "Rows": rows, "Agent": agent, "Plan": plan, "Lists": lists,
+	works, err := s.store.AgentWorks(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, "project", map[string]any{"Project": p, "Working": works[p.ID], "Rows": rows, "Agent": agent, "Plan": plan, "Lists": lists,
 		"Repos": repos, "Summary": sum, "Modules": total, "Complete": sum.Modules["complete"],
 		"ModuleStatuses": store.ModuleStatuses})
 }
