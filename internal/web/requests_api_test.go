@@ -143,6 +143,49 @@ func TestRequestsAPI(t *testing.T) {
 	if _, st, _ := call("POST", "/api/v1/requests", token, `{"type":"feature","title":"f","ref":"m4"}`); st.Status != "waiting" {
 		t.Errorf("feature: %+v", st)
 	}
+
+	// The list: what the app sent, newest first, with who asked for it.
+	list := func(query string, wantCode int) requestList {
+		t.Helper()
+		req, _ := http.NewRequest("GET", ts.URL+"/api/v1/requests"+query, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out requestList
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil || res.StatusCode != wantCode {
+			t.Fatalf("list %s: %s, %v", query, res.Status, err)
+		}
+		return out
+	}
+	refs := func(l requestList) string {
+		var out []string
+		for _, r := range l.Requests {
+			out = append(out, r.Ref)
+		}
+		return strings.Join(out, " ")
+	}
+	for query, want := range map[string]string{"": "m4 m3 m1", "?status=open": "m4 m3", "?status=closed": "m1", "?limit=1&offset=1": "m3", "?offset=9": ""} {
+		if l := list(query, 200); refs(l) != want {
+			t.Errorf("list %q: %q, want %q", query, refs(l), want)
+		}
+	}
+	if l := list("?limit=1", 200); l.Total != 3 {
+		t.Errorf("total: %d", l.Total)
+	}
+	if r := list("?status=closed", 200).Requests[0]; r.Requester != "ann" || r.Title != "Dragon is stuck" || r.Type != "bug" ||
+		r.State != "cancelled" || r.CreatedAt == "" || r.UpdatedAt == "" || r.URL == "" {
+		t.Errorf("listed: %+v", r)
+	}
+	for _, bad := range []string{"?status=x", "?limit=0", "?limit=201", "?offset=-1", "?limit=a"} {
+		list(bad, 400)
+	}
+	if code, _, _ := call("GET", "/api/v1/requests", "nope", ""); code != 401 {
+		t.Errorf("list with an unknown token: %d", code)
+	}
+
 	post("/projects/1/settings/requests", url.Values{"action": {"off"}})
 	if _, err := st.ProjectRequestSettings(ctx, 1); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("after turning off: %v", err)

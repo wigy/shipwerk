@@ -209,6 +209,43 @@ func (s *Store) AppRequest(ctx context.Context, itemID int64) (AppRequest, error
 	return r, rows.Err()
 }
 
+// RequestFilter selects requests by whether their work has ended.
+type RequestFilter int
+
+const (
+	RequestsAll RequestFilter = iota
+	RequestsOpen
+	RequestsClosed // done or cancelled
+)
+
+// AppRequestIDs returns a page of the work items a project's app sent,
+// newest first, and how many there are in all.
+func (s *Store) AppRequestIDs(ctx context.Context, projectID int64, f RequestFilter, limit, offset int) (ids []int64, total int, err error) {
+	from := ` FROM app_requests r JOIN work_items w ON w.id = r.work_item_id WHERE r.project_id = ?`
+	switch f {
+	case RequestsOpen:
+		from += ` AND w.state NOT IN ('done', 'cancelled')`
+	case RequestsClosed:
+		from += ` AND w.state IN ('done', 'cancelled')`
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+from, projectID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT w.id`+from+` ORDER BY w.id DESC LIMIT ? OFFSET ?`, projectID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, 0, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, total, rows.Err()
+}
+
 // AppRequestFile returns one attachment of an item with its content.
 func (s *Store) AppRequestFile(ctx context.Context, itemID, fileID int64) (RequestFile, error) {
 	f := RequestFile{ID: fileID}

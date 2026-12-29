@@ -40,7 +40,15 @@ type requestStatus struct {
 	Ref    string `json:"ref"`
 	Status string `json:"status"` // waiting (for a person to start it), working, done, cancelled
 	Stage  string `json:"stage"`
-	URL    string `json:"url,omitempty"`
+	// State is the finer state its page shows, such as failed or
+	// waiting_for_a_person.
+	State     string `json:"state"`
+	Type      string `json:"type"`
+	Title     string `json:"title"`
+	Requester string `json:"requester"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+	URL       string `json:"url,omitempty"`
 	// When done: what was built and the version that has it. When
 	// cancelled: the comment of who did.
 	Changes []string `json:"changes,omitempty"`
@@ -48,6 +56,18 @@ type requestStatus struct {
 	Reason  string   `json:"reason,omitempty"`
 	CostUSD float64  `json:"cost_usd"`
 }
+
+// requestList is the reply of GET /api/v1/requests.
+type requestList struct {
+	Requests []requestStatus `json:"requests"`
+	Total    int             `json:"total"` // of all pages
+}
+
+// Page sizes of the list.
+const (
+	defaultRequestPage = 50
+	maxRequestPage     = 200
+)
 
 func apiJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -64,6 +84,7 @@ func apiError(w http.ResponseWriter, code int, msg string) {
 func (s *Server) requestsAPI() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/requests", s.withRequestToken(s.createRequest))
+	mux.HandleFunc("GET /api/v1/requests", s.withRequestToken(s.listRequests))
 	mux.HandleFunc("GET /api/v1/requests/{item}", s.withRequestToken(s.requestStatus))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { apiError(w, http.StatusNotFound, "no such endpoint") })
 	return mux
@@ -141,6 +162,49 @@ func (s *Server) createRequest(w http.ResponseWriter, r *http.Request, set store
 	s.writeRequestStatus(w, r, set.ProjectID, id, code)
 }
 
+// listRequests lists what the app sent, newest first (query: status open,
+// closed or all, the default; limit; offset).
+func (s *Server) listRequests(w http.ResponseWriter, r *http.Request, set store.RequestSettings) {
+	q := r.URL.Query()
+	which := store.RequestsAll
+	switch v := q.Get("status"); v {
+	case "", "all":
+	case "open":
+		which = store.RequestsOpen
+	case "closed":
+		which = store.RequestsClosed
+	default:
+		apiError(w, http.StatusBadRequest, "status: open, closed or all")
+		return
+	}
+	limit, offset := defaultRequestPage, 0
+	for name, to := range map[string]*int{"limit": &limit, "offset": &offset} {
+		if v := q.Get(name); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 || name == "limit" && (n < 1 || n > maxRequestPage) {
+				apiError(w, http.StatusBadRequest, "limit: 1 to "+strconv.Itoa(maxRequestPage)+"; offset: 0 or more")
+				return
+			}
+			*to = n
+		}
+	}
+	ids, total, err := s.store.AppRequestIDs(r.Context(), set.ProjectID, which, limit, offset)
+	if err != nil {
+		s.apiFail(w, err)
+		return
+	}
+	list := requestList{Requests: []requestStatus{}, Total: total}
+	for _, id := range ids {
+		st, err := s.appRequestStatus(r, set.ProjectID, id)
+		if err != nil {
+			s.apiFail(w, err)
+			return
+		}
+		list.Requests = append(list.Requests, st)
+	}
+	apiJSON(w, http.StatusOK, list)
+}
+
 func (s *Server) requestStatus(w http.ResponseWriter, r *http.Request, set store.RequestSettings) {
 	id, err := strconv.ParseInt(r.PathValue("item"), 10, 64)
 	if err != nil {
@@ -174,7 +238,8 @@ func (s *Server) appRequestStatus(r *http.Request, projectID, id int64) (request
 	if err != nil {
 		return requestStatus{}, err
 	}
-	st := requestStatus{ID: id, Ref: req.Ref, Status: "working", Stage: item.Stage}
+	st := requestStatus{ID: id, Ref: req.Ref, Status: "working", Stage: item.Stage, State: item.Status(), Type: item.Type,
+		Title: item.Title, Requester: req.Requester, CreatedAt: req.CreatedAt, UpdatedAt: item.UpdatedAt}
 	if a := s.opts.Auth; a != nil {
 		st.URL = strings.TrimRight(a.PublicURL, "/") + workItemURL(projectID, id)
 	}
