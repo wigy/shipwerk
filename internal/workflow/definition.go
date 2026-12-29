@@ -167,7 +167,9 @@ func Transition(d Definition, w store.WorkItem, event, comment string) (store.Wo
 		}
 		w = d.next(w)
 	case EvReject:
-		if w.State != store.WorkApproval {
+		// Repeating a stage that only checks earlier work would pass again:
+		// there people send the item back (Service.Apply makes it a return).
+		if w.State != store.WorkApproval || stage.ReturnTo != "" {
 			return w, refuse
 		}
 		if comment == "" {

@@ -51,7 +51,7 @@ func expected(d Definition, w store.WorkItem, event string) (store.WorkItem, boo
 		return next(), w.State == store.WorkApproval
 	case EvReject:
 		x.State = store.WorkReady
-		return x, w.State == store.WorkApproval
+		return x, w.State == store.WorkApproval && st.ReturnTo == ""
 	case EvRetry:
 		x.State = store.WorkReady
 		return x, w.State == store.WorkFailed
@@ -101,8 +101,9 @@ func TestTransitionTable(t *testing.T) {
 
 func TestCommentRequired(t *testing.T) {
 	d := Definitions[store.WorkFeature]
-	w := store.WorkItem{Type: store.WorkFeature, Stage: StageQA, State: store.WorkApproval}
-	for _, ev := range []string{EvReject, EvReturn} {
+	w := store.WorkItem{Type: store.WorkFeature, State: store.WorkApproval}
+	for stage, ev := range map[string]string{StageSpecs: EvReject, StageQA: EvReturn} {
+		w.Stage = stage
 		if _, err := Transition(d, w, ev, ""); !errors.Is(err, ErrCommentRequired) {
 			t.Errorf("%s without comment: %v", ev, err)
 		}

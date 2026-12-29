@@ -20,11 +20,11 @@
     <form method="post" action="/projects/{{$id}}/work/{{.ID}}/actions" class="approval-form">
       <input type="hidden" name="version" value="{{.Version}}">
       <input type="hidden" name="back" value="workflows">
-      <textarea name="comment" rows="2" placeholder="Comment (required to reject or return)" aria-label="Comment for {{.Title}}"></textarea>
+      <textarea name="comment" rows="2" placeholder="Comment (required to reject)" aria-label="Comment for {{.Title}}"></textarea>
       <div class="actions">
         {{if .Allowed.approve}}<button type="submit" name="event" value="approve" class="approve">Approve</button>{{end}}
         {{if .Allowed.reject}}<button type="submit" name="event" value="reject" class="reject">Reject</button>{{end}}
-        {{if .Allowed.return}}<button type="submit" name="event" value="return" class="secondary">Return to coding</button>{{end}}
+        {{if .Allowed.return}}<button type="submit" name="event" value="return" class="reject">Reject, back to coding</button>{{end}}
       </div>
     </form>
   </article>

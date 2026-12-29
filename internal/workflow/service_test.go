@@ -260,6 +260,32 @@ func TestFailRetryRejectReturn(t *testing.T) {
 	}
 }
 
+// Rejecting after QA sends the item back to coding with the comment, rather
+// than testing the same work again.
+func TestRejectAfterQAReturnsToCoding(t *testing.T) {
+	e := setup(t, StageSpecs, StageCoding, StageQA)
+	id := e.create(t, store.WorkBug, true)
+	for _, st := range []string{StageSpecs, StageCoding, StageQA} {
+		e.h[st].then(Outcome{Status: Succeeded})
+	}
+	e.tick(6)
+	w := e.item(t, id)
+	is(t, w, StageQA, store.WorkApproval)
+	if err := e.svc.Apply(context.Background(), 1, id, EvReject, e.wigy.ID, "", w.Version); !errors.Is(err, ErrCommentRequired) {
+		t.Fatalf("reject without comment: %v", err)
+	}
+	e.apply(t, id, EvReject, "Still broken")
+	is(t, e.item(t, id), StageCoding, store.WorkReady)
+	e.tick(1)
+	cs := e.h[StageCoding].starts
+	if len(cs) != 2 || cs[1].Returned == nil || cs[1].Returned.Comment != "Still broken" {
+		t.Fatalf("coding starts %+v", cs)
+	}
+	if n := len(e.h[StageQA].starts); n != 1 {
+		t.Errorf("QA ran %d times", n)
+	}
+}
+
 func TestPauseDuringRun(t *testing.T) {
 	e := setup(t, StageSpecs, StageCoding)
 	id := e.create(t, store.WorkBug, true)

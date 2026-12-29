@@ -27,7 +27,7 @@
 {{if .Allowed}}
 <section class="card job-actions">
   <h2>{{if .Waiting}}The whole item{{else}}What next{{end}}</h2>
-  {{if .Allowed.approve}}<p class="muted small">{{if eq .Item.Stage "specs"}}Approving approves the specs below; rejecting rejects them and has new ones written.{{else}}Approve to continue to the next stage.{{end}}</p>{{end}}
+  {{if .Allowed.approve}}<p class="muted small">{{if eq .Item.Stage "specs"}}Approving approves the specs below; rejecting rejects them and has new ones written.{{else}}Approve to continue to the next stage{{if .Allowed.return}}, or reject to send it back to coding: your comment becomes a new spec{{end}}.{{end}}</p>{{end}}
   <form method="post" action="/projects/{{.Project.ID}}/work/{{.Item.ID}}/actions">
     <input type="hidden" name="version" value="{{.Item.Version}}">
     {{if or .Allowed.reject .Allowed.return .Allowed.succeed}}
@@ -40,7 +40,7 @@
       {{if .Allowed.reject}}<button type="submit" name="event" value="reject" class="reject">Reject</button>{{end}}
       {{if .Allowed.succeed}}<button type="submit" name="event" value="succeed" class="approve">Report {{label .Item.Stage}} done</button>{{end}}
       {{if .Allowed.fail}}<button type="submit" name="event" value="fail" class="reject">Report {{label .Item.Stage}} failed</button>{{end}}
-      {{if .Allowed.return}}<button type="submit" name="event" value="return">Return to coding</button>{{end}}
+      {{if .Allowed.return}}<button type="submit" name="event" value="return"{{if .Allowed.approve}} class="reject">Reject, back to coding{{else}}>Return to coding{{end}}</button>{{end}}
       {{if .Allowed.retry}}<button type="submit" name="event" value="retry" class="secondary">Retry {{label .Item.Stage}}</button>{{end}}
       {{if .Allowed.pause}}<button type="submit" name="event" value="pause" class="secondary">Pause</button>{{end}}
       {{if .Allowed.resume}}<button type="submit" name="event" value="resume" class="secondary">Resume</button>{{end}}

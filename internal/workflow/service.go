@@ -166,6 +166,10 @@ func (s *Service) Apply(ctx context.Context, projectID, itemID int64, event stri
 	if err != nil {
 		return err
 	}
+	// Rejecting what an earlier stage made (after QA) sends it back there.
+	if st, ok := d.Stage(w.Stage); ok && event == EvReject && w.State == store.WorkApproval && st.ReturnTo != "" {
+		event = EvReturn
+	}
 	manual, err := s.AwaitsPerson(ctx, w)
 	if err != nil {
 		return err
