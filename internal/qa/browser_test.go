@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/browser"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
@@ -53,7 +54,7 @@ func TestBrowserRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &shooter{reply: `{"results":[{"spec":3,"passed":true,"notes":"ok"}],"summary":"Fine."}`}
-	tester := &Tester{Store: st, Runs: runctl.New(st), Runner: a, Browser: &Browser{Server: "/bin/mcp", Chromium: "/bin/chromium"}}
+	tester := &Tester{Store: st, Runs: runctl.New(st), Runner: a, Browser: &browser.Browser{Server: "/bin/mcp", Chromium: "/bin/chromium"}}
 	test := func() store.Run {
 		t.Helper()
 		id, err := tester.TestJob(ctx, store.Job{ID: 1, ProjectID: 1, SpecID: 3, SpecTitle: "A", SpecTest: "1. Look"}, store.Deployment{Env: store.EnvQA, URL: "http://qa"}, 1)
@@ -99,7 +100,7 @@ func TestBrowserRun(t *testing.T) {
 	if !strings.Contains(a.tools, "mcp__browser__browser_click,") || strings.Contains(a.tools, "run_code") || strings.Contains(a.tools, "upload") {
 		t.Errorf("tools %s", a.tools)
 	}
-	if !strings.Contains(a.system, "## Browser") || !strings.HasSuffix(a.system, outputContract) {
+	if !strings.Contains(a.system, "## Browser") || !strings.Contains(a.system, "390x844") || !strings.HasSuffix(a.system, outputContract) {
 		t.Error("the system prompt lacks the browser guide or doesn't end with the contract")
 	}
 

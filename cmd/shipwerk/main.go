@@ -16,6 +16,7 @@ import (
 	"time"
 	_ "time/tzdata" // release times in any zone, also where the system has no zone files
 
+	"github.com/wigy/shipwerk/internal/browser"
 	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/cron"
 	"github.com/wigy/shipwerk/internal/deploy"
@@ -90,9 +91,10 @@ func main() {
 	deployer := &deploy.Deployer{Store: st, Checkouts: checkouts}
 	releaser := &release.Releaser{Store: st, Deploy: deployer, Checkouts: checkouts, CI: github.CLI{}}
 	deployer.Version = releaser.BuildVersion // builds are named vX.Y.Z or vX.Y.Z-rc.N+commit
-	tester := &qa.Tester{Store: st, Runs: runs, Runner: orch, Telemetry: tdb, Browser: qa.FindBrowser()}
+	orch.Browser = browser.Find()
+	tester := &qa.Tester{Store: st, Runs: runs, Runner: orch, Telemetry: tdb, Browser: orch.Browser}
 	if tester.Browser == nil {
-		log.Print("no browser for the QA agent (it needs playwright-mcp and Chromium): it tests over HTTP only")
+		log.Print("no browser for the agents (it needs playwright-mcp and Chromium): the QA agent tests over HTTP only, and the coding agent doesn't see its pages")
 	}
 	orch.QA = qa.JobQA{Tester: tester, Deployer: deployer} // jobs are tested before they merge
 	actor, err := st.ActorByName(ctx, *actorName)

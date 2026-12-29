@@ -1,7 +1,7 @@
 // Package qa is the QA agent ("tester"): it tests a work item on a running
 // server by following each spec's manual testing section, and reports a
 // verdict per spec. It works from an empty directory with a web browser
-// (Browser) and HTTP tools;
+// (internal/browser) and HTTP tools;
 // it never sees or changes the code.
 package qa
 
@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/wigy/shipwerk/internal/agentkit"
+	"github.com/wigy/shipwerk/internal/browser"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
@@ -254,7 +255,7 @@ type Tester struct {
 	Runs   *runctl.Controller
 	Runner Runner
 	// Browser, if set, lets the agent test in a web browser.
-	Browser *Browser
+	Browser *browser.Browser
 	// Timeout bounds one run (default 30 minutes).
 	Timeout time.Duration
 	// Telemetry, if set, tells the agent what the deployed version
@@ -318,7 +319,7 @@ func (t *Tester) run(ctx context.Context, agent store.Agent, runID int64, prompt
 		return t.Store.FailRun(bg, runID, "", err.Error(), 0, 0)
 	}
 	defer os.RemoveAll(dir)
-	res, err := t.Runner.RunAgentMCP(ctx, agent, dir, System(agent.SystemPrompt, t.Browser != nil), t.Browser.tools(), t.Browser.config(dir), prompt, func(string, ...any) {})
+	res, err := t.Runner.RunAgentMCP(ctx, agent, dir, System(agent.SystemPrompt, t.Browser != nil), t.Browser.Tools(Tools), t.Browser.Config(dir), prompt, func(string, ...any) {})
 	// Also of a failed run, and before it ends: the verdict is read then.
 	if shots := screenshots(dir); len(shots) > 0 {
 		if err := t.Store.AddScreenshots(bg, runID, shots); err != nil {

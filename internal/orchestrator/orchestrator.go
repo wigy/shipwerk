@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/browser"
 	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/github"
 	"github.com/wigy/shipwerk/internal/runctl"
@@ -66,6 +67,8 @@ type Orchestrator struct {
 	QA QA
 	// Checkouts makes the repositories' checkouts (nil: they must have one).
 	Checkouts *checkout.Checkouts
+	// Browser, if set, lets the coding agent look at the pages it changes.
+	Browser *browser.Browser
 	// WorktreeRoot holds the job worktrees: <root>/p<project>-<repo>/job-<id>.
 	WorktreeRoot string
 	// Claude is the Claude Code CLI binary.
