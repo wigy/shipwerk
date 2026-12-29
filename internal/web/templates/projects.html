@@ -8,8 +8,8 @@
     {{template "project-mark" .}}
     <span><strong>{{.Name}}{{if .Stopped}} <span class="pill pill-stopped">stopped</span>{{end}}</strong>{{if .Description}}<span class="muted small">{{.Description}}</span>{{end}}
       {{$jobs := index $.Jobs .ID}}{{$agents := index $.Agents .ID}}{{if or $jobs.Working $jobs.Needy $jobs.InLine $agents}}<span class="fleet">
-        {{with $jobs}}{{if or .Working .Needy .InLine}}<span class="boats">{{range .Working}}<i class="boat sailing" title="{{jobTip .}}">{{template "icon" "logo"}}<span class="visually-hidden">{{jobTip .}}</span></i>{{end}}{{range .Needy}}<i class="boat needy" title="{{jobTip .}}">{{template "icon" "logo"}}<span class="visually-hidden">{{jobTip .}}</span></i>{{end}}{{range .InLine}}<i class="boat" title="{{jobTip .}}">{{template "icon" "logo"}}<span class="visually-hidden">{{jobTip .}}</span></i>{{end}}</span>{{end}}{{end}}
-        {{with $agents}}<span class="crew">{{range .}}<i class="agent" title="{{.Tip}}">{{template "icon" "agent"}}<span class="visually-hidden">{{.Tip}}</span></i>{{end}}</span>{{end}}
+        {{with $jobs}}{{if or .Working .Needy .InLine}}<span class="boats">{{range .Working}}<span class="tipped"><i class="boat sailing">{{template "icon" "logo"}}</i>{{template "tip" jobTip .}}</span>{{end}}{{range .Needy}}<span class="tipped"><i class="boat needy">{{template "icon" "logo"}}</i>{{template "tip" jobTip .}}</span>{{end}}{{range .InLine}}<span class="tipped"><i class="boat">{{template "icon" "logo"}}</i>{{template "tip" jobTip .}}</span>{{end}}</span>{{end}}{{end}}
+        {{with $agents}}<span class="crew">{{range .}}<span class="tipped"><i class="agent">{{template "icon" "agent"}}</i>{{template "tip" .Tip}}</span>{{end}}</span>{{end}}
       </span>{{end}}</span>
   </a>
 {{else}}

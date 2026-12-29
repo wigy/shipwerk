@@ -25,6 +25,9 @@
   {{if .Nav.ActiveJobs}}<a href="/projects/{{$id}}/jobs">{{.Nav.ActiveJobs}} active job(s)</a> will still be finished; those waiting for a person still need one.{{else if .Summary.RunningRuns}}{{.Summary.RunningRuns}} agent run(s) will still be finished.{{end}}</p>
 {{end}}
 {{if .Working}}
-<p class="fleet agents-now" id="agents-now"><span class="crew">{{range .Working}}<a class="agent" href="{{.URL}}" title="{{.Tip}}">{{template "icon" "agent"}}<span class="visually-hidden">{{.Tip}}</span></a>{{end}}</span></p>
+<p class="fleet agents-now" id="agents-now"><span class="crew">{{range .Working}}<a class="tipped" href="{{.URL}}"><i class="agent">{{template "icon" "agent"}}</i>{{template "tip" .Tip}}</a>{{end}}</span></p>
 {{end}}
 {{end}}
+
+{{/* The tooltip of a .tipped element; dot is its lines. */}}
+{{define "tip"}}<span class="tip">{{range .}}<span>{{.}}</span> {{end}}</span>{{end}}

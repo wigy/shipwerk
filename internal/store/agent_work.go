@@ -39,13 +39,13 @@ func (a AgentWork) Doing() string {
 	return a.AgentName + " is working"
 }
 
-// Tip is the tooltip that explains the work.
-func (a AgentWork) Tip() string {
+// Tip is the tooltip that explains the work, line by line.
+func (a AgentWork) Tip() []string {
 	at := a.StartedAt
 	if t, err := time.Parse(time.RFC3339, at); err == nil {
 		at = t.UTC().Format("15:04") + " UTC"
 	}
-	return fmt.Sprintf("%s\n%s agent (%s)\nStarted at %s by %s", a.Doing(), a.AgentName, a.Model, at, a.StartedBy)
+	return []string{a.Doing(), "Agent: " + a.AgentName, "Model: " + a.Model, "Started: " + at, "By: " + a.StartedBy}
 }
 
 // URL is the page that tells more about the work.
