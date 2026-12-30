@@ -13,7 +13,10 @@ import (
 type fakeDeployer struct {
 	st     *store.Store
 	starts []string // env per Start
+	gone   string   // answer of Gone
 }
+
+func (f *fakeDeployer) Gone(ctx context.Context, dep store.Deployment) string { return f.gone }
 
 func (f *fakeDeployer) Start(ctx context.Context, projectID int64, env string, workRunID, actorID int64) (int64, error) {
 	f.starts = append(f.starts, env)

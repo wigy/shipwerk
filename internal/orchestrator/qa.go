@@ -18,6 +18,8 @@ type QA interface {
 	// TestJob starts the QA agent on the job's spec as deployed by dep and
 	// returns its agent run id.
 	TestJob(ctx context.Context, j store.Job, dep store.Deployment, actorID int64) (int64, error)
+	// Gone tells why a deployment runs no more, or "" when it does.
+	Gone(ctx context.Context, dep store.Deployment) string
 	// Report reads the QA agent's reply: its verdict on the spec, and what
 	// it found.
 	Report(j store.Job, reply string) (verdict QAVerdict, notes string, err error)
@@ -36,6 +38,7 @@ const (
 const (
 	QAPollInterval = 5 * time.Second  // while deploying or the QA agent tests
 	QAHeldInterval = 30 * time.Second // while another job holds the test server
+	MaxTestDeploys = 3                // deployments of one head when they go away under test, before a person decides
 	MaxQARounds    = 2                // QA agent failures sent back to the coding agent before a person decides
 )
 
@@ -85,6 +88,9 @@ func (o *Orchestrator) qa(ctx context.Context, s *step) outcome {
 			dep.ID, short(j.HeadCommit), target.Label(), dep.Error))
 	}
 	if dep.Ended != "" && j.QARun == 0 {
+		if cp.Mode == checkpoint.TestAgent {
+			return s.redeploy(ctx, dep, dep.Ended)
+		}
 		return wait(j, "The test deployment runs no more: "+dep.Ended+". Deploy it again to test it, or continue without testing.")
 	}
 	if cp.Mode == checkpoint.TestHuman {
@@ -99,6 +105,23 @@ func at(url string) string {
 		return ""
 	}
 	return " at " + url
+}
+
+// redeploy deploys the head again after its test deployment went away: that
+// is the server's trouble, not the change's.
+func (s *step) redeploy(ctx context.Context, dep store.Deployment, why string) outcome {
+	n, err := s.o.store.TestDeployments(ctx, dep)
+	if err != nil {
+		return fail(s.j, err.Error())
+	}
+	if n >= MaxTestDeploys {
+		return wait(s.j, fmt.Sprintf("The test deployment went away %d times before testing ended, the last time as %s. Retry to deploy again, or continue without testing.", n, why))
+	}
+	if err := s.update(ctx, store.JobFields{"qa_deployment": nil, "qa_run": nil}); err != nil {
+		return fail(s.j, err.Error())
+	}
+	s.logf("Deployment %d went away before testing ended (%s): deploying again", dep.ID, why)
+	return later(s.j, QAPollInterval, fmt.Sprintf("Deployment %d went away before testing ended (%s): deploying again", dep.ID, why))
 }
 
 // skipTest records that the head needs no testing and continues.
@@ -143,6 +166,13 @@ func (s *step) deployForTest(ctx context.Context, target store.DeployTarget) out
 		}
 		if holder != 0 && holder != j.ID {
 			return later(j, QAHeldInterval, fmt.Sprintf("Waiting for job %d's testing on %s to finish", holder, target.Label()))
+		}
+		item, err := s.o.store.QAItemHolder(ctx, j.ProjectID, target.Env)
+		if err != nil {
+			return fail(j, err.Error())
+		}
+		if item != 0 {
+			return later(j, QAHeldInterval, fmt.Sprintf("Waiting for work item %d's testing on %s to finish", item, target.Label()))
 		}
 	}
 	if s.o.QA == nil {
@@ -225,6 +255,11 @@ func (s *step) applyTest(ctx context.Context, dep store.Deployment, r store.Run)
 		w := wait(j, "The QA agent's report is unusable ("+err.Error()+"). Retry, or test it yourself.")
 		w.actorID = agent.ActorID
 		return w
+	}
+	if verdict != QAPassed {
+		if why := s.o.QA.Gone(ctx, dep); why != "" {
+			return s.redeploy(ctx, dep, why)
+		}
 	}
 	if verdict == QAUntestable {
 		if err := s.update(ctx, store.JobFields{"qa_run": nil}); err != nil {

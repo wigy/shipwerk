@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -189,6 +191,25 @@ func settleManifest(ctx context.Context, m *RunnerManifest, code agentkit.Code, 
 	}
 }
 
+// testGuides collects the testing guides in the repositories' manifests.
+func testGuides(code agentkit.Code) string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(code.Repos)) {
+		data, err := os.ReadFile(filepath.Join(code.Repos[name], manifest.FileName))
+		if err != nil {
+			continue
+		}
+		g := manifest.Guide(data)
+		if g != "" && len(code.Repos) > 1 {
+			g = "### " + name + "\n\n" + g
+		}
+		if g != "" {
+			out = append(out, g)
+		}
+	}
+	return strings.Join(out, "\n\n")
+}
+
 // brief is what the project's running app reported, for the prompt; a
 // failure only leaves it out.
 func brief(ctx context.Context, db *telemetry.DB, projectID int64) string {
@@ -263,6 +284,7 @@ func (l *Launcher) ask(ctx context.Context, agent store.Agent, runID int64, in I
 		settleManifest(ctx, &m, code, in.Repositories)
 		in.QARunner = &m
 	}
+	in.TestGuide = testGuides(code)
 	prompt, parse := Prompt(in), Parser(Rules{ManualTest: in.ManualTesting, AutomatedTests: checkpoint.TestsRequirement(in.AutomatedTests) != "",
 		RunnerManifest: in.QARunner.MustCreate(), Known: known(in.OtherSpecs), Task: in.Task != nil, Request: in.Request != nil})
 	system := System(agent.SystemPrompt)

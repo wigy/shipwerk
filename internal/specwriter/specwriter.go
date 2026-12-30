@@ -111,6 +111,9 @@ type Input struct {
 	// QARunner is set when the project's QA server is a QA Runner, which
 	// builds each commit as the repository's shipwerk.yml says.
 	QARunner *RunnerManifest
+	// TestGuide is how to test the running app, by the repositories'
+	// manifests (manifest.Guide), as found in the run's copy of the code.
+	TestGuide string
 }
 
 // RunnerManifest is how a QA Runner project's shipwerk.yml stands.
@@ -137,12 +140,15 @@ func (m *RunnerManifest) MustCreate() bool {
 }
 
 // manifestFormat is shipwerk.yml, for the spec writer.
-const manifestFormat = `The format (version 1; parsing is strict: unknown fields are refused). Specs write only the service section and keep the others as they are:
+const manifestFormat = `The format (version 1; parsing is strict: unknown fields are refused). Specs write only the service section and test.guide, and keep the rest as it is:
 
 ` + "```yaml" + `
 version: 1                 # required
 project: ...               # name, description and icon, written by Shipwerk
-test: ...                  # the test command, written by Shipwerk
+test:
+  command: ...             # written by Shipwerk
+  guide: |                 # optional: how to test the running app (accounts, preparing a state, what can't be tested)
+    Register an account at /register; no mail is sent.
 release: ...               # the changelog's path, written by Shipwerk
 service:                   # exactly one service
   build:
@@ -189,7 +195,21 @@ func label(s string) string { return strings.ReplaceAll(s, "_", " ") }
 // the code. The QA agent has a browser and curl only.
 const testerReach = "The tester only reaches the deployed app, through its URL: they have no copy of the code and no shell on the server. " +
 	"So the steps never run commands in the repository (npm scripts, test runners, build or developer tools), read files or logs, or look at the database. " +
-	"What can only be checked that way belongs in the spec's automated tests."
+	"They don't reach other systems either: not Shipwerk's own pages (its Telemetry page, say), logs, mail or a third party's console. " +
+	"What can only be checked that way belongs in the spec's automated tests.\n\n" +
+	"The tester is usually an agent with two browsers, HTTP requests and half an hour. Write steps that lead to the same place every time: " +
+	"start from a new account, name the exact data, and say how to bring the app into the state the change needs, by the app's testing guide if it has one. " +
+	"Never leave that to chance or a long way round (cards drawn, dice, playing on until something happens). " +
+	"When there is no sure way to that state from outside, don't write steps for it: "
+
+// testGuide tells what the repository says about testing the running app.
+func testGuide(guide string) string {
+	if guide == "" {
+		return ""
+	}
+	return "\n## The app's testing guide\n\nFrom test.guide in the repository's shipwerk.yml. The tester has it too: build the steps on it. " +
+		"When a spec changes what it describes, the plan updates it.\n\n" + guide + "\n"
+}
 
 // Prompt builds the user message for a spec run.
 func Prompt(in Input) string {
@@ -401,12 +421,14 @@ func Prompt(in Input) string {
 			"A spec with nothing to see or try from outside (logic only other code reaches, such as a model, rules or calculations not yet shown anywhere, " +
 			"or a developer tool, script or command run in the repository) " +
 			"is checked by its automated tests only: leave its manual_test empty, and make its \"## Automated tests\" section cover what it does. " +
-			"Don't invent pages or debug views just to have something to test by hand.\n\n" + testerReach + "\n")
+			"Don't invent pages or debug views just to have something to test by hand.\n\n" + testerReach +
+			"leave manual_test empty, or keep only the steps that can be reached, and cover the rest with automated tests.\n" + testGuide(in.TestGuide))
 	} else if in.ManualTesting {
 		b.WriteString("\n# Manual testing\n\nEvery spec is tested by hand on a running server (QA, or production without one) before it merges. " +
 			"Give each spec a manual_test section: numbered steps a tester follows from the outside (browser, HTTP requests), " +
 			"each with the result that shows the spec works. Include how to reach the feature and any data the test needs. " +
-			"For changes nobody can observe from outside, say how their effect shows on the running server.\n\n" + testerReach + "\n")
+			"For changes nobody can observe from outside, say how their effect shows on the running server.\n\n" + testerReach +
+			"check the nearest thing that can be reached surely, and say what stays unchecked.\n" + testGuide(in.TestGuide))
 	} else {
 		b.WriteString("\n# Manual testing\n\nThis project does no manual testing: leave manual_test empty.\n")
 	}

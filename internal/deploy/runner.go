@@ -430,6 +430,39 @@ func (d *Deployer) tend(ctx context.Context, e store.RunnerDeployment) (string, 
 	return cur.ended(), nil
 }
 
+// Gone tells why a finished deployment runs no more, or "" when it does as
+// far as can be told: what a tester found there then says nothing about the
+// change. It asks a QA Runner itself, as Tend may not have looked yet.
+func (d *Deployer) Gone(ctx context.Context, dep store.Deployment) string {
+	why, err := d.gone(ctx, dep)
+	if err != nil && ctx.Err() == nil {
+		log.Printf("deployment %d: %v", dep.ID, err)
+	}
+	return why
+}
+
+func (d *Deployer) gone(ctx context.Context, dep store.Deployment) (string, error) {
+	cur, err := d.Store.Deployment(ctx, dep.ProjectID, dep.ID)
+	if err != nil || cur.Ended != "" {
+		return cur.Ended, err
+	}
+	if cur.RunnerAPI == "" { // a server runs one version at a time
+		by, err := d.Store.ReplacedBy(ctx, cur)
+		if err != nil || by == 0 {
+			return "", err
+		}
+		return fmt.Sprintf("deployment %d replaced it", by), nil
+	}
+	if cur.RunnerID == "" {
+		return "", nil
+	}
+	why, err := d.tend(ctx, store.RunnerDeployment{Deployment: cur, Needed: true})
+	if err != nil || why == "" {
+		return "", err
+	}
+	return why, d.Store.EndDeployment(ctx, cur.ID, why)
+}
+
 // runnerRepo is a repository's https URL, without credentials: the only
 // kind QA Runner fetches.
 func runnerRepo(remote string) (string, error) {

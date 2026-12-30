@@ -57,8 +57,8 @@ func TestParseUntestable(t *testing.T) {
 func TestPrompt(t *testing.T) {
 	p := Prompt(store.WorkItem{Type: store.WorkFeature, Title: "Login"},
 		store.Deployment{Env: store.EnvQA, Commit: "abc", URL: "http://qa"},
-		[]store.Spec{{ID: 7, Title: "Form", TestMD: "1. Open /login"}})
-	for _, want := range []string{"# Feature: Login", "QA, commit abc, at http://qa", "## Spec 7: Form", "1. Open /login"} {
+		[]store.Spec{{ID: 7, Title: "Form", TestMD: "1. Open /login"}}, "Register at /join.")
+	for _, want := range []string{"# Feature: Login", "QA, commit abc, at http://qa", "## Spec 7: Form", "1. Open /login", "It is a test server", "# How to test this app", "Register at /join."} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, p)
 		}

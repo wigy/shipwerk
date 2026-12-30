@@ -17,6 +17,8 @@ type Deployer interface {
 	// Start deploys the default branch to env for a work item run and
 	// returns the deployment id.
 	Start(ctx context.Context, projectID int64, env string, workRunID, actorID int64) (int64, error)
+	// Gone tells why a deployment runs no more, or "" when it does.
+	Gone(ctx context.Context, dep store.Deployment) string
 }
 
 // Tester is what the QA stage needs from the QA agent.
@@ -119,6 +121,15 @@ func (h QAStage) Start(ctx context.Context, run Run) (string, error) {
 }
 
 func (h QAStage) deploy(ctx context.Context, run Run, target store.DeployTarget) (string, error) {
+	if target.Env == store.EnvQA { // deploying would take the server from under a job's test
+		job, err := h.Store.QAHolder(ctx, run.Item.ProjectID, target.Env)
+		if err != nil {
+			return "", err
+		}
+		if job != 0 {
+			return "", LaterError{fmt.Sprintf("Waiting for job %d's testing on %s to finish.", job, target.Label())}
+		}
+	}
 	id, err := h.Deploy.Start(ctx, run.Item.ProjectID, target.Env, run.ID, run.ActorID)
 	if errors.Is(err, store.ErrDeployRunning) {
 		return "", LaterError{"Waiting for another deployment to " + target.Label() + " to finish."}
@@ -242,14 +253,50 @@ func endedOutcome(dep store.Deployment) Outcome {
 	return Outcome{Status: Failed, Message: fmt.Sprintf("Deployment %d runs no more: %s. Retry to deploy again.", dep.ID, dep.Ended)}
 }
 
-// afterDeploy starts testing on a finished deployment.
-func (h QAStage) afterDeploy(ctx context.Context, run Run, dep store.Deployment) (Outcome, error) {
-	if dep.Ended != "" {
+// maxTestDeploys bounds how often one run deploys again by itself.
+const maxTestDeploys = 3
+
+// redeploy deploys again after the deployment under test went away, when
+// the project deploys to QA automatically; otherwise a person retries.
+func (h QAStage) redeploy(ctx context.Context, run Run, dep store.Deployment, why string) (Outcome, error) {
+	dep.Ended = why
+	auto, err := h.Store.ProjectCheckpoint(ctx, run.Item.ProjectID, "deploy_qa")
+	if err != nil {
+		return Outcome{}, err
+	}
+	n, err := h.Store.TestDeployments(ctx, dep)
+	if err != nil {
+		return Outcome{}, err
+	}
+	target, err := h.Store.TestTarget(ctx, run.Item.ProjectID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return Outcome{}, err
+	}
+	if err != nil || !auto.IsAuto() || dep.Env != store.EnvQA || target.Env != dep.Env || n >= maxTestDeploys {
 		return endedOutcome(dep), nil
 	}
+	ref, err := h.deploy(ctx, run, target)
+	var later LaterError
+	if errors.As(err, &later) {
+		return Outcome{Status: Pending, Waits: store.WaitsTurn, Message: later.Reason}, nil
+	}
+	if err != nil {
+		return Outcome{}, err
+	}
+	return Outcome{Status: Pending, Ref: ref, Message: fmt.Sprintf("Deployment %d went away before testing ended (%s): deploying again.", dep.ID, why)}, nil
+}
+
+// afterDeploy starts testing on a finished deployment.
+func (h QAStage) afterDeploy(ctx context.Context, run Run, dep store.Deployment) (Outcome, error) {
 	mode, err := h.mode(ctx, run.Item.ProjectID)
 	if err != nil {
 		return Outcome{}, err
+	}
+	if dep.Ended != "" {
+		if mode == checkpoint.TestAgent {
+			return h.redeploy(ctx, run, dep, dep.Ended)
+		}
+		return endedOutcome(dep), nil
 	}
 	await := Outcome{Status: Pending, Waits: store.WaitsPerson, Message: awaitMessage(dep), Ref: qaAwait + strconv.FormatInt(dep.ID, 10)}
 	switch mode {
@@ -306,7 +353,22 @@ func (h QAStage) pollTest(ctx context.Context, run Run, runID int64) (Outcome, e
 		}
 		return Outcome{Status: Failed, Message: "The QA agent failed: " + r.Error + ". Retry, or test by hand."}, nil
 	}
-	return h.report(ctx, run, r)
+	out, err := h.report(ctx, run, r)
+	if err != nil || out.Status == Succeeded {
+		return out, err
+	}
+	// Whatever it found, a server that went away says nothing of the work.
+	dep, err := h.Store.RunDeployment(ctx, run.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return out, nil
+	}
+	if err != nil {
+		return Outcome{}, err
+	}
+	if why := h.Deploy.Gone(ctx, dep); why != "" {
+		return h.redeploy(ctx, run, dep, why)
+	}
+	return out, nil
 }
 
 // report acts on the QA agent's finished run: failures return the item to

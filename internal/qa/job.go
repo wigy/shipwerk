@@ -22,6 +22,11 @@ func (q JobQA) DeployJob(ctx context.Context, j store.Job, env string, actorID i
 	return q.Deployer.Deploy(ctx, deploy.Request{ProjectID: j.ProjectID, Env: env, JobID: j.ID, Commit: j.HeadCommit, ActorID: actorID})
 }
 
+// Gone tells why a deployment runs no more, or "" when it does.
+func (q JobQA) Gone(ctx context.Context, dep store.Deployment) string {
+	return q.Deployer.Gone(ctx, dep)
+}
+
 // Report reads the QA agent's reply on a job's spec.
 func (q JobQA) Report(j store.Job, reply string) (orchestrator.QAVerdict, string, error) {
 	r, err := Parse(reply, []store.Spec{JobSpec(j)})
@@ -30,8 +35,8 @@ func (q JobQA) Report(j store.Job, reply string) (orchestrator.QAVerdict, string
 	}
 	res := r.Results[0]
 	notes := strings.TrimSpace(r.Summary)
-	if strings.TrimSpace(res.Notes) != "" {
-		notes = strings.TrimSpace(notes + "\n\n" + res.Notes)
+	if res.told() != "" {
+		notes = strings.TrimSpace(notes + "\n\n" + res.told())
 	}
 	switch {
 	case res.Passed:

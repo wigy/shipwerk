@@ -97,7 +97,8 @@ func TestBrowserRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(a.mcpCo), &cfg); err != nil || cfg.MCPServers["browser"].Command != "/bin/mcp" {
 		t.Errorf("config %s: %v", a.mcpCo, err)
 	}
-	if !strings.Contains(a.tools, "mcp__browser__browser_click,") || strings.Contains(a.tools, "run_code") || strings.Contains(a.tools, "upload") {
+	if !strings.Contains(a.tools, "mcp__browser__browser_click,") || strings.Contains(a.tools, "run_code") ||
+		!strings.Contains(a.tools, "mcp__browser2__browser_file_upload") || cfg.MCPServers["browser2"].Command != "/bin/mcp" {
 		t.Errorf("tools %s", a.tools)
 	}
 	if !strings.Contains(a.system, "## Browser") || !strings.Contains(a.system, "390x844") || !strings.HasSuffix(a.system, outputContract) {

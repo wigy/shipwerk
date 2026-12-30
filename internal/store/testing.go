@@ -79,7 +79,7 @@ func (s *Store) QAHolder(ctx context.Context, projectID int64, env string) (int6
 		SELECT j.id FROM deployments d JOIN jobs j ON j.id = d.job_id
 		WHERE d.id = (SELECT MAX(id) FROM deployments WHERE project_id = ? AND env = ?)
 		  AND d.status != 'failed' AND j.stage = 'qa' AND j.status IN ('queued', 'running', 'waiting')
-		  AND j.head_commit = d.commit_sha AND j.tested_head != j.head_commit`, projectID, env).Scan(&id)
+		  AND d.ended = '' AND j.head_commit = d.commit_sha AND j.tested_head != j.head_commit`, projectID, env).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -97,4 +97,37 @@ func (s *Store) ItemTestedInJobs(ctx context.Context, itemID int64) (bool, error
 		LEFT JOIN jobs j ON j.id = sp.implemented_job AND j.test_status = 'passed' AND j.tested_head = j.head_commit
 		WHERE sp.work_item_id = ? AND sp.status = 'approved' AND TRIM(sp.test_md) != ''`, itemID).Scan(&total, &tested)
 	return total > 0 && total == tested, err
+}
+
+// QAItemHolder returns the work item that holds env's server: the latest
+// deployment there is up or on its way for its QA stage, which still runs.
+// 0: none.
+func (s *Store) QAItemHolder(ctx context.Context, projectID int64, env string) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT r.work_item_id FROM deployments d JOIN work_item_runs r ON r.id = d.work_run_id
+		WHERE d.id = (SELECT MAX(id) FROM deployments WHERE project_id = ? AND env = ?)
+		  AND d.status != 'failed' AND d.ended = '' AND r.status = 'active'`, projectID, env).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}
+
+// ReplacedBy returns the latest later deployment that finished on the same
+// environment, or 0.
+func (s *Store) ReplacedBy(ctx context.Context, d Deployment) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM deployments WHERE project_id = ? AND env = ? AND id > ? AND status = 'done'`,
+		d.ProjectID, d.Env, d.ID).Scan(&id)
+	return id, err
+}
+
+// TestDeployments counts how often what d deployed was deployed for the
+// same job or work item run.
+func (s *Store) TestDeployments(ctx context.Context, d Deployment) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM deployments WHERE project_id = ? AND env = ? AND commit_sha = ?
+		AND COALESCE(job_id, 0) = ? AND COALESCE(work_run_id, 0) = ?`, d.ProjectID, d.Env, d.Commit, d.JobID, d.WorkRunID).Scan(&n)
+	return n, err
 }

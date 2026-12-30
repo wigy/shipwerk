@@ -34,6 +34,9 @@ func TestCoderBrowser(t *testing.T) {
 		if got := strings.Contains(coder, "mcp__browser__browser_take_screenshot") && strings.Contains(coder, "--mcp-config"); got != with {
 			t.Errorf("browser %v: args %s", with, coder)
 		}
+		if strings.Contains(coder, "browser2") || strings.Contains(coder, "file_upload") {
+			t.Error("the coding agent got the tester's tools")
+		}
 		if strings.Contains(args("reviewer"), "mcp__browser") {
 			t.Error("the review agent got the browser")
 		}

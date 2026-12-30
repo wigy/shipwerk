@@ -21,6 +21,7 @@ type fakeQA struct {
 	deploys int
 	fail    bool        // deployments fail
 	tested  []store.Job // as the QA agent got them
+	gone    []string    // answers of Gone, in turn; none left: it runs
 }
 
 func (f *fakeQA) DeployJob(ctx context.Context, j store.Job, env string, actorID int64) (int64, error) {
@@ -37,6 +38,17 @@ func (f *fakeQA) DeployJob(ctx context.Context, j store.Job, env string, actorID
 		msg = "build failed"
 	}
 	return id, f.st.FinishDeployment(ctx, id, msg)
+}
+
+func (f *fakeQA) Gone(ctx context.Context, dep store.Deployment) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.gone) == 0 {
+		return ""
+	}
+	why := f.gone[0]
+	f.gone = f.gone[1:]
+	return why
 }
 
 func (f *fakeQA) TestJob(ctx context.Context, j store.Job, dep store.Deployment, actorID int64) (int64, error) {

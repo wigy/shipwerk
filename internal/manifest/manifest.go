@@ -2,7 +2,8 @@
 // project's repository that tells about the project: its name, description
 // and icon, how its tests run, its changelog, and how to build and run it.
 // The last part (service) belongs to the repository: a QA Runner builds each
-// commit by it, and Shipwerk never changes it.
+// commit by it, and Shipwerk never changes it, nor test.guide, which tells
+// testers how to test the running app.
 package manifest
 
 import (
@@ -56,6 +57,29 @@ func Read(data []byte) (Meta, error) {
 	}
 	return Meta{Name: strings.TrimSpace(f.Project.Name), Description: strings.TrimSpace(f.Project.Description), Icon: icon,
 		TestCmd: strings.TrimSpace(f.Test.Command), Changelog: strings.TrimSpace(f.Release.Changelog)}, nil
+}
+
+// maxGuide bounds the testing guide: it goes into agents' prompts.
+const maxGuide = 12000
+
+// Guide returns a manifest's test.guide: how to test the running app, for
+// whoever writes testing steps and whoever follows them (how to get an
+// account, how to bring the app into a given state, what can't be tested).
+// The repository writes it; empty without one.
+func Guide(data []byte) string {
+	var f struct {
+		Test struct {
+			Guide string `yaml:"guide"`
+		} `yaml:"test"`
+	}
+	if yaml.Unmarshal(data, &f) != nil {
+		return ""
+	}
+	g := strings.TrimSpace(f.Test.Guide)
+	if r := []rune(g); len(r) > maxGuide {
+		g = string(r[:maxGuide]) + "\n(cut here: too long)"
+	}
+	return g
 }
 
 // HasService tells whether a manifest says how to build and run the project.

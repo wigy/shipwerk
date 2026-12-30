@@ -18,6 +18,7 @@ import (
 
 	"github.com/wigy/shipwerk/internal/agentkit"
 	"github.com/wigy/shipwerk/internal/browser"
+	"github.com/wigy/shipwerk/internal/manifest"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/store"
@@ -29,7 +30,18 @@ const AgentKey = "tester"
 
 // Tools let the QA agent reach the server over HTTP. With a Browser it
 // gets that one's tools too, and nothing else.
-const Tools = "Bash(curl:*),WebFetch"
+// Edit covers every tool that writes files, here only in its own directory:
+// request bodies, saved replies and files to upload.
+const Tools = "Bash(curl:*),Bash(jq:*),WebFetch,Edit(./**)"
+
+// workGuide is how to get through the steps. The CLI refuses a command
+// line it can't match to the allowed tools, and agents took one refusal for
+// "curl isn't allowed" and gave up.
+const workGuide = `## How to work
+
+You have plenty of time: 30 minutes. Most steps need something set up first (an account, data, a certain state of the app), and setting it up is your job. Register accounts, sign in, and create what the steps need, through the app's pages or its API. If the input has a section "How to test this app", follow it: it says how to get there quickly.
+
+Shell commands: only curl and jq are allowed, as plain commands. A line with a shell variable, $(...), $?, a loop or another program is refused as a whole. That refuses the line, not curl: write it again as plain curl calls, one or more per line, with the values written out. Keep a session in a cookie file (-c and -b, one file per user), send a longer body from a file you wrote (-d @body.json), and save replies with -o, all in your working directory.`
 
 const outputContract = `## Output format
 
@@ -37,38 +49,41 @@ Finish with one JSON object and nothing after it:
 
 {
   "results": [
-    {"spec": <the spec's id>, "passed": true or false, "untestable": true or false, "notes": "what you did and saw; for a failure: the step, what you expected and what happened"}
+    {"spec": <the spec's id>, "passed": true or false, "untestable": true or false, "tried": "only when untestable: what you did to get there, and what stopped you", "notes": "what you did and saw; for a failure: the step, what you expected and what happened"}
   ],
   "summary": "one or two sentences on the outcome"
 }
 
 Give exactly one result for every spec in the input.
 
-You test the running server from the outside: you have no copy of the code and no shell besides curl. When a step can't be carried out that way (it says to run a command in the repository, read the code or a file on the server, or needs anything else you don't have), you can't tell whether the spec works: don't fail it. Set "untestable" to true and "passed" to false, and say in the notes which steps you couldn't follow and what they need. A person tests it then. Use it only for steps that are impossible with your tools, never for a server that is down or answers wrongly: that is a failure.`
+You test the running server from the outside: you have no copy of the code and no shell besides curl and jq. When a step can't be carried out that way (it says to run a command in the repository, read the code or a file on the server, or needs anything else you don't have), you can't tell whether the spec works: don't fail it. Set "untestable" to true and "passed" to false, and say in the notes which steps you couldn't follow and what they need. A person tests it then, which costs them time, so try first: do every step you can, set up what is missing, and look for another way to the same state. Having no account, needing two users or needing many clicks is no reason on a test server. Fill in "tried" with what you did. Use "untestable" only for steps that are impossible with your tools, or that depend on chance you can't get around after trying, never for a server that is down or answers wrongly: that is a failure.
+
+When you saw the change itself work, and only a side step couldn't be carried out, pass the spec and say in the notes what you left out.`
 
 // System is the QA agent's system prompt with the output contract, and how
 // to use the browser if it has one.
 func System(agentPrompt string, browser bool) string {
-	s := strings.TrimSpace(agentPrompt) + "\n\n"
+	s := strings.TrimSpace(agentPrompt) + "\n\n" + workGuide + "\n\n"
 	if browser {
 		s += browserGuide + "\n\n"
 	}
 	return s + outputContract
 }
 
-// Prompt describes the item, where it runs and how to test each spec.
-func Prompt(w store.WorkItem, dep store.Deployment, specs []store.Spec) string {
+// Prompt describes the item, where it runs and how to test each spec. guide
+// is the repository's own on testing the app (manifest.Guide).
+func Prompt(w store.WorkItem, dep store.Deployment, specs []store.Spec, guide string) string {
 	kind := "Feature"
 	if w.Type == store.WorkBug {
 		kind = "Bug fix"
 	}
-	return prompt(kind+": "+w.Title, w.DescriptionMD, dep, specs)
+	return prompt(kind+": "+w.Title, w.DescriptionMD, dep, specs, guide)
 }
 
 // JobPrompt describes one job's change, deployed before it is merged.
-func JobPrompt(j store.Job, dep store.Deployment) string {
+func JobPrompt(j store.Job, dep store.Deployment, guide string) string {
 	return prompt("Change: "+j.SpecTitle, "A pull request implementing the spec below, deployed for testing before it is merged.",
-		dep, []store.Spec{JobSpec(j)})
+		dep, []store.Spec{JobSpec(j)}, guide)
 }
 
 // Disputed tells the QA agent what it found before, when the coding agent
@@ -102,7 +117,7 @@ func JobSpec(j store.Job) store.Spec {
 	return store.Spec{ID: j.SpecID, ProjectID: j.ProjectID, Title: j.SpecTitle, BodyMD: j.SpecBody, TestMD: j.SpecTest}
 }
 
-func prompt(heading, description string, dep store.Deployment, specs []store.Spec) string {
+func prompt(heading, description string, dep store.Deployment, specs []store.Spec, guide string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n%s\n", heading, strings.TrimSpace(description))
 	fmt.Fprintf(&b, "\n# Server\n\n%s, commit %s", store.EnvLabel(dep.Env), dep.Commit)
@@ -110,6 +125,14 @@ func prompt(heading, description string, dep store.Deployment, specs []store.Spe
 		fmt.Fprintf(&b, ", at %s. Test only there.\n", dep.URL)
 	} else {
 		fmt.Fprintf(&b, " on host %s (no URL is configured; the testing sections say how to reach it).\n", dep.Host)
+	}
+	if dep.Env == store.EnvQA {
+		b.WriteString("\nIt is a test server, made to be used up: nothing on it is real. Register accounts and create, change or delete data there as the steps need, without asking.\n")
+	} else {
+		b.WriteString("\nIt is the live server, with real users: change only what the steps ask for, touch nobody else's data, and don't register accounts or create data unless the steps say so.\n")
+	}
+	if guide != "" {
+		b.WriteString("\n# How to test this app\n\nFrom the repository's shipwerk.yml:\n\n" + guide + "\n")
 	}
 	b.WriteString("\n# Specs to test\n")
 	for _, sp := range specs {
@@ -128,11 +151,23 @@ type Result struct {
 	SpecID     int64  `json:"spec"`
 	Passed     bool   `json:"passed"`
 	Untestable bool   `json:"untestable"`
+	Tried      string `json:"tried"` // what it did before it gave up on an untestable spec
 	Notes      string `json:"notes"`
 }
 
 // Failed reports whether the spec failed: not passed, and testable.
 func (r Result) Failed() bool { return !r.Passed && !r.Untestable }
+
+// gaveUp reports whether a spec was called untestable without saying what
+// was tried.
+func (r Report) gaveUp() bool {
+	for _, res := range r.Results {
+		if res.Untestable && strings.TrimSpace(res.Tried) == "" {
+			return true
+		}
+	}
+	return false
+}
 
 // Report is the QA agent's reply.
 type Report struct {
@@ -158,6 +193,15 @@ func (r Report) Failed() bool {
 		}
 	}
 	return false
+}
+
+// told is the notes, with what was tried.
+func (r Result) told() string {
+	s := strings.TrimSpace(r.Notes)
+	if t := strings.TrimSpace(r.Tried); t != "" && r.Untestable {
+		s = strings.TrimSpace(s + "\n\nTried: " + t)
+	}
+	return s
 }
 
 // Failures describes the failed specs, for the return to coding, and the
@@ -197,7 +241,7 @@ func (r Report) list(b *strings.Builder, specs []store.Spec, which func(Result) 
 	}
 	for _, res := range r.Results {
 		if which(res) {
-			fmt.Fprintf(b, "\n- Spec %d (%s): %s", res.SpecID, titles[res.SpecID], strings.TrimSpace(res.Notes))
+			fmt.Fprintf(b, "\n- Spec %d (%s): %s", res.SpecID, titles[res.SpecID], res.told())
 		}
 	}
 }
@@ -267,7 +311,7 @@ type Tester struct {
 // returns the agent run id. Busy and stopped agents are refused as by
 // runctl.
 func (t *Tester) Test(ctx context.Context, w store.WorkItem, dep store.Deployment, specs []store.Spec, actorID int64) (int64, error) {
-	return t.start(ctx, w.ProjectID, "item "+strconv.FormatInt(w.ID, 10), Prompt(w, dep, specs)+t.telemetry(ctx, dep), specs, actorID)
+	return t.start(ctx, w.ProjectID, "item "+strconv.FormatInt(w.ID, 10), Prompt(w, dep, specs, t.guide(ctx, dep))+t.telemetry(ctx, dep), specs, actorID)
 }
 
 // TestJob starts the QA agent on a job's spec as deployed by dep and
@@ -285,7 +329,7 @@ func (t *Tester) TestJob(ctx context.Context, j store.Job, dep store.Deployment,
 			}
 		}
 	}
-	return t.start(ctx, j.ProjectID, "job "+strconv.FormatInt(j.ID, 10), JobPrompt(j, dep)+Disputed(j, earlier)+t.telemetry(ctx, dep), []store.Spec{JobSpec(j)}, actorID)
+	return t.start(ctx, j.ProjectID, "job "+strconv.FormatInt(j.ID, 10), JobPrompt(j, dep, t.guide(ctx, dep))+Disputed(j, earlier)+t.telemetry(ctx, dep), []store.Spec{JobSpec(j)}, actorID)
 }
 
 func (t *Tester) start(ctx context.Context, projectID int64, what, prompt string, specs []store.Spec, actorID int64) (int64, error) {
@@ -312,6 +356,29 @@ func (t *Tester) start(ctx context.Context, projectID int64, what, prompt string
 	return run.ID, nil
 }
 
+// guide is the testing guide in the deployed commit's shipwerk.yml, or "".
+func (t *Tester) guide(ctx context.Context, dep store.Deployment) string {
+	if t.Store == nil {
+		return ""
+	}
+	repos, err := t.Store.Repositories(ctx, dep.ProjectID)
+	if err != nil {
+		log.Printf("testing guide of project %d: %v", dep.ProjectID, err)
+		return ""
+	}
+	for _, r := range repos {
+		if r.Name != dep.Repository || r.LocalPath == "" {
+			continue
+		}
+		data, err := agentkit.Git(ctx, r.LocalPath, "show", dep.Commit+":"+manifest.FileName)
+		if err != nil {
+			return "" // no such file
+		}
+		return manifest.Guide([]byte(data))
+	}
+	return ""
+}
+
 func (t *Tester) run(ctx context.Context, agent store.Agent, runID int64, prompt string, specs []store.Spec) error {
 	bg := context.WithoutCancel(ctx)
 	dir, err := os.MkdirTemp("", "shipwerk-qa-")
@@ -319,7 +386,26 @@ func (t *Tester) run(ctx context.Context, agent store.Agent, runID int64, prompt
 		return t.Store.FailRun(bg, runID, "", err.Error(), 0, 0)
 	}
 	defer os.RemoveAll(dir)
-	res, err := t.Runner.RunAgentMCP(ctx, agent, dir, System(agent.SystemPrompt, t.Browser != nil), t.Browser.Tools(Tools), t.Browser.Config(dir), prompt, func(string, ...any) {})
+	// What was refused tells why an agent couldn't test.
+	logf := func(format string, args ...any) {
+		if line := fmt.Sprintf(format, args...); strings.HasPrefix(line, "✗") && strings.Contains(line, "denied") {
+			log.Printf("QA run %d: %s", runID, line)
+		}
+	}
+	b := t.Browser.ForTesting()
+	ask := func(prompt string) (orchestrator.AgentResult, error) {
+		return t.Runner.RunAgentMCP(ctx, agent, dir, System(agent.SystemPrompt, b != nil), b.Tools(Tools), b.Config(dir), prompt, logf)
+	}
+	res, err := ask(prompt)
+	if err == nil && !res.IsError {
+		if r, perr := Parse(res.Result, specs); perr == nil && r.gaveUp() {
+			first := res.Usage
+			res, err = ask(prompt + "\n\n# Your previous report\n\n" + strings.TrimSpace(res.Result) + "\n\nYou called a spec untestable without saying what you tried. " +
+				"Test again: carry out every step you can and set up what is missing, then report on every spec, with \"tried\" for any that is still untestable.")
+			res.Usage.InputTokens += first.InputTokens
+			res.Usage.OutputTokens += first.OutputTokens
+		}
+	}
 	// Also of a failed run, and before it ends: the verdict is read then.
 	if shots := screenshots(dir); len(shots) > 0 {
 		if err := t.Store.AddScreenshots(bg, runID, shots); err != nil {

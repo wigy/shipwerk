@@ -426,3 +426,23 @@ func TestSettleManifestNeedsService(t *testing.T) {
 		}
 	}
 }
+
+// The spec writer builds the testing steps on the repositories' own guides.
+func TestTestGuides(t *testing.T) {
+	a, b, none := t.TempDir(), t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(a, "shipwerk.yml"), []byte("test:\n  guide: Register at /join.\n"), 0o644)
+	os.WriteFile(filepath.Join(b, "shipwerk.yml"), []byte("test:\n  guide: POST /api/test/position.\n"), 0o644)
+	if g := testGuides(agentkit.Code{Repos: map[string]string{"a": a}}); g != "Register at /join." {
+		t.Errorf("%q", g)
+	}
+	g := testGuides(agentkit.Code{Repos: map[string]string{"b": b, "a": a, "none": none}})
+	if g != "### a\n\nRegister at /join.\n\n### b\n\nPOST /api/test/position." {
+		t.Errorf("%q", g)
+	}
+	for _, tests := range []string{"none", "unit"} {
+		p := Prompt(Input{ManualTesting: true, AutomatedTests: tests, TestGuide: g})
+		if !strings.Contains(p, "## The app's testing guide") || !strings.Contains(p, "POST /api/test/position.") {
+			t.Errorf("%s: no guide in the prompt", tests)
+		}
+	}
+}
