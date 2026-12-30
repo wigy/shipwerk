@@ -7,7 +7,8 @@
 // next release a major one; otherwise a release with a feature bumps the
 // minor number and a release of fixes only the patch number. The bump is on
 // the last release, or on the version in the code's package.json when that
-// is higher (the project was versioned before, or elsewhere). Builds
+// is higher (the project was versioned before, or elsewhere). Commits made
+// outside Shipwerk count as features by their branch or title. Builds
 // deployed before their release (to QA) are release candidates,
 // vX.Y.Z-rc.N+commit, numbered by the deployments since the last release.
 //
@@ -87,6 +88,7 @@ type Item struct {
 	store.WorkItem
 	Commit string // the commit it passed QA on, or its last merge; empty if unknown
 	Tested bool   // Commit is the QA-tested one
+	New    bool   // of Plan.Untested: a merge of it isn't in the last release
 }
 
 // Plan is what releasing now would do.
@@ -117,7 +119,14 @@ type Plan struct {
 }
 
 // Commit is one of a release's other commits.
-type Commit struct{ SHA, Subject string }
+type Commit struct {
+	SHA, Subject string
+	Feature      bool // it adds a feature, by its branch or title (feature.go)
+}
+
+func addsFeature(cs []Commit) bool {
+	return slices.ContainsFunc(cs, func(c Commit) bool { return c.Feature })
+}
 
 // Releaser makes releases.
 type Releaser struct {
@@ -272,13 +281,21 @@ func (r *Releaser) Plan(ctx context.Context, projectID int64) (Plan, error) {
 		p.Items = append(p.Items, it)
 		feature = feature || it.Type == store.WorkFeature
 	}
-	if p.Untested, err = r.untested(ctx, projectID, p.Repo.LocalPath, p.Commit); err != nil {
+	released := ""
+	if p.Last != nil {
+		released = p.Last.Commit
+	}
+	if p.Untested, err = r.untested(ctx, projectID, p.Repo.LocalPath, released, p.Commit); err != nil {
 		return p, err
+	}
+	for _, it := range p.Untested { // ready or not, users get the feature now
+		feature = feature || it.New && it.Type == store.WorkFeature
 	}
 	if p.Last != nil {
 		if p.Other, err = r.other(ctx, projectID, p.Repo.LocalPath, p.Last.Commit, p.Commit); err != nil {
 			return p, err
 		}
+		feature = feature || addsFeature(p.Other)
 	}
 	if len(p.Items)+len(p.Specs)+len(p.Other) == 0 && len(p.Later)+len(p.LaterSpecs) == 0 {
 		p.Problem = "Nothing waits to be released: no work item is in the release stage, and no spec or other commit has merged since the last release."
@@ -316,17 +333,17 @@ func (r *Releaser) other(ctx context.Context, projectID int64, dir, from, to str
 	if _, err := git(ctx, dir, "cat-file", "-e", from+"^{commit}"); err != nil {
 		return nil, nil // not in this repository (it changed): nothing to tell
 	}
-	out, err := git(ctx, dir, "log", "--reverse", "--first-parent", "--format=%H%x09%s", from+".."+to)
+	out, err := git(ctx, dir, "log", "--reverse", "--first-parent", "--format=%H%x1f%s%x1f%b%x1e", from+".."+to)
 	if err != nil {
 		return nil, err
 	}
 	var cs []Commit
-	for _, l := range strings.Split(out, "\n") {
-		f := strings.SplitN(l, "\t", 2)
-		if len(f) < 2 || jobs[f[0]] || changelogCommit.MatchString(f[1]) {
+	for _, l := range strings.Split(out, "\x1e") {
+		f := strings.SplitN(strings.TrimSpace(l), "\x1f", 3)
+		if len(f) < 3 || jobs[f[0]] || changelogCommit.MatchString(f[1]) {
 			continue
 		}
-		cs = append(cs, Commit{SHA: f[0], Subject: f[1]})
+		cs = append(cs, Commit{SHA: f[0], Subject: f[1], Feature: isFeature(f[1], f[2])})
 	}
 	return cs, nil
 }
@@ -401,8 +418,14 @@ func (r *Releaser) item(ctx context.Context, w store.WorkItem) (Item, error) {
 }
 
 // untested are active items before the release stage whose merged changes
-// commit contains.
-func (r *Releaser) untested(ctx context.Context, projectID int64, dir, commit string) ([]Item, error) {
+// commit contains; those with a merge the last release (released, "" for
+// none) doesn't contain are New.
+func (r *Releaser) untested(ctx context.Context, projectID int64, dir, released, commit string) ([]Item, error) {
+	if released != "" {
+		if _, err := git(ctx, dir, "cat-file", "-e", released+"^{commit}"); err != nil {
+			released = "" // not in this repository (it changed)
+		}
+	}
 	items, err := r.Store.WorkItems(ctx, projectID, store.WorkFilter{})
 	if err != nil {
 		return nil, err
@@ -416,15 +439,28 @@ func (r *Releaser) untested(ctx context.Context, projectID int64, dir, commit st
 		if err != nil {
 			return nil, err
 		}
+		it := Item{WorkItem: w}
 		for _, m := range merges {
 			in, err := isAncestor(ctx, dir, m, commit)
 			if err != nil {
 				return nil, err
 			}
-			if in {
-				out = append(out, Item{WorkItem: w, Commit: m})
-				break
+			if !in {
+				continue
 			}
+			if it.Commit == "" {
+				it.Commit = m
+			}
+			old := false
+			if released != "" {
+				if old, err = isAncestor(ctx, dir, m, released); err != nil {
+					return nil, err
+				}
+			}
+			it.New = it.New || !old
+		}
+		if it.Commit != "" {
+			out = append(out, it)
 		}
 	}
 	return out, nil
@@ -562,15 +598,23 @@ func (r *Releaser) BuildVersion(ctx context.Context, projectID int64, commit str
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return "", err
 	}
-	base, since := Version{}, ""
+	base, since, released := Version{}, "", ""
 	if last, err := r.Store.LatestRelease(ctx, projectID); err == nil {
-		base, since = Version{last.Major, last.Minor, last.Patch}, last.CreatedAt
+		base, since, released = Version{last.Major, last.Minor, last.Patch}, last.CreatedAt, last.Commit
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return "", err
 	}
+	feature := false
 	if repo, _, err := r.repository(ctx, projectID); err == nil && repo.LocalPath != "" {
 		if v, _ := packageVersion(ctx, repo.LocalPath, "origin/"+repo.DefaultBranch); base.Less(v) {
 			base = v
+		}
+		if released != "" {
+			other, err := r.other(ctx, projectID, repo.LocalPath, released, "origin/"+repo.DefaultBranch)
+			if err != nil {
+				return "", err
+			}
+			feature = addsFeature(other)
 		}
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return "", err
@@ -583,7 +627,6 @@ func (r *Releaser) BuildVersion(ctx context.Context, projectID int64, commit str
 	if err != nil {
 		return "", err
 	}
-	feature := false
 	for _, w := range items {
 		if w.Type == store.WorkFeature && (w.Stage == "qa" || w.Stage == "release") && w.State != store.WorkDone && w.State != store.WorkCancelled {
 			feature = true

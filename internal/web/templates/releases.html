@@ -3,7 +3,7 @@
 {{define "content"}}{{$id := .Project.ID}}
 <div class="page-head">
   <h1>Releases</h1>
-  <p class="lead">A release tags the commit that passed QA with the next version, pushes the tag and deploys it to production. Versions are <code>vMAJOR.MINOR.PATCH</code>: the major number counts the <a href="/projects/{{$id}}/milestones">milestones</a> marked done, features bump the minor number and fixes the patch number. The next version follows the last release, or the version in <code>package.json</code> when that is higher. Builds deployed before release are called <code>vX.Y.Z-rc.N+commit</code>.</p>
+  <p class="lead">A release tags the commit that passed QA with the next version, pushes the tag and deploys it to production. Versions are <code>vMAJOR.MINOR.PATCH</code>: the major number counts the <a href="/projects/{{$id}}/milestones">milestones</a> marked done, features bump the minor number and fixes the patch number. A commit made outside Shipwerk counts as a feature when its branch starts with <code>feat/</code> or <code>feature/</code>, or its title with <code>feat:</code> or “Add”. The next version follows the last release, or the version in <code>package.json</code> when that is higher. Builds deployed before release are called <code>vX.Y.Z-rc.N+commit</code>.</p>
 </div>
 {{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}
 {{if or .Production .QA}}
@@ -30,7 +30,7 @@
         <span class="muted small">{{if .Tested}}passed QA on <code>{{slice .Commit 0 12}}</code>{{else if .Commit}}merged in <code>{{slice .Commit 0 12}}</code>, not tested on a server{{else}}no commit recorded{{end}}</span></li>{{end}}
       {{range .Specs}}<li><span class="pill">spec</span> <a href="/projects/{{$id}}/specs/{{.SpecID}}">{{.Title}}</a>
         <span class="muted small">{{.Module}} · <a href="/projects/{{$id}}/jobs/{{.JobID}}">merged</a> in <code>{{slice .Commit 0 12}}</code>, {{if .Tested}}tested before merging{{else}}not tested on a server{{end}}</span></li>{{end}}
-      {{range .Other}}<li><span class="pill">commit</span> {{.Subject}} <span class="muted small"><code>{{slice .SHA 0 12}}</code>, not made by a job</span></li>{{end}}
+      {{range .Other}}<li><span class="pill">commit</span>{{if .Feature}} <span class="pill pill-type-feature">feature</span>{{end}} {{.Subject}} <span class="muted small"><code>{{slice .SHA 0 12}}</code>, not made by a job</span></li>{{end}}
     </ul>
     {{if and .OnlyOther (not (and $.Auto $.Settings.Outside))}}<p class="small muted">Only commits made outside Shipwerk: they are released when a person presses Release{{if $.Auto}}, or automatically if <a href="#release-settings">the release settings</a> say so{{end}}.</p>{{end}}
     {{if or .Later .LaterSpecs}}
