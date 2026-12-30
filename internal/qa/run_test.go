@@ -2,6 +2,7 @@ package qa
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -17,10 +18,13 @@ import (
 type fakeRunner struct {
 	replies, prompts []string
 	system, tools    string
+	attached         string // request/state-10.json in its folder
 }
 
 func (f *fakeRunner) RunAgentMCP(ctx context.Context, agent store.Agent, dir, system, tools, mcpConfig, prompt string, logf func(string, ...any)) (orchestrator.AgentResult, error) {
 	f.prompts, f.system, f.tools = append(f.prompts, prompt), system, tools
+	b, _ := os.ReadFile(filepath.Join(dir, requestDir, "state-10.json"))
+	f.attached = string(b)
 	r := orchestrator.AgentResult{Result: f.replies[0]}
 	r.Usage.InputTokens = 5
 	f.replies = f.replies[1:]
@@ -79,6 +83,30 @@ func TestRunTriesAgain(t *testing.T) {
 		if !strings.Contains(f.tools, "mcp__browser2__browser_file_upload") || !strings.Contains(f.system, "## How to work") {
 			t.Errorf("tools %s", f.tools)
 		}
+	}
+	// The files of the request behind an item are in the agent's folder.
+	item, _, err := st.CreateAppRequest(ctx, store.WorkItem{ProjectID: 1, Type: "bug", Title: "Stuck", DescriptionMD: "Stuck."},
+		store.AppRequest{Ref: "1", Files: []store.RequestFile{{Name: "state-10.json", Content: []byte("seq 10")}}}, "specs", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := st.WorkItem(ctx, 1, item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeRunner{replies: []string{tried}}
+	id, err := (&Tester{Store: st, Runs: runctl.New(st), Runner: f}).Test(ctx, w, dep, []store.Spec{{ID: 7, TestMD: "1. Look."}}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 200 {
+		if r, err := st.Run(ctx, id); err != nil || r.Status != "running" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(f.prompts) != 1 || !strings.Contains(f.prompts[0], "- state-10.json (6 bytes)") || f.attached != "seq 10" {
+		t.Errorf("attached %q, prompts %q", f.attached, f.prompts)
 	}
 	a, _ := st.Agent(ctx, AgentKey)
 	if strings.Contains(a.SystemPrompt, "Do not change any data") || !strings.Contains(a.SystemPrompt, "Never test against other hosts.") {

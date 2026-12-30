@@ -268,7 +268,7 @@ func (l *Launcher) run(ctx context.Context, agent store.Agent, runID int64, in I
 	}
 	defer code.Remove()
 	if in.Request != nil {
-		if err := l.attach(ctx, *in.Request, code.Dir); err != nil {
+		if _, err := agentkit.Attach(ctx, l.Store, in.Request.WorkItemID, filepath.Join(code.Dir, requestDir)); err != nil {
 			return l.Store.FailRun(bg, runID, "", "copying the request's files: "+err.Error(), 0, 0)
 		}
 	}

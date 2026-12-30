@@ -38,6 +38,9 @@ func screenshots(dir string) []store.Screenshot {
 	}
 	var files []file
 	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && path == filepath.Join(dir, requestDir) {
+			return filepath.SkipDir // the request's, not the agent's
+		}
 		if err != nil || !d.Type().IsRegular() {
 			return nil
 		}

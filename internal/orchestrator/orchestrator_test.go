@@ -41,6 +41,7 @@ result="Added the feature."
 case "$mode" in
 commit) n=$(date +%s%N); echo "$n" > "f-$n.txt" && git add . && git commit -q -m "Change $n" ;;
 dirty) echo hi > left.txt ;;
+attached) d=$(sed -n 's/.*They are in .\(\/[^ ]*request\).,.*/\1/p' "$FAKE_DIR/prompt-coder"); grep -q '"seq":10' "$d/state-10.json" && result="read 10"; echo x > x.txt && git add . && git commit -q -m x ;;
 merge) git merge -q origin/main; for f in $(git diff --name-only --diff-filter=U); do echo merged > "$f"; done; git add -A; git commit -q -m Merged ;;
 halfmerge) git merge -q origin/main ;;
 sleep) sleep 30 ;;
