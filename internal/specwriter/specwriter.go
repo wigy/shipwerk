@@ -177,6 +177,13 @@ service:                   # exactly one service
 
 QA Runner builds the image from the Dockerfile and runs it with QA_PUBLIC_URL, QA_DEPLOYMENT_ID, QA_GIT_HASH and QA_PROJECT set, and for each sidecar <name> QA_SIDECAR_<NAME>_URL, _HOST, _PORT, _USER, _PASSWORD and _DATABASE (<NAME> uppercased). The app must listen on port on all interfaces and read its database settings from those variables.`
 
+// seedGuide has specs keep the data test servers start with up to date.
+const seedGuide = "Every deployment there starts empty, and the seed command (service.seed.command) fills it. " +
+	"When testing a spec needs data a tester can't make from outside in a few steps (an account with more rights, a record with a history, an item in a late state), " +
+	"its plan adds that to the seed, or makes one if there is none, and names it in test.guide so testers find it. " +
+	"When a spec changes how data that the seed makes is stored, its plan updates the seed too: a seed that fails fails the deployment, so an automated test runs it. " +
+	"Keep the seed small, fixed and made up: never a copy of real users' data, and never run on production."
+
 // Output is what a reply asks to be stored.
 type Output struct {
 	Specs     []store.Spec
@@ -411,6 +418,9 @@ func Prompt(in Input) string {
 		default:
 			b.WriteString("If the code has no shipwerk.yml with a service section, the first spec you write adds it, and a Dockerfile if there is none. " +
 				"Otherwise, when a spec changes how the app is built or started, its port, its readiness path or the database it needs, its plan updates shipwerk.yml to match.\n")
+		}
+		if in.ManualTesting && !m.MustCreate() {
+			b.WriteString("\n" + seedGuide + "\n")
 		}
 		b.WriteString("\n" + manifestFormat + "\n")
 	}

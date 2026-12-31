@@ -281,7 +281,7 @@ func TestLauncherRunnerManifest(t *testing.T) {
 	if r.Status != "failed" || !strings.Contains(r.Error, "spec 1 (Feature) doesn't write shipwerk.yml") {
 		t.Errorf("run: %s %q", r.Status, r.Error)
 	}
-	if !strings.Contains(call.prompt, "# QA Runner") || !strings.Contains(call.prompt, "has no shipwerk.yml with a service section yet") || !strings.Contains(call.prompt, "version: 1") {
+	if !strings.Contains(call.prompt, "# QA Runner") || !strings.Contains(call.prompt, "has no shipwerk.yml with a service section yet") || strings.Contains(call.prompt, "its plan adds that to the seed") || !strings.Contains(call.prompt, "version: 1") {
 		t.Errorf("prompt:\n%s", call.prompt)
 	}
 	_, r = specRun("b", `{"specs":[{"title":"Build and run it on QA Runner","summary":"Adds shipwerk.yml and a Dockerfile.","plan":"Write them.","manual_test":"Deploy."},`+
@@ -313,7 +313,7 @@ func TestLauncherRunnerManifest(t *testing.T) {
 		}
 	}
 	call, r = specRun("d", feature)
-	if r.Status != "done" || !strings.Contains(call.prompt, "The repository has shipwerk.yml with a service section.") {
+	if r.Status != "done" || !strings.Contains(call.prompt, "The repository has shipwerk.yml with a service section.") || !strings.Contains(call.prompt, "its plan adds that to the seed") {
 		t.Errorf("run %s %q, prompt:\n%s", r.Status, r.Error, call.prompt)
 	}
 }
