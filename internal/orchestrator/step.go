@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/gitfetch"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -60,6 +61,10 @@ func (s *step) update(ctx context.Context, f store.JobFields) error {
 
 // git runs git in dir.
 func git(ctx context.Context, dir string, args ...string) (string, error) {
+	return gitfetch.Retry(ctx, args, func() (string, error) { return runGit(ctx, dir, args...) })
+}
+
+func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

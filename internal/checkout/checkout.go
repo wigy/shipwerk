@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/gitfetch"
 	"github.com/wigy/shipwerk/internal/github"
 	"github.com/wigy/shipwerk/internal/store"
 )
@@ -317,6 +318,10 @@ func (r Remote) Check(branch string) error {
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
+	return gitfetch.Retry(ctx, args, func() (string, error) { return runGit(ctx, dir, args...) })
+}
+
+func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)

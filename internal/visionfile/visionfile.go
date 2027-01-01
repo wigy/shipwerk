@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/gitfetch"
 	"github.com/wigy/shipwerk/internal/github"
 	"github.com/wigy/shipwerk/internal/manifest"
 	"github.com/wigy/shipwerk/internal/store"
@@ -181,6 +182,10 @@ func readManifest(ctx context.Context, dir, commit string) (data, name string, e
 }
 
 func git(ctx context.Context, dir, stdin string, env []string, args ...string) (string, error) {
+	return gitfetch.Retry(ctx, args, func() (string, error) { return runGit(ctx, dir, stdin, env, args...) })
+}
+
+func runGit(ctx context.Context, dir, stdin string, env []string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	cmd.Stdin = strings.NewReader(stdin)

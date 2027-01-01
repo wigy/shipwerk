@@ -470,13 +470,12 @@ func (o *Orchestrator) review(ctx context.Context, s *step) outcome {
 	if r, ok := latestReview(reviews, j.HeadCommit); ok && j.DisputedBy != disputeReview {
 		return o.applyReview(ctx, s, r)
 	}
-	diff, err := git(ctx, j.Worktree, "diff", j.BaseCommit, "HEAD")
+	diff, err := git(ctx, j.Worktree, append([]string{"diff", j.BaseCommit, "HEAD", "--", "."}, lockFiles...)...)
 	if err != nil {
 		return fail(j, err.Error())
 	}
 	if len(diff) > MaxReviewDiff {
-		return wait(j, fmt.Sprintf("The change is too large for the review agent (%d KB of diff, limit %d KB). Review it yourself and accept it, or split the spec.",
-			len(diff)>>10, MaxReviewDiff>>10))
+		return o.tooLarge(ctx, s, len(diff))
 	}
 	reviewer, err := o.store.Agent(ctx, ReviewerKey)
 	if err != nil {
@@ -588,6 +587,43 @@ func (o *Orchestrator) applyReview(ctx context.Context, s *step, r store.JobRevi
 		return fail(j, err.Error())
 	}
 	return back(store.StageImplement, "The review agent "+verdict+"; back to the coding agent.")
+}
+
+// lockFiles leaves out of a diff's size what package managers generate.
+var lockFiles = []string{
+	":(exclude,glob)**/package-lock.json", ":(exclude,glob)**/npm-shrinkwrap.json", ":(exclude,glob)**/pnpm-lock.yaml",
+	":(exclude,glob)**/yarn.lock", ":(exclude,glob)**/go.sum", ":(exclude,glob)**/Cargo.lock", ":(exclude,glob)**/poetry.lock",
+	":(exclude,glob)**/uv.lock", ":(exclude,glob)**/packages.lock.json",
+}
+
+const tooLargeNote = "The change is too large to review"
+
+// tooLarge sends a change the review agent can't take back to the coding
+// agent, once per job: most of it is usually mechanical (a tool's automatic
+// fixes, reformatting, generated files), which also conflicts with other
+// jobs. Still too large, it waits for a person.
+func (o *Orchestrator) tooLarge(ctx context.Context, s *step, size int) outcome {
+	j := s.j
+	size, limit := size>>10, MaxReviewDiff>>10
+	earlier, err := o.store.JobFeedback(ctx, j.ID, false)
+	if err != nil {
+		return fail(j, err.Error())
+	}
+	for _, f := range earlier {
+		if strings.HasPrefix(f.Body, tooLargeNote) {
+			return wait(j, fmt.Sprintf("The change is too large for the review agent (%d KB of diff, limit %d KB), also after the coding agent was asked to make it smaller. "+
+				"Review it yourself and accept it, send it back with a note, or split the spec.\nCoding agent: %s", size, limit, clip(explanation(j), 220)))
+		}
+	}
+	body := fmt.Sprintf(tooLargeNote+": its diff is %d KB, and the limit is %d KB (lock files not counted).\n\n"+
+		"Look at \"git diff --stat %s HEAD\" and take out what the spec doesn't need: automatic fixes over the whole code, reformatting, generated files, "+
+		"renames nobody asked for. When an updated tool (a linter or formatter, say) asks for changes all over the code, keep its old version or turn its new rule off, "+
+		"and say so in your summary, even if the spec asks for the update. Undo such changes in a new commit; don't rewrite the history. "+
+		"If everything left is needed, change nothing and explain why.", size, limit, j.BaseCommit)
+	if err := o.store.AddFeedback(context.WithoutCancel(ctx), j.ID, "review", body); err != nil {
+		return fail(j, err.Error())
+	}
+	return back(store.StageImplement, fmt.Sprintf("The change is too large to review (%d KB of diff, limit %d KB); back to the coding agent to make it smaller.", size, limit))
 }
 
 // Diff returns the job's change (base to head) for a person to review, cut

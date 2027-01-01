@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/wigy/shipwerk/internal/checkout"
+	"github.com/wigy/shipwerk/internal/gitfetch"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -241,6 +242,10 @@ func Head(ctx context.Context, dir, branch string) (string, error) {
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
+	return gitfetch.Retry(ctx, args, func() (string, error) { return runGit(ctx, dir, args...) })
+}
+
+func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

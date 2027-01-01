@@ -33,6 +33,7 @@ import (
 
 	"github.com/wigy/shipwerk/internal/checkout"
 	"github.com/wigy/shipwerk/internal/deploy"
+	"github.com/wigy/shipwerk/internal/gitfetch"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -661,6 +662,10 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 
 // gitIn runs git with stdin and extra environment.
 func gitIn(ctx context.Context, dir, stdin string, env []string, args ...string) (string, error) {
+	return gitfetch.Retry(ctx, args, func() (string, error) { return runGit(ctx, dir, stdin, env, args...) })
+}
+
+func runGit(ctx context.Context, dir, stdin string, env []string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
 	cmd.Stdin = strings.NewReader(stdin)

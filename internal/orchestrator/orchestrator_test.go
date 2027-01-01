@@ -41,6 +41,9 @@ result="Added the feature."
 case "$mode" in
 commit) n=$(date +%s%N); echo "$n" > "f-$n.txt" && git add . && git commit -q -m "Change $n" ;;
 dirty) echo hi > left.txt ;;
+huge) head -c 500000 /dev/zero | tr '\0' 'x' | fold -w 80 > huge.txt; git add . && git commit -q -m Huge ;;
+locks) head -c 500000 /dev/zero | tr '\0' 'x' | fold -w 80 > package-lock.json; echo y > y.txt; git add . && git commit -q -m Locks ;;
+shrink) git rm -q huge.txt && echo y > y.txt && git add . && git commit -q -m Smaller ;;
 attached) d=$(sed -n 's/.*They are in .\(\/[^ ]*request\).,.*/\1/p' "$FAKE_DIR/prompt-coder"); grep -q '"seq":10' "$d/state-10.json" && result="read 10"; echo x > x.txt && git add . && git commit -q -m x ;;
 merge) git merge -q origin/main; for f in $(git diff --name-only --diff-filter=U); do echo merged > "$f"; done; git add -A; git commit -q -m Merged ;;
 halfmerge) git merge -q origin/main ;;
@@ -540,6 +543,38 @@ func TestReviewRoundsAndLimit(t *testing.T) {
 	e.act(t, id, ActRetry, "")
 	if j = e.settle(t, id, time.Minute); j.Stage != store.StageCI || j.ReviewRounds != 0 {
 		t.Fatalf("approved: %s %s rounds %d", j.Stage, j.Status, j.ReviewRounds)
+	}
+}
+
+// A change too large for the review agent goes back to the coding agent once;
+// lock files don't count.
+func TestTooLargeToReview(t *testing.T) {
+	e := setup(t)
+	e.agentModes(t, "coder", "huge", "shrink")
+	e.agentModes(t, "reviewer", "approve")
+	id := e.createJob(t, e.approvedSpec(t, "store", "One"))
+	if j := e.settle(t, id, time.Minute); j.Stage != store.StageCI {
+		t.Fatalf("made smaller: %s %s %s\n%s", j.Stage, j.Status, j.Reason, e.events(id))
+	}
+	if !strings.Contains(e.prompt("coder"), tooLargeNote) {
+		t.Error("the coding agent wasn't told")
+	}
+
+	for _, second := range []string{"commit", "nothing"} {
+		e = setup(t)
+		e.agentModes(t, "coder", "huge", second)
+		id = e.createJob(t, e.approvedSpec(t, "store", "One"))
+		if j := e.settle(t, id, time.Minute); j.Stage != store.StageReview || j.Status != store.JobWaiting || !strings.Contains(j.Reason, "also after the coding agent was asked") {
+			t.Errorf("then %s: %s %s %s\n%s", second, j.Stage, j.Status, j.Reason, e.events(id))
+		}
+	}
+
+	e = setup(t)
+	e.agentModes(t, "coder", "locks")
+	e.agentModes(t, "reviewer", "approve")
+	id = e.createJob(t, e.approvedSpec(t, "store", "One"))
+	if j := e.settle(t, id, time.Minute); j.Stage != store.StageCI {
+		t.Errorf("lock files: %s %s %s", j.Stage, j.Status, j.Reason)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/gitfetch"
 	"github.com/wigy/shipwerk/internal/store"
 )
 
@@ -150,6 +151,10 @@ func untar(r io.Reader, dir string) error {
 
 // Git runs git in dir and returns its trimmed output.
 func Git(ctx context.Context, dir string, args ...string) (string, error) {
+	return gitfetch.Retry(ctx, args, func() (string, error) { return runGit(ctx, dir, args...) })
+}
+
+func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
