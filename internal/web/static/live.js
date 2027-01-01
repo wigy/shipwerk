@@ -47,6 +47,24 @@
     return n.id ? "#" + n.id : null;
   }
 
+  // Whether the server sent each <details> open; where it differs now, a
+  // person opened or closed it.
+  const sentOpen = new WeakMap();
+  const allDetails = (n) => (isElement(n) ? [...(n.matches("details") ? [n] : []), ...n.querySelectorAll("details")] : []);
+  const noteSent = (root) => allDetails(root).forEach((d) => { if (!sentOpen.has(d)) sentOpen.set(d, d.open); });
+  const toggled = (n) => allDetails(n).filter((d) => sentOpen.has(d) && d.open !== sentOpen.get(d));
+  const summary = (d) => d.querySelector("summary")?.textContent.trim() ?? "";
+
+  // same tells whether the server sent o and n alike, whatever a person has
+  // opened or closed in o since.
+  function same(o, n) {
+    if (!toggled(o).length) return o.isEqualNode(n);
+    const copy = o.cloneNode(true);
+    const now = allDetails(o);
+    allDetails(copy).forEach((d, i) => { d.toggleAttribute("open", sentOpen.get(now[i]) ?? now[i].open); });
+    return copy.isEqualNode(n);
+  }
+
   // pair finds for each new child the old one it continues, or undefined.
   function pair(olds, news) {
     const free = new Set(olds);
@@ -67,10 +85,19 @@
       match((o, n) => keys.get(o) === keys.get(n) && inUse.get(o).length > 0 &&
         atomics(n).some((a) => inUse.get(o).includes(key(a))));
     }
-    match((o, n) => o.isEqualNode(n));
+    match(same);
+    // What holds something a person opened or closed, when it has changed too
+    // (sections may come and go above it).
+    const opened = new Map(olds.map((o) => [o, toggled(o).map(summary)]));
+    if ([...opened.values()].some((t) => t.length)) {
+      match((o, n) => keys.get(o) === keys.get(n) && opened.get(o).length > 0 &&
+        allDetails(n).some((d) => opened.get(o).includes(summary(d))));
+    }
     match((o, n) => keys.get(o) === null && keys.get(n) === null);
     return { pairs, free };
   }
+
+  noteSent(document.body);
 
   // What was left as it was because someone was using it. Once they are done
   // the page refreshes again, changed or not.
@@ -105,6 +132,7 @@
       const src = document.querySelector(`[data-status="${CSS.escape(old.id)}"]`);
       if (src && guarded(src)) return;
     }
+    if (old.tagName === "DETAILS") sentOpen.set(old, now.open);
     for (const a of [...old.attributes]) {
       if (!now.hasAttribute(a.name) && !(old.tagName === "DETAILS" && a.name === "open")) old.removeAttribute(a.name);
     }
@@ -182,6 +210,7 @@
         skipped = [];
         if (main) { dropMoved(main, newMain); update(main, newMain); document.title = doc.title; }
         if (nav && newNav) update(nav, newNav);
+        noteSent(document.body);
         token = latest;
         document.dispatchEvent(new CustomEvent("refreshed"));
       }

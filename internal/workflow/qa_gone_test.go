@@ -85,3 +85,26 @@ func TestQAWaitsForJobTesting(t *testing.T) {
 		t.Errorf("not deployed once the server was free: %q", q.item(t, id).Message)
 	}
 }
+
+// Nor over another item's that is being tested.
+func TestQAWaitsForItemTesting(t *testing.T) {
+	ctx := context.Background()
+	q := qaSetup(t, "agent")
+	q.target(t, store.EnvQA)
+	a := q.toQA(t, store.Spec{Title: "A", BodyMD: "b", TestMD: "1. Open /a"})
+	deps, _ := q.st.Deployments(ctx, 1, 1)
+	q.st.FinishDeployment(ctx, deps[0].ID, "")
+	q.tick(1)
+	b := q.toQA(t, store.Spec{Title: "B", BodyMD: "b", TestMD: "1. Open /b"})
+	if w := q.item(t, b); len(q.d.starts) != 1 || !strings.Contains(w.Message, "Waiting for work item "+strconv.FormatInt(a, 10)+"'s testing on QA") {
+		t.Fatalf("%q, deployments %v", w.Message, q.d.starts)
+	}
+	if err := q.st.CompleteRun(ctx, q.tester.runs[0], `{"results":[{"spec":`+strconv.FormatInt(q.tester.specs[0].ID, 10)+`,"passed":true,"notes":"ok"}],"summary":"Good."}`, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	q.tick(2)
+	is(t, q.item(t, a), StageQA, store.WorkApproval)
+	if len(q.d.starts) != 2 {
+		t.Errorf("not deployed once the server was free: %q", q.item(t, b).Message)
+	}
+}

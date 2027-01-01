@@ -121,13 +121,20 @@ func (h QAStage) Start(ctx context.Context, run Run) (string, error) {
 }
 
 func (h QAStage) deploy(ctx context.Context, run Run, target store.DeployTarget) (string, error) {
-	if target.Env == store.EnvQA { // deploying would take the server from under a job's test
+	if target.Env == store.EnvQA { // deploying would take the server from under another's test
 		job, err := h.Store.QAHolder(ctx, run.Item.ProjectID, target.Env)
 		if err != nil {
 			return "", err
 		}
 		if job != 0 {
 			return "", LaterError{fmt.Sprintf("Waiting for job %d's testing on %s to finish.", job, target.Label())}
+		}
+		item, err := h.Store.QAItemHolder(ctx, run.Item.ProjectID, target.Env)
+		if err != nil {
+			return "", err
+		}
+		if item != 0 && item != run.Item.ID {
+			return "", LaterError{fmt.Sprintf("Waiting for work item %d's testing on %s to finish.", item, target.Label())}
 		}
 	}
 	id, err := h.Deploy.Start(ctx, run.Item.ProjectID, target.Env, run.ID, run.ActorID)
