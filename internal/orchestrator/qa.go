@@ -73,10 +73,15 @@ func (o *Orchestrator) qa(ctx context.Context, s *step) outcome {
 	if err != nil {
 		return fail(j, err.Error())
 	}
+	// The QA agent couldn't settle this head, so a person tests it.
+	person := j.QAPersonHead != "" && j.QAPersonHead == j.HeadCommit
 	dep, deployed := s.deployment(ctx, target.Env)
 	if !deployed {
-		if out, merged := o.catchUp(ctx, s); merged {
-			return out
+		// A person who pressed Deploy to test gets the head at once.
+		if !person || j.QADeployHead != j.HeadCommit {
+			if out, merged := o.catchUp(ctx, s); merged {
+				return out
+			}
 		}
 		return s.deployForTest(ctx, target)
 	}
@@ -88,16 +93,22 @@ func (o *Orchestrator) qa(ctx context.Context, s *step) outcome {
 			dep.ID, short(j.HeadCommit), target.Label(), dep.Error))
 	}
 	if dep.Ended != "" && j.QARun == 0 {
-		if cp.Mode == checkpoint.TestAgent {
+		if cp.Mode == checkpoint.TestAgent && !person {
 			return s.redeploy(ctx, dep, dep.Ended)
 		}
 		return wait(j, "The test deployment runs no more: "+dep.Ended+". Deploy it again to test it, or continue without testing.")
 	}
-	if cp.Mode == checkpoint.TestHuman {
+	if cp.Mode == checkpoint.TestHuman || person {
 		return ask(j, fmt.Sprintf("Deployed %s to %s%s. Test it by the spec's testing steps, then accept it or decline it with a comment.",
 			short(j.HeadCommit), target.Label(), at(dep.URL)))
 	}
-	return s.agentTest(ctx, dep)
+	out := s.agentTest(ctx, dep)
+	if out.status == store.JobWaiting {
+		if err := s.update(context.WithoutCancel(ctx), store.JobFields{"qa_person_head": j.HeadCommit}); err != nil {
+			return fail(j, err.Error())
+		}
+	}
+	return out
 }
 
 func at(url string) string {

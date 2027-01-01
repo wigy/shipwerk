@@ -244,6 +244,46 @@ func TestQAServerHeldByAnotherJob(t *testing.T) {
 	}
 }
 
+// A job the QA agent left to a person gives the server to the next one; the
+// person deploys it again to test it, and the agent isn't run once more.
+func TestQAServerFreeWhileWaiting(t *testing.T) {
+	ctx := context.Background()
+	e, q := qaSetup(t, checkpoint.TestAgent)
+	e.overrideCheckpoint(t, "deploy_qa", checkpoint.Auto)
+	q.replies = []string{"UNTESTABLE needs a card", "UNTESTABLE needs another"}
+	a := e.toQA(t, "store")
+	if j := e.settle(t, a, time.Minute); j.Status != store.JobWaiting || j.QAPersonHead != j.HeadCommit {
+		t.Fatalf("a: %s %q person %q", j.Status, j.Reason, j.QAPersonHead)
+	}
+	b := e.toQA(t, "web")
+	if j := e.settle(t, b, time.Minute); j.Status != store.JobWaiting || q.deploys != 2 || len(q.tested) != 2 {
+		t.Fatalf("b: %s %q deploys %d tested %d", j.Status, j.Reason, q.deploys, len(q.tested))
+	}
+	if err := e.o.Act(ctx, 1, a, e.wigy.ID, ActAcceptTest, ""); err == nil {
+		t.Fatal("accepted a change the server no longer runs")
+	}
+	e.act(t, a, ActDeployTest, "")
+	j := e.settle(t, a, time.Minute)
+	if j.Status != store.JobWaiting || !strings.Contains(j.Reason, "Test it by the spec's testing steps") || q.deploys != 3 || len(q.tested) != 2 {
+		t.Fatalf("a again: %s %q deploys %d tested %d", j.Status, j.Reason, q.deploys, len(q.tested))
+	}
+	// Now a person tests there, so a holds the server: b's retry waits.
+	if h, err := e.st.QAHolder(ctx, 1, store.EnvQA); err != nil || h != a {
+		t.Fatalf("holder %d %v", h, err)
+	}
+	e.act(t, b, ActRetry, "")
+	if j := e.settle(t, b, 0); j.Status != store.JobQueued || !strings.Contains(j.Reason, "Waiting for job") || q.deploys != 3 {
+		t.Fatalf("b retried: %s %q deploys %d", j.Status, j.Reason, q.deploys)
+	}
+	e.act(t, a, ActAcceptTest, "")
+	if j := e.settle(t, a, time.Minute); j.Status != store.JobDone {
+		t.Fatalf("a: %s %q", j.Status, j.Reason)
+	}
+	if j := e.settle(t, b, time.Minute); q.deploys != 4 || len(q.tested) != 3 {
+		t.Fatalf("b tested again: %s %q deploys %d tested %d", j.Status, j.Reason, q.deploys, len(q.tested))
+	}
+}
+
 func TestTestingSkipped(t *testing.T) {
 	for mode, msg := range map[string]string{checkpoint.TestNone: "manual testing is off", checkpoint.TestSkip: "this project skips QA"} {
 		t.Run(mode, func(t *testing.T) { testTestingSkipped(t, mode, msg) })

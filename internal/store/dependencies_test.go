@@ -146,16 +146,26 @@ func TestMaxJobs(t *testing.T) {
 	if why, _ := s.WaitsFor(ctx, b1); !strings.Contains(why, "one spec at a time") || !strings.Contains(why, fmt.Sprintf("job %d is queued", job)) {
 		t.Errorf("with one active: %q", why)
 	}
-	// A job waiting for a person says so: nothing moves until someone acts.
-	if _, err := s.db.Exec(`UPDATE jobs SET status = 'waiting', reason = ? WHERE id = ?`, "Accept the change or send it back.\nMore.", job); err != nil {
-		t.Fatal(err)
-	}
-	if why, _ := s.WaitsFor(ctx, b1); !strings.HasSuffix(why, fmt.Sprintf("job %d waits for a person: Accept the change or send it back.", job)) {
-		t.Errorf("with one waiting: %q", why)
-	}
 	must(t, s.SetMaxJobs(ctx, 1, 2))
 	if why, _ := s.WaitsFor(ctx, b1); why != "" {
 		t.Errorf("with room for two: %q", why)
+	}
+	must(t, s.SetMaxJobs(ctx, 1, 1))
+	// A job waiting for a person leaves its place, until too many do.
+	if _, err := s.db.Exec(`UPDATE jobs SET status = 'waiting', reason = ? WHERE id = ?`, "Accept the change or send it back.\nMore.", job); err != nil {
+		t.Fatal(err)
+	}
+	if why, _ := s.WaitsFor(ctx, b1); why != "" {
+		t.Errorf("with one waiting: %q", why)
+	}
+	for i := 1; i < MaxWaitingJobs; i++ {
+		if _, err := s.db.Exec(`INSERT INTO jobs (project_id, spec_id, module_key, created_by, status)
+			SELECT project_id, spec_id, 'w' || ?, created_by, 'waiting' FROM jobs WHERE id = ?`, i, job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if why, _ := s.WaitsFor(ctx, b1); !strings.HasPrefix(why, "Waits for a person: 5 jobs wait") || !strings.Contains(why, fmt.Sprintf("job %d waits for a person: Accept the change or send it back;", job)) {
+		t.Errorf("with five waiting: %q", why)
 	}
 	must(t, s.SetMaxJobs(ctx, 1, 0))
 	if err := s.SetMaxJobs(ctx, 1, MaxJobsLimit+1); err == nil {

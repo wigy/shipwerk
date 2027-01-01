@@ -78,7 +78,7 @@ func (s *Server) renderProjectSettingsWith(w http.ResponseWriter, r *http.Reques
 	s.renderStatus(w, code, "project_settings", map[string]any{
 		"Project": p, "Repos": s.repoViews(repos), "Draft": draft, "AddError": addErr,
 		"Checkpoints": groupProjectCheckpoints(cps), "Envs": envs, "Deployments": deployments,
-		"CanDeploy": s.opts.Deployer != nil, "MaxJobs": maxJobs, "MaxJobsLimit": store.MaxJobsLimit, "Requests": requests,
+		"CanDeploy": s.opts.Deployer != nil, "MaxJobs": maxJobs, "MaxJobsLimit": store.MaxJobsLimit, "MaxWaitingJobs": max(store.MaxWaitingJobs, maxJobs), "Requests": requests,
 	})
 }
 

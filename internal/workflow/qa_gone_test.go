@@ -65,7 +65,7 @@ func TestQAWaitsForJobTesting(t *testing.T) {
 	if err := q.st.UpdateJob(ctx, job, store.JobFields{"head_commit": "abc"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.st.EndStep(ctx, job, q.wigy.ID, store.StepEnd{Status: store.JobWaiting, Stage: store.StageQA, Reason: "Test it."}); err != nil {
+	if _, err := q.st.EndStep(ctx, job, q.wigy.ID, store.StepEnd{Status: store.JobWaiting, Stage: store.StageQA, Kind: "ask", Reason: "Test it."}); err != nil {
 		t.Fatal(err)
 	}
 	dep, err := q.st.StartDeployment(ctx, store.Deployment{ProjectID: 1, Env: store.EnvQA, JobID: job, Repository: "app", Commit: "abc", Host: "h"}, q.wigy.ID)

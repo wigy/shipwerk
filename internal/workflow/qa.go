@@ -216,8 +216,9 @@ func (h QAStage) Poll(ctx context.Context, run Run, ref string) (Outcome, error)
 		if err != nil {
 			return Outcome{}, err
 		}
-		if dep.Ended != "" {
-			return endedOutcome(dep), nil
+		if dep.Ended != "" { // the server doesn't wait for a person (store.QAItemHolder)
+			return Outcome{Status: Pending, Waits: store.WaitsPerson, Message: "The QA agent couldn't test everything, and its deployment runs no more (" + dep.Ended + "). " +
+				"Report the outcome if you tested it otherwise: succeed, or return to coding with what failed. To have it deployed and tested again, report fail, then retry."}, nil
 		}
 		r, err := h.Store.Run(ctx, id)
 		if err != nil {

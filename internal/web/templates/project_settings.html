@@ -68,7 +68,7 @@
       <input type="number" name="max_jobs" min="0" max="{{.MaxJobsLimit}}" value="{{.MaxJobs}}" style="width:5em"></label>
     <span id="jobs-status" class="muted small"></span>
   </form>
-  <p class="muted small">How many of this project's specs Shipwerk codes at once (jobs queued, running or waiting for a person); 0 means no limit. Jobs that run side by side often change the same files and keep having to merge each other's work, so one at a time is the default. You can still start a spec yourself.</p>
+  <p class="muted small">How many of this project's specs Shipwerk codes at once; 0 means no limit. Jobs that wait for a person don't count, but when {{.MaxWaitingJobs}} wait, no more start. Jobs that run side by side often change the same files and keep having to merge each other's work, so one at a time is the default. You can still start a spec yourself.</p>
 </section>
 
 <h2 id="requests">App requests</h2>

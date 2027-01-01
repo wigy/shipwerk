@@ -255,6 +255,20 @@ func TestQAAgentUntestable(t *testing.T) {
 	if !strings.Contains(w.Message, "Spec "+spec+" (Tool): needs the repository") || !slices.Contains(q.allowed(t, id), EvSucceed) {
 		t.Fatalf("message %q, allowed %v", w.Message, q.allowed(t, id))
 	}
+	// The server is free for others meanwhile; once replaced, the item
+	// still waits for the person's report.
+	if h, err := q.st.QAItemHolder(ctx, 1, store.EnvQA); err != nil || h != 0 {
+		t.Fatalf("holder %d %v", h, err)
+	}
+	if err := q.st.EndDeployment(ctx, deps[0].ID, "replaced"); err != nil {
+		t.Fatal(err)
+	}
+	q.tick(1)
+	w = q.item(t, id)
+	is(t, w, StageQA, store.WorkRunning)
+	if !strings.Contains(w.Message, "runs no more (replaced)") || !slices.Contains(q.allowed(t, id), EvSucceed) {
+		t.Fatalf("message %q, allowed %v", w.Message, q.allowed(t, id))
+	}
 }
 
 func TestQAProductionWaitsForDeploy(t *testing.T) {

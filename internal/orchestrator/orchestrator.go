@@ -468,10 +468,28 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 	case ActRetry:
 		msg = "Retry."
 		if j.Stage == store.StageQA {
-			f["qa_run"] = nil // the QA agent tests again
-			if dep, err := o.store.Deployment(ctx, projectID, j.QADeployment); err == nil && (dep.Status == store.DeployFailed || dep.Ended != "") {
-				f["qa_deploy_head"], f["qa_deployment"] = j.HeadCommit, nil
-				msg = "Retry: deploy again."
+			f["qa_run"], f["qa_person_head"] = nil, "" // the QA agent tests again
+			if dep, err := o.store.Deployment(ctx, projectID, j.QADeployment); err == nil {
+				latest, err := o.store.LatestDeployment(ctx, projectID, dep.Env)
+				if err != nil {
+					return err
+				}
+				if dep.Status == store.DeployFailed || dep.Ended != "" || latest.ID != dep.ID {
+					f["qa_deploy_head"], f["qa_deployment"] = j.HeadCommit, nil
+					msg = "Retry: deploy again."
+					// Another's test on the server goes on: wait for a turn.
+					job, err := o.store.QAHolder(ctx, projectID, dep.Env)
+					if err != nil {
+						return err
+					}
+					item, err := o.store.QAItemHolder(ctx, projectID, dep.Env)
+					if err != nil {
+						return err
+					}
+					if (job != 0 && job != j.ID) || item != 0 {
+						f["qa_deploy_head"] = ""
+					}
+				}
 			}
 		}
 		if j.Stage == store.StageCI {

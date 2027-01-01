@@ -89,8 +89,14 @@ func stillToBuild(sp Spec) bool { return sp.Status != SpecRejected && !sp.Implem
 // MaxJobsLimit is the most a project's Jobs at a time may be set to.
 const MaxJobsLimit = 10
 
-// MaxJobs is how many of the project's jobs may be active before no more
-// start on their own; 0 means no limit.
+// MaxWaitingJobs is how many of a project's jobs may wait for a person before
+// no more start on their own (or its Jobs at a time, if that is more), so
+// unfinished changes don't pile up while nobody is there.
+const MaxWaitingJobs = 5
+
+// MaxJobs is how many of the project's jobs may be queued or running before
+// no more start on their own; 0 means no limit. Jobs that wait for a person
+// don't count (MaxWaitingJobs).
 func (s *Store) MaxJobs(ctx context.Context, projectID int64) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT max_jobs FROM projects WHERE id = ?`, projectID).Scan(&n)
@@ -108,8 +114,8 @@ func (s *Store) SetMaxJobs(ctx context.Context, projectID int64, n int) error {
 
 // jobRoom tells why no more of the project's jobs may start now, or "".
 func (s *Store) jobRoom(ctx context.Context, projectID int64) (string, error) {
-	max, err := s.MaxJobs(ctx, projectID)
-	if err != nil || max == 0 {
+	limit, err := s.MaxJobs(ctx, projectID)
+	if err != nil || limit == 0 {
 		return "", err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id, status, reason FROM jobs WHERE project_id = ? AND status IN ('queued', 'running', 'waiting') ORDER BY id`, projectID)
@@ -117,23 +123,35 @@ func (s *Store) jobRoom(ctx context.Context, projectID int64) (string, error) {
 		return "", err
 	}
 	defer rows.Close()
-	var jobs []string
+	var jobs, waiting []string
 	for rows.Next() {
 		var id int64
 		var status, reason string
 		if err := rows.Scan(&id, &status, &reason); err != nil {
 			return "", err
 		}
-		jobs = append(jobs, fmt.Sprintf("job %d %s", id, jobState(status, reason)))
+		if s := fmt.Sprintf("job %d %s", id, jobState(status, reason)); status == JobWaiting {
+			waiting = append(waiting, s)
+		} else {
+			jobs = append(jobs, s)
+		}
 	}
-	if err := rows.Err(); err != nil || len(jobs) < max {
+	if err := rows.Err(); err != nil {
 		return "", err
 	}
-	if max == 1 {
+	if len(waiting) >= maxWaiting(limit) {
+		return fmt.Sprintf("Waits for a person: %d jobs wait for one already, and no more start until some are handled: %s.", len(waiting), strings.Join(waiting, "; ")), nil
+	}
+	if len(jobs) < limit {
+		return "", nil
+	}
+	if limit == 1 {
 		return fmt.Sprintf("Waits for its turn: the project codes one spec at a time, and %s.", jobs[0]), nil
 	}
-	return fmt.Sprintf("Waits for its turn: the project codes %d specs at a time, and %s.", max, strings.Join(jobs, "; ")), nil
+	return fmt.Sprintf("Waits for its turn: the project codes %d specs at a time, and %s.", limit, strings.Join(jobs, "; ")), nil
 }
+
+func maxWaiting(maxJobs int) int { return max(MaxWaitingJobs, maxJobs) }
 
 // jobState says what an active job is doing, for messages about what
 // waits for it: a job waiting for a person holds up the rest until
