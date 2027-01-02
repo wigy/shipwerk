@@ -97,26 +97,72 @@
   });
 
   // While an agent run is in progress, poll and reload when it ends.
+  // Whether a confirmation dialog is open: the page then stays as it is.
+  const asking = () => !!document.querySelector("dialog[open]");
+
   const poll = document.querySelector("[data-poll-url]");
   if (poll) {
     const tick = async () => {
       try {
         const res = await fetch(poll.dataset.pollUrl);
-        if (res.ok && !(await res.json()).running) return location.reload();
+        if (!asking() && res.ok && !(await res.json()).running) return location.reload();
       } catch {}
       setTimeout(tick, 2000);
     };
     setTimeout(tick, 2000);
   }
 
-  // Forms and buttons with data-confirm ask first; confirming adds confirm=1, so the
+  // Forms and buttons with data-confirm ask first, in a dialog: what comes
+  // after the question mark explains the question, and the button that goes on
+  // is named as the one pressed, or by data-confirm-label. It is red when that
+  // one is, or with data-confirm-danger. Confirming adds confirm=1, so the
   // server skips its own confirmation page (shown when JavaScript is off).
+  // The page isn't refreshed while the dialog is open (live.js).
+  const dialog = document.createElement("dialog");
+  dialog.className = "confirm";
+  dialog.setAttribute("aria-labelledby", "confirm-title");
+  dialog.setAttribute("aria-describedby", "confirm-text");
+  dialog.innerHTML = `<h2 id="confirm-title"></h2><p id="confirm-text"></p>
+    <div class="actions"><button type="button" class="secondary">Go back</button><button type="button"></button></div>`;
+  document.body.append(dialog);
+  const [back, go] = dialog.querySelectorAll("button");
+  let confirmed = null; // the form being sent after its question was confirmed
+  let onGo = null;
+  back.addEventListener("click", () => dialog.close());
+  go.addEventListener("click", () => { const send = onGo; dialog.close(); send?.(); });
+  // A click that both starts and ends outside the box closes it.
+  let pressed = false;
+  const outside = (e) => {
+    const r = dialog.getBoundingClientRect();
+    return e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
+  dialog.addEventListener("pointerdown", (e) => { pressed = outside(e); });
+  dialog.addEventListener("click", (e) => { if (pressed && outside(e)) dialog.close(); });
+
+  function ask(question, f, submitter) {
+    const [, title, text] = question.match(/^(.*?\?)\s+(.*)$/s) ?? [null, question, ""];
+    const from = submitter ?? f.querySelector("button[type=submit], button:not([type])");
+    const set = (name) => submitter?.dataset[name] ?? f.dataset[name];
+    const danger = set("confirmDanger") !== undefined || f.matches(".danger") || !!from?.matches(".danger, .reject");
+    dialog.querySelector("h2").textContent = title;
+    dialog.querySelector("p").textContent = text;
+    dialog.querySelector("p").hidden = !text;
+    go.textContent = set("confirmLabel") || from?.textContent.trim() || "Continue";
+    go.className = danger ? "reject" : "";
+    onGo = () => {
+      confirmed = f;
+      try { f.requestSubmit(submitter); } finally { confirmed = null; }
+    };
+    dialog.showModal();
+    (danger ? back : go).focus();
+  }
+
   document.addEventListener("submit", (e) => {
     const f = e.target;
     if (!(f instanceof HTMLFormElement)) return;
     const question = e.submitter?.dataset.confirm || f.dataset.confirm;
     if (!question) return;
-    if (!window.confirm(question)) { e.preventDefault(); return; }
+    if (confirmed !== f) { e.preventDefault(); ask(question, f, e.submitter); return; }
     if (!f.elements.confirm) {
       const c = document.createElement("input");
       Object.assign(c, { type: "hidden", name: "confirm", value: "1" });
@@ -149,20 +195,19 @@
   // users keep their place) or a form in it is being submitted. A failed
   // refresh keeps the old content, marked as out of date.
   document.querySelectorAll("[data-live-url]").forEach((el) => {
-    let submitting = false;
-    el.addEventListener("submit", () => { submitting = true; });
+    const busy = () => asking() || el.querySelector("form.submitting") || el.contains(document.activeElement);
     const note = document.createElement("p");
     note.className = "stale-note";
     note.hidden = true;
     note.textContent = "Could not refresh; this may be out of date.";
     el.before(note);
     const refresh = async () => {
-      if (document.hidden || submitting || el.contains(document.activeElement)) return;
+      if (document.hidden || busy()) return;
       try {
         const res = await fetch(el.dataset.liveUrl, { headers: { Accept: "text/html" } });
         if (!res.ok) throw new Error(res.status);
         const html = await res.text();
-        if (submitting || el.contains(document.activeElement)) return;
+        if (busy()) return;
         el.innerHTML = html;
         el.classList.remove("stale");
         note.hidden = true;

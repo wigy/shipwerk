@@ -6,7 +6,7 @@
   <h1>Job {{.Job.ID}}: {{.Job.SpecTitle}}</h1>
   <span class="pill pill-job-{{.Job.Status}}">{{.Job.Status}}</span>
   {{if .Job.Active}}
-  <form method="post" action="/projects/{{.Project.ID}}/jobs/{{.Job.ID}}/cancel" data-confirm="Cancel job {{.Job.ID}}? Retry can resume it later."><button type="submit" class="reject">Cancel</button></form>
+  <form method="post" action="/projects/{{.Project.ID}}/jobs/{{.Job.ID}}/cancel" data-confirm-label="Cancel job" data-confirm="Cancel job {{.Job.ID}}? Retry can resume it later."><button type="submit" class="reject">Cancel</button></form>
   {{end}}
 </div>
 {{if .Message}}<p class="err" role="alert">{{.Message}}</p>{{end}}

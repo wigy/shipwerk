@@ -19,7 +19,7 @@
   </div>
 </form>
 <form method="post" action="/projects/{{.Project.ID}}/{{.Kind.Key}}/{{.Item.ID}}/delete" class="danger"
-      onsubmit="return confirm('Delete this {{.Kind.Singular}}?')">
+      data-confirm="Delete this {{.Kind.Singular}}? It can't be restored.">
   <button type="submit">Delete {{.Kind.Singular}}</button>
 </form>
 {{end}}

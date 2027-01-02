@@ -607,3 +607,13 @@ fieldset.plain[disabled] { opacity:.75; }
 @media (max-width: 700px) { .cron-form > :is(.half, .third, .narrow, .rest) { grid-column:1 / -1; } }
 .cron-form:has(input[name=kind][value=http]:checked) .for-agent,
 .cron-form:has(input[name=kind][value=agent]:checked) .for-http { display:none; }
+
+/* Confirmation dialog (app.js) */
+dialog.confirm { width:min(27rem,calc(100vw - 2rem)); padding:1.4rem 1.5rem 1.25rem; border:1px solid var(--line); border-radius:var(--radius); background:var(--surface); color:var(--fg); box-shadow:0 20px 40px -8px rgba(16,24,40,.28); overflow-wrap:anywhere; }
+dialog.confirm::backdrop { background:rgba(17,24,39,.5); }
+dialog.confirm h2 { margin:0; font-size:1.12rem; }
+dialog.confirm p { margin:.5rem 0 0; color:var(--fg-2); }
+dialog.confirm .actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.6rem; margin:1.35rem 0 0; }
+dialog.confirm[open] { animation:confirm-in .14s ease-out; }
+@keyframes confirm-in { from { opacity:0; transform:translateY(.4rem); } }
+@media (prefers-reduced-motion: reduce) { dialog.confirm[open] { animation:none; } }

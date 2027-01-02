@@ -48,7 +48,7 @@
     </form>
     {{if $.QATarget}}
     <form method="post" action="/projects/{{$id}}/releases/qa" class="release-qa"
-      {{if $.QAHolder}}data-confirm="Job {{$.QAHolder}} is being tested on QA. Deploy {{slice .Commit 0 12}} there in its place?"{{end}}>
+      {{if $.QAHolder}}data-confirm="Deploy {{slice .Commit 0 12}} to QA in place of job {{$.QAHolder}}? That job is being tested there."{{end}}>
       <button type="submit" class="secondary">Deploy to QA</button>
       <span class="muted small">{{with $.QA}}{{if eq .Commit $.Plan.Commit}}{{if .Up}}QA runs this commit.{{else if eq .Status "running"}}Deploying this commit to QA…{{end}}{{end}}{{end}}
         Try <code>{{slice .Commit 0 12}}</code> on the QA server before releasing it.</span>
@@ -95,7 +95,7 @@
     {{end}}
     {{if $.QATarget}}
     <form method="post" action="/projects/{{$id}}/releases/{{.ID}}/qa" class="inline"
-      {{if $.QAHolder}}data-confirm="Job {{$.QAHolder}} is being tested on QA. Deploy {{.Version}} there in its place?"{{end}}><button type="submit" class="secondary small">Deploy to QA</button></form>
+      {{if $.QAHolder}}data-confirm="Deploy {{.Version}} to QA in place of job {{$.QAHolder}}? That job is being tested there."{{end}}><button type="submit" class="secondary small">Deploy to QA</button></form>
     {{$commit := .Commit}}{{with $.QA}}{{if eq .Commit $commit}}{{if .Up}}<span class="muted small">On QA now.</span>{{if .URL}} <a class="button small" href="{{.URL}}" target="_blank" rel="noopener">Open app ↗</a>{{end}}{{else if eq .Status "running"}}<span class="muted small">Deploying to QA…</span>{{end}}{{end}}{{end}}
     {{end}}
     {{if and $.ProductionTarget (ne .Status "failed")}}{{$version := .Version}}

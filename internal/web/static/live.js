@@ -187,9 +187,12 @@
   const assets = (doc) => [...doc.querySelectorAll('link[rel="stylesheet"], script[src]')]
     .map((el) => el.getAttribute("href") || el.getAttribute("src")).join(" ");
 
+  // The question in an open dialog is about a form on the page as it is.
+  const asking = () => !!document.querySelector("dialog[open]");
+
   let busy = false;
   async function refresh() {
-    if (busy || submitting || document.hidden) return;
+    if (busy || submitting || asking() || document.hidden) return;
     busy = true;
     try {
       const latest = await load("/changes");
@@ -197,7 +200,7 @@
         const before = edits;
         const url = main ? location.pathname + location.search : nav.dataset.navUrl;
         const doc = new DOMParser().parseFromString(await load(url), "text/html");
-        if (submitting || edits !== before) return;
+        if (submitting || asking() || edits !== before) return;
         const newMain = doc.querySelector("main[data-live]");
         const newNav = doc.querySelector("[data-nav-url]");
         if (main && !newMain) throw new Error("not the same page");

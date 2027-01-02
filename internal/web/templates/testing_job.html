@@ -40,7 +40,7 @@
       {{if and .Actions.accept_test $j.OnServer}}<button type="submit" name="action" value="accept_test" class="approve">Accept</button>{{end}}
       {{if .Actions.decline_test}}<button type="submit" name="action" value="decline_test" class="reject">Decline</button>{{end}}
       {{if .Actions.deploy_test}}<button type="submit" name="action" value="deploy_test" class="secondary"
-        {{if and (not .Testing.Target.Runner) .Testing.HasRunning .Testing.Running.JobID (ne .Testing.Running.JobID $j.ID)}}data-confirm="The server runs job {{.Testing.Running.JobID}}'s change, which may be under test. Replace it with this one?"{{end}}>{{if $j.OnServer}}Deploy again{{else}}Deploy for testing{{end}}</button>{{end}}
+        {{if and (not .Testing.Target.Runner) .Testing.HasRunning .Testing.Running.JobID (ne .Testing.Running.JobID $j.ID)}}data-confirm="Replace job {{.Testing.Running.JobID}}'s change on the server? It may be under test."{{end}}>{{if $j.OnServer}}Deploy again{{else}}Deploy for testing{{end}}</button>{{end}}
       {{if and .Actions.retry (not $j.OnServer)}}<button type="submit" name="action" value="retry" class="secondary">Retry</button>{{end}}
       {{if .Actions.skip_test}}<button type="submit" name="action" value="skip_test" class="secondary" formnovalidate
         data-confirm="Merge this change without testing it?">Continue without testing</button>{{end}}

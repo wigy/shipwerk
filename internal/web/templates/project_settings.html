@@ -20,7 +20,7 @@
     <span id="rs-{{.ID}}" class="muted" aria-live="polite"></span>
     <span class="muted small">updated {{.UpdatedAt}} by {{.UpdatedBy}}</span>
     <form method="post" action="/projects/{{$.Project.ID}}/repositories/{{.ID}}/delete" class="danger"
-          onsubmit="return confirm('Remove repository {{.Name}} from this project? The repository itself is not touched.')">
+          data-confirm="Remove repository {{.Name}} from this project? The repository itself is not touched.">
       <button type="submit">Remove</button>
     </form>
   </div>
@@ -81,7 +81,7 @@
     <p class="muted small">Otherwise each waits until a person starts it. Anyone who can use the app can write these, and the agents act on them: let them start on their own only while a person approves the specs or confirms the merge.</p>
     <div class="actions"><button type="submit">Save</button>
       <button type="submit" class="secondary" name="action" value="token" data-confirm="Replace the token? The app can't send requests until it is deployed again.">Replace token</button>
-      <button type="submit" class="secondary" name="action" value="off" data-confirm="Take no more requests? The app's token stops working. The work items stay.">Turn off</button></div>
+      <button type="submit" class="secondary" name="action" value="off" data-confirm-danger data-confirm="Take no more requests? The app's token stops working. The work items stay.">Turn off</button></div>
   </form>
   <p class="muted small">Production deployments pass the app <code>SHIPWERK_API_URL</code> and <code>SHIPWERK_API_TOKEN</code>. Deploy after turning this on. Token made by {{.CreatedBy}} {{.CreatedAt}}; it only lets its holder send requests and follow those.</p>
   {{else}}

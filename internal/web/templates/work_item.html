@@ -47,7 +47,7 @@
     </div>
   </form>
   {{if .Allowed.cancel}}
-  <form method="post" action="/projects/{{.Project.ID}}/work/{{.Item.ID}}/actions" data-confirm="Cancel this item? Its current work is stopped and it can't be restarted.">
+  <form method="post" action="/projects/{{.Project.ID}}/work/{{.Item.ID}}/actions" data-confirm-label="Cancel item" data-confirm="Cancel this item? Its current work is stopped and it can't be restarted.">
     <input type="hidden" name="version" value="{{.Item.Version}}">
     {{if .Item.Requested}}<label class="small" for="why">Why, for the person who asked <span class="muted">(optional; the app shows it to them)</span></label>
     <textarea id="why" name="comment" rows="2">{{.Declined}}</textarea>{{end}}
