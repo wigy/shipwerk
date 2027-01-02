@@ -25,7 +25,7 @@ const (
 )
 
 // Declined returns the spec writer's reason when it found that an item needs
-// no change, else "".
+// no change and a person decides about it, else "".
 func Declined(w store.WorkItem) string {
 	why, ok := strings.CutPrefix(w.Message, declinedMessage)
 	if !ok || w.State != store.WorkFailed {
@@ -124,8 +124,14 @@ func (h SpecsStage) Poll(ctx context.Context, run Run, ref string) (Outcome, err
 			return Outcome{Status: Failed, Message: "The spec run was stopped by " + r.StoppedBy + "."}, nil
 		}
 		if why, ok := strings.CutPrefix(r.Error, store.DeclinedPrefix); ok {
-			return Outcome{Status: Failed, ActorID: agent.ActorID,
-				Message: declinedMessage + why + declinedAdvice}, nil
+			cp, err := h.Store.ProjectCheckpoint(ctx, run.Item.ProjectID, "nothing_to_change")
+			if err != nil {
+				return Outcome{}, err
+			}
+			if !cp.IsAuto() {
+				return Outcome{Status: Failed, ActorID: agent.ActorID, Message: declinedMessage + why + declinedAdvice}, nil
+			}
+			return Outcome{Status: Dropped, ActorID: agent.ActorID, Message: why}, nil
 		}
 		return Outcome{Status: Failed, Message: "The spec writer failed: " + r.Error}, nil
 	}
@@ -186,7 +192,7 @@ func (h CodingStage) followUp(ctx context.Context, run Run) error {
 	if err != nil {
 		return err
 	}
-	tag := fmt.Sprintf("(return %d)", ret.ID)
+	tag := store.FollowUpTag(ret.ID)
 	var done []string
 	for _, sp := range specs {
 		if strings.Contains(sp.DecisionNote, tag) {
@@ -326,6 +332,20 @@ func (h CodingStage) Poll(ctx context.Context, run Run, ref string) (Outcome, er
 		return Outcome{Status: Pending, Message: fmt.Sprintf("Job %d is coding %q (%s).", j.ID, sp.Title, j.Stage)}, nil
 	}
 	if n == 0 {
+		// The coding agent may have found that none of them changes anything.
+		var why []string
+		for _, sp := range specs {
+			if w, ok := strings.CutPrefix(sp.DecisionNote, store.NothingPrefix); ok && sp.Status == store.SpecRejected {
+				why = append(why, w)
+			}
+		}
+		if len(why) > 0 {
+			coder, err := h.Store.Agent(ctx, "coder")
+			if err != nil {
+				return Outcome{}, err
+			}
+			return Outcome{Status: Dropped, ActorID: coder.ActorID, Message: strings.Join(why, "\n\n")}, nil
+		}
 		return Outcome{Status: Failed, Message: "The item has no approved specs to implement."}, nil
 	}
 	return Outcome{Status: Succeeded, Message: fmt.Sprintf("All %d spec(s) merged.", n)}, nil

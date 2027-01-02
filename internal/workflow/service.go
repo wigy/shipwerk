@@ -37,6 +37,9 @@ const (
 	Succeeded = "succeeded"
 	Failed    = "failed"
 	Returned  = "returned"
+	// Dropped: the agent found nothing to change. The item is closed, with
+	// Message as the reason, which the person who asked for it is shown.
+	Dropped = "dropped"
 )
 
 // Outcome is what Poll found.
@@ -459,6 +462,8 @@ func (s *Service) finish(ctx context.Context, w store.WorkItem, run store.WorkRu
 		event, status = EvFail, store.RunFailed
 	case Returned:
 		event, status = EvReturn, store.RunReturned
+	case Dropped:
+		event = EvCancel
 	case Succeeded:
 	default:
 		return fmt.Errorf("unknown outcome %q", out.Status)
@@ -475,6 +480,9 @@ func (s *Service) finish(ctx context.Context, w store.WorkItem, run store.WorkRu
 		return err
 	}
 	msg := out.Message
+	if out.Status == Dropped {
+		msg = store.NothingPrefix + msg
+	}
 	_, _, err = s.st.ApplyWorkChange(ctx, store.WorkChange{ItemID: w.ID, Version: w.Version, Event: event, To: to,
 		ActorID: actorID, Comment: out.Message, Message: &msg, FinishRunID: run.ID, RunStatus: status, RunMessage: out.Message})
 	if err == nil {

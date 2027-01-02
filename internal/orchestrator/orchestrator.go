@@ -275,6 +275,12 @@ func fail(j store.Job, reason string) outcome {
 	return outcome{status: store.JobFailed, stage: j.Stage, reason: reason, kind: "fail", message: reason}
 }
 
+// nothing ends a job whose spec asks for what is there already.
+func nothing(j store.Job, why string) outcome {
+	reason := store.NothingPrefix + why
+	return outcome{status: store.JobCancelled, stage: j.Stage, reason: reason, kind: store.KindNothing, message: reason}
+}
+
 func done(msg string) outcome {
 	return outcome{status: store.JobDone, stage: store.StageDone, kind: "done", message: msg}
 }

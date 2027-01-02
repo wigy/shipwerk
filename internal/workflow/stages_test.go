@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wigy/shipwerk/internal/checkpoint"
 	"github.com/wigy/shipwerk/internal/orchestrator"
 	"github.com/wigy/shipwerk/internal/runctl"
 	"github.com/wigy/shipwerk/internal/specwriter"
@@ -460,4 +461,88 @@ func TestEndToEnd(t *testing.T) {
 			is(t, e.item(t, id), StageRelease, store.WorkDone)
 		})
 	}
+}
+
+func (e env) request(t *testing.T) int64 {
+	t.Helper()
+	id, _, err := e.st.CreateAppRequest(context.Background(), store.WorkItem{ProjectID: 1, Type: store.WorkBug, Title: "Stuck", DescriptionMD: "Stuck."},
+		store.AppRequest{Ref: "1", Requester: "ann"}, StageSpecs, e.wigy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.Apply(context.Background(), 1, id, EvStart, e.wigy.ID, "", e.item(t, id).Version); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// closedWith checks that an item was closed by an agent, with why as the
+// reason the person who asked is shown.
+func (e env) closedWith(t *testing.T, id int64, why string) {
+	t.Helper()
+	w := e.item(t, id)
+	hist, err := e.st.WorkTransitions(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := hist[len(hist)-1]
+	if w.State != store.WorkCancelled || w.Message != store.NothingPrefix+why || last.Event != EvCancel || last.Comment != why || last.Actor == "wigy" {
+		t.Fatalf("%s %q; %s by %s: %q", w.State, w.Message, last.Event, last.Actor, last.Comment)
+	}
+}
+
+// A request that needs no change is closed with the spec writer's reason,
+// or waits for a person where the project wants that.
+func TestNothingToChangeInSpecs(t *testing.T) {
+	e, _ := specsEnv(t, `{"decline":"The rules say so."}`, `{"decline":"The rules say so."}`)
+	id := e.request(t)
+	e.settle(t, id)
+	e.closedWith(t, id, "The rules say so.")
+
+	e, _ = specsEnv(t, `{"decline":"The rules say so."}`)
+	if err := e.st.SetProjectCheckpoint(context.Background(), 1, "nothing_to_change", checkpoint.Human, e.wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	id = e.request(t)
+	if w := e.settle(t, id); w.State != store.WorkFailed || Declined(w) != "The rules say so." {
+		t.Fatalf("%s %q", w.State, w.Message)
+	}
+}
+
+// nothing ends a fake job as the orchestrator does when the coding agent
+// finds nothing to change.
+func (e env) nothing(t *testing.T, c *fakeCoding, jobID int64, why string) {
+	t.Helper()
+	ctx := context.Background()
+	c.set(jobID, func(j *store.Job) { j.Status = store.JobCancelled })
+	if err := e.st.DecideSpec(ctx, 1, c.jobs[jobID].SpecID, store.SpecReopen, "", 0, e.wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.DecideSpec(ctx, 1, c.jobs[jobID].SpecID, store.SpecReject, store.NothingPrefix+why, 0, e.wigy.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An item none of whose specs changes anything is closed; one of which
+// something was built goes on.
+func TestNothingToChangeInCoding(t *testing.T) {
+	e, c, id := codingEnv(t)
+	e.runningIn(t, id, StageCoding)
+	e.tick(1)
+	e.nothing(t, c, 1, "It is there.")
+	e.tick(2)
+	if len(c.submitted) != 2 {
+		t.Fatalf("submitted %v", c.submitted)
+	}
+	e.nothing(t, c, 2, "So is this.")
+	e.settle(t, id)
+	e.closedWith(t, id, "It is there.\n\nSo is this.")
+
+	e, c, id = codingEnv(t)
+	e.runningIn(t, id, StageCoding)
+	e.tick(1)
+	e.nothing(t, c, 1, "It is there.")
+	e.tick(2)
+	c.set(2, merge)
+	is(t, e.settle(t, id), StageQA, store.WorkRunning)
 }

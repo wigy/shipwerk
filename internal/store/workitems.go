@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -432,6 +433,15 @@ func (s *Store) AddFollowUpSpec(ctx context.Context, w WorkItem, sp Spec, actorI
 		return 0, err
 	}
 	return res.LastInsertId()
+}
+
+// FollowUpTag marks, in the decision note, the spec written from a return.
+func FollowUpTag(transitionID int64) string { return fmt.Sprintf("(return %d)", transitionID) }
+
+// FollowUp tells whether the spec was written from a return, such as what QA
+// found.
+func (sp Spec) FollowUp() bool {
+	return sp.WorkItemID != 0 && strings.Contains(sp.DecisionNote, "(return ")
 }
 
 // workSpecTitle is the module title an item's specs are filed under.

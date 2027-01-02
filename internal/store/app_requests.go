@@ -273,3 +273,7 @@ func (s *Store) WorkItemCost(ctx context.Context, itemID int64) (float64, error)
 // DeclinedPrefix starts the error of a spec run that found a request needs
 // no change.
 const DeclinedPrefix = "declined: "
+
+// NothingPrefix starts why nothing was built: the note of a spec the coding
+// agent found to change nothing, and the message of an item closed for it.
+const NothingPrefix = "Nothing to change: "

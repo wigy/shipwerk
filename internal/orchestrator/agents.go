@@ -168,6 +168,18 @@ func (o *Orchestrator) implement(ctx context.Context, s *step) outcome {
 			b.actorID = agent.ActorID
 			return b
 		}
+		if why := nothingToChange(res.Result); why != "" && s.j.Commits == 0 && len(feedback) == 0 {
+			may, err := o.mayDrop(ctx, j)
+			if err != nil {
+				return fail(j, err.Error())
+			}
+			n := nothing(j, why)
+			if !may {
+				n = wait(j, "The coding agent found nothing to change: "+why+"\nCancel the job and reject its spec if you agree, or send it back with a note.")
+			}
+			n.actorID = agent.ActorID
+			return n
+		}
 		reason := "The coding agent made no changes. Read its summary: edit the spec, or send the job back with a note."
 		if s.j.Commits > 0 {
 			reason = "The coding agent made no changes to its earlier work. Read its summary: continue with the work as it is (the tests run again), or send the job back with a note."
@@ -243,6 +255,9 @@ func (o *Orchestrator) prompt(ctx context.Context, j store.Job, feedback []store
 		for _, f := range feedback {
 			fmt.Fprintf(&b, "## From %s\n\n%s\n\n", f.Source, strings.TrimSpace(f.Body))
 		}
+	}
+	if j.Commits == 0 && len(feedback) == 0 {
+		b.WriteString(nothingSection)
 	}
 	b.WriteString(`# How to deliver
 

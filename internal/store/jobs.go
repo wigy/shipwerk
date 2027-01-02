@@ -417,7 +417,7 @@ func (s *Store) EndStep(ctx context.Context, id, actorID int64, e StepEnd) (bool
 		errText = e.Reason
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE jobs SET status = ?, stage = ?, reason = ?, asks = ?, next_check_at = ?, attempts = ?,
-		error = ?, finished_at = CASE WHEN ? IN ('done', 'failed') THEN `+isoNow+` ELSE NULL END
+		error = ?, finished_at = CASE WHEN ? IN ('done', 'failed', 'cancelled') THEN `+isoNow+` ELSE NULL END
 		WHERE id = ? AND status = 'running'`, e.Status, e.Stage, e.Reason, e.Kind == "ask", next, e.Attempts, errText, e.Status, id)
 	if err != nil {
 		return false, err
@@ -439,6 +439,19 @@ func (s *Store) EndStep(ctx context.Context, id, actorID int64, e StepEnd) (bool
 			}
 		}
 	}
+	if e.Kind == KindNothing {
+		// Its spec is settled too, or the next job would take it up again.
+		if _, err := tx.ExecContext(ctx, `UPDATE specs SET status = 'rejected', decision_note = ?, decided_by = ?, decided_at = `+isoNow+`,
+			version = version + 1, updated_by = ?, updated_at = `+isoNow+`
+			WHERE id = ? AND status = 'approved' AND implemented_at IS NULL`, e.Reason, actorID, actorID, specID); err != nil {
+			return false, err
+		}
+		if complete.IsAuto() {
+			if err := completeModule(ctx, tx, projectID, specID, actorID); err != nil {
+				return false, err
+			}
+		}
+	}
 	if e.Message != "" {
 		if err := addJobEvent(ctx, tx, id, actorID, from, e.Kind, e.Message); err != nil {
 			return false, err
@@ -453,6 +466,10 @@ func (s *Store) EndStep(ctx context.Context, id, actorID int64, e StepEnd) (bool
 	}
 	return true, nil
 }
+
+// KindNothing is the kind of a step that ended the job because the coding
+// agent found nothing to change; the reason starts with NothingPrefix.
+const KindNothing = "nothing"
 
 // jobFields are the columns stage steps may set with UpdateJob.
 var jobFields = map[string]bool{"run_id": true, "branch": true, "worktree": true, "base_commit": true,

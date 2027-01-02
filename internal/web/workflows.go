@@ -79,7 +79,12 @@ func (s *Server) renderWorkflows(w http.ResponseWriter, r *http.Request, p store
 			manual[st.Key] = work.Manual(st.Key)
 		}
 	}
-	s.renderStatus(w, code, "workflows", map[string]any{"Project": p, "Waiting": waiting, "Workflows": flows,
+	nothing, err := s.store.ProjectCheckpoint(ctx, p.ID, "nothing_to_change")
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.renderStatus(w, code, "workflows", map[string]any{"Nothing": nothing, "Project": p, "Waiting": waiting, "Workflows": flows,
 		"Manual": manual, "Message": msg, "Saved": r.URL.Query().Get("saved")})
 }
 

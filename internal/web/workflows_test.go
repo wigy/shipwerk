@@ -16,7 +16,7 @@ func TestWorkflowsPage(t *testing.T) {
 	ctx := context.Background()
 	e := workEnv(t)
 	body := get(t, e.ts.URL+"/projects/1/workflows")
-	for _, want := range []string{"Feature workflow", "Bug workflow", "Nothing waits for approval", `value="specs" checked`} {
+	for _, want := range []string{"Feature workflow", "Bug workflow", "Nothing waits for approval", "When there is nothing to change", `data-autosave-url="/projects/1/checkpoints/nothing_to_change"`, `value="specs" checked`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
 		}

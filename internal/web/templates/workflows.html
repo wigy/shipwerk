@@ -31,6 +31,21 @@
   {{else}}<p class="empty muted">Nothing waits for approval.</p>{{end}}
 </section>
 
+{{with .Nothing}}{{$cp := .}}
+<h2>When there is nothing to change</h2>
+<section class="card checkpoint" id="cp-{{.Key}}" data-mode="{{.Mode}}" data-global="{{.GlobalMode}}">
+  <div class="cp-head">
+    <h3>{{.Name}}</h3>
+    <form data-autosave-url="/projects/{{$id}}/checkpoints/{{.Key}}" data-status="pcs-{{.Key}}" onsubmit="return false" class="cp-mode">
+      <label title="Follow the global setting"><input type="radio" name="mode" value="inherit" {{if not .Overridden}}checked{{end}}> Global ({{range .Modes}}{{if eq .Value $cp.GlobalMode}}{{.Label}}{{end}}{{end}})</label>
+      {{range .Modes}}<label><input type="radio" name="mode" value="{{.Value}}" {{if and $cp.Overridden (eq .Value $cp.Mode)}}checked{{end}}> {{.Label}}</label>{{end}}
+    </form>
+    <span id="pcs-{{.Key}}" class="muted small" aria-live="polite"></span>
+  </div>
+  <p class="muted small">{{.Description}}</p>
+</section>
+{{end}}
+
 <h2>Approval points</h2>
 <p class="muted small">Choose after which stages a person approves before an item moves on. Stages are fixed; specs and coding run by agents, QA and release are reported by a person. A change applies from an item's next stage; items already waiting keep waiting.</p>
 {{range .Workflows}}{{$flow := .}}
