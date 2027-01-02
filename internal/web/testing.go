@@ -67,7 +67,7 @@ func (s *Server) testingView(ctx context.Context, tc testingContext, j store.Job
 	if j.QADeployment != 0 {
 		if dep, err := s.store.Deployment(ctx, j.ProjectID, j.QADeployment); err == nil && dep.Commit == j.HeadCommit {
 			v.Deployment = dep
-			v.OnServer = tc.HasRunning && tc.Running.ID == dep.ID && dep.Up()
+			v.OnServer = dep.Up() && (dep.RunnerAPI != "" || tc.HasRunning && tc.Running.ID == dep.ID)
 		}
 	}
 	switch {

@@ -2,8 +2,12 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -66,21 +70,33 @@ func (s *Store) SetDeploymentURL(ctx context.Context, id int64, url string) erro
 }
 
 // EndDeployment records why a QA Runner's deployment runs no more. A job
-// that waits for a person to test it says so.
+// that waits for a person to test it says so, and keeps what the QA agent
+// said about it.
 func (s *Store) EndDeployment(ctx context.Context, id int64, why string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE deployments SET ended = ? WHERE id = ? AND ended = ''`, why, id); err != nil {
+	res, err := tx.ExecContext(ctx, `UPDATE deployments SET ended = ? WHERE id = ? AND ended = ''`, why, id)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET reason = ?
-		WHERE qa_deployment = ? AND stage = 'qa' AND status = 'waiting'
-		  AND EXISTS (SELECT 1 FROM deployments WHERE id = ? AND status = 'done')`,
-		"The test deployment runs no more: "+why+". Deploy it again to test it, or continue without testing.", id, id); err != nil {
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err // it ended before
+	}
+	var job int64
+	var reason string
+	var asks bool
+	err = tx.QueryRowContext(ctx, `SELECT j.id, j.reason, j.asks FROM jobs j JOIN deployments d ON d.id = j.qa_deployment
+		WHERE d.id = ? AND d.status = 'done' AND j.stage = 'qa' AND j.status = 'waiting'`, id).Scan(&job, &reason, &asks)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
+	}
+	if err == nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET reason = ? WHERE id = ?`, PersonReason(reason, "Its test deployment runs no more: "+why+". Deploy it again to test it, or continue without testing.", asks), job); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -89,8 +105,9 @@ func (s *Store) EndDeployment(ctx context.Context, id int64, why string) error {
 type RunnerDeployment struct {
 	Deployment
 	// Needed: it is its environment's latest, and is being tested or was
-	// made by hand.
+	// made by hand; or it is the one kept for a person (PersonJobs).
 	Needed bool
+	Why    string // why it isn't needed
 }
 
 // RunnerDeployments returns the finished deployments that haven't ended on
@@ -102,10 +119,18 @@ func (s *Store) RunnerDeployments(ctx context.Context) ([]RunnerDeployment, erro
 	}
 	var out []RunnerDeployment
 	for _, d := range ds {
-		r := RunnerDeployment{Deployment: d}
+		r := RunnerDeployment{Deployment: d, Why: "stopped, as nobody tests it any more"}
+		if d.ForPerson != ForTest {
+			if err := s.personNeeds(ctx, &r); err != nil {
+				return nil, err
+			}
+			out = append(out, r)
+			continue
+		}
 		err := s.db.QueryRowContext(ctx, `
 			SELECT d.status = 'done'
-			  AND NOT EXISTS (SELECT 1 FROM deployments n WHERE n.project_id = d.project_id AND n.env = d.env AND n.id > d.id)
+			  AND NOT EXISTS (SELECT 1 FROM deployments n WHERE n.project_id = d.project_id AND n.env = d.env AND n.id > d.id
+			       AND n.for_person = 0 AND n.ended = '')
 			  AND (d.job_id IS NULL OR EXISTS (SELECT 1 FROM jobs j WHERE j.id = d.job_id AND j.qa_deployment = d.id
 			       AND j.stage = 'qa' AND j.status IN ('queued', 'running', 'waiting')))
 			  AND (d.work_run_id IS NULL OR EXISTS (SELECT 1 FROM work_item_runs w WHERE w.id = d.work_run_id AND w.status = 'active'))
@@ -116,4 +141,17 @@ func (s *Store) RunnerDeployments(ctx context.Context) ([]RunnerDeployment, erro
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// personNeeds sets whether r, made for a person, is the one to keep: that of
+// the project's first PersonJobs.
+func (s *Store) personNeeds(ctx context.Context, r *RunnerDeployment) error {
+	jobs, err := s.PersonJobs(ctx, r.ProjectID)
+	if err != nil || r.Status != DeployDone || !slices.ContainsFunc(jobs, func(j PersonJob) bool { return j.ID == r.JobID && j.QADeployment == r.ID }) {
+		return err
+	}
+	if r.Needed = jobs[0].ID == r.JobID; !r.Needed {
+		r.Why = fmt.Sprintf("job %d's change is up for a person first", jobs[0].ID)
+	}
+	return nil
 }

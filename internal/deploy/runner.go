@@ -210,7 +210,7 @@ func (d *Deployer) launch(ctx context.Context, id int64, t store.DeployTarget, c
 
 	c := d.runner(t)
 	if runnerID != "" {
-		return d.follow(ctx, id, c, runnerDeployment{ID: runnerID}, every, ended, pause, out)
+		return d.follow(ctx, id, c, runnerDeployment{ID: runnerID}, every, ended, pause, d.noRoom(id, t, out), out)
 	}
 	repo, err := runnerRepo(t.RepoURL)
 	if err != nil {
@@ -227,7 +227,7 @@ func (d *Deployer) launch(ctx context.Context, id int64, t store.DeployTarget, c
 	d.stopEarlier(ctx, c, t, id, out)
 
 	var dep runnerDeployment
-	full := false
+	full, noRoom := false, d.noRoom(id, t, out)
 	for {
 		dep, err = c.call(ctx, http.MethodPost, "/v1/deployments", map[string]string{"repo": repo, "hash": commit, "credentials": secret})
 		if err == nil {
@@ -243,6 +243,9 @@ func (d *Deployer) launch(ctx context.Context, id int64, t store.DeployTarget, c
 			out.Printf("QA Runner runs as many deployments as it may; waiting for room\n")
 			full = true
 		}
+		if err := noRoom(ctx); err != nil {
+			return "", err
+		}
 		if !pause(10 * every) {
 			return "", ended()
 		}
@@ -251,7 +254,7 @@ func (d *Deployer) launch(ctx context.Context, id int64, t store.DeployTarget, c
 		return "", err
 	}
 	out.Printf("QA Runner's deployment %s\n", dep.ID)
-	return d.follow(ctx, id, c, dep, every, ended, pause, out)
+	return d.follow(ctx, id, c, dep, every, ended, pause, noRoom, out)
 }
 
 // maxRunnerLog is how much of a QA Runner's log a deployment's log takes.
@@ -295,7 +298,7 @@ func (l *runnerLog) copy(ctx context.Context) {
 // follow polls a deployment on a QA Runner until it runs, and returns its
 // address.
 func (d *Deployer) follow(ctx context.Context, id int64, c runnerClient, dep runnerDeployment, every time.Duration,
-	ended func() error, pause func(time.Duration) bool, out *logWriter) (string, error) {
+	ended func() error, pause func(time.Duration) bool, noRoom func(context.Context) error, out *logWriter) (string, error) {
 	status, misses := "", 0
 	next, err := d.Store.RunnerLogOffset(ctx, id)
 	if err != nil {
@@ -325,6 +328,14 @@ func (d *Deployer) follow(ctx context.Context, id int64, c runnerClient, dep run
 			}
 			return "", errors.New(dep.ended())
 		}
+		if status == "queued" {
+			if err := noRoom(ctx); err != nil {
+				if serr := c.stop(ctx, dep.ID); serr != nil {
+					out.Printf("Couldn't stop it: %v\n", serr) // it expires by itself
+				}
+				return "", err
+			}
+		}
 		if !pause(every) {
 			return "", ended()
 		}
@@ -343,15 +354,74 @@ func (d *Deployer) follow(ctx context.Context, id int64, c runnerClient, dep run
 	}
 }
 
-// stopEarlier makes room: an environment runs one deployment at a time.
+// noRoom returns what a launch calls while the runner has no room for it,
+// which may also be because an earlier one is still being stopped. After
+// RoomAfter a deployment that Shipwerk keeps for a person gives up
+// (store.NoRoom), and any other takes the place of such a one, of whichever
+// project.
+func (d *Deployer) noRoom(id int64, t store.DeployTarget, out *logWriter) func(context.Context) error {
+	after := d.RoomAfter
+	if after == 0 {
+		after = time.Minute
+	}
+	var since time.Time
+	return func(ctx context.Context) error {
+		if since.IsZero() {
+			since = time.Now()
+		}
+		if time.Since(since) < after {
+			return nil
+		}
+		since = time.Now() // what it does now takes its time too
+		cur, err := d.Store.Deployment(ctx, t.ProjectID, id)
+		if err != nil {
+			return err
+		}
+		if cur.ForPerson == store.ForPersonKept {
+			return errors.New(store.NoRoom)
+		}
+		all, err := d.Store.RunnerDeployments(ctx)
+		if err != nil {
+			return nil // tried again
+		}
+		for _, e := range all {
+			if e.RunnerAPI != t.RunnerAPI || e.ForPerson != store.ForPersonKept {
+				continue
+			}
+			et, err := d.Store.DeployTarget(ctx, e.ProjectID, e.Env)
+			if err != nil || et.RunnerAPI != e.RunnerAPI {
+				continue
+			}
+			if err := d.runner(et).stop(ctx, e.RunnerID); err != nil {
+				out.Printf("Couldn't stop deployment %d: %v\n", e.ID, err)
+				continue
+			}
+			out.Printf("Stopped deployment %d, which was kept for a person, to make room\n", e.ID)
+			if err := d.Store.EndDeployment(ctx, e.ID, "another change needed its place on the server"); err != nil {
+				log.Printf("deployment %d: %v", e.ID, err)
+			}
+			break
+		}
+		return nil
+	}
+}
+
+// stopEarlier makes room: an environment runs one deployment to be tested at
+// a time, and one for a person beside it.
 func (d *Deployer) stopEarlier(ctx context.Context, c runnerClient, t store.DeployTarget, id int64, out *logWriter) {
 	all, err := d.Store.RunnerDeployments(ctx)
 	if err != nil {
 		log.Printf("deployment %d: %v", id, err)
 		return
 	}
+	cur, err := d.Store.Deployment(ctx, t.ProjectID, id)
+	if err != nil {
+		log.Printf("deployment %d: %v", id, err)
+		return
+	}
 	for _, e := range all {
-		if e.ProjectID != t.ProjectID || e.Env != t.Env || e.ID >= id || e.RunnerAPI != t.RunnerAPI {
+		if e.ProjectID != t.ProjectID || e.Env != t.Env || e.ID >= id || e.RunnerAPI != t.RunnerAPI ||
+			(e.ForPerson == store.ForTest) != (cur.ForPerson == store.ForTest) {
 			continue
 		}
 		if err := c.stop(ctx, e.RunnerID); err != nil {
@@ -418,7 +488,7 @@ func (d *Deployer) tend(ctx context.Context, e store.RunnerDeployment) (string, 
 		if err := c.stop(ctx, e.RunnerID); err != nil {
 			return "", err
 		}
-		return "stopped, as nobody tests it any more", nil
+		return e.Why, nil
 	}
 	cur, err := c.get(ctx, e.RunnerID)
 	if hasCode(err, http.StatusNotFound) {

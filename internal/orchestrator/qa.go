@@ -13,8 +13,9 @@ import (
 
 // QA deploys jobs and runs the QA agent for the qa stage (qa.JobQA).
 type QA interface {
-	// DeployJob deploys the job's head to env and returns the deployment id.
-	DeployJob(ctx context.Context, j store.Job, env string, actorID int64) (int64, error)
+	// DeployJob deploys the job's head to env, to be tested or for a person
+	// (store.ForTest, …), and returns the deployment id.
+	DeployJob(ctx context.Context, j store.Job, env string, forPerson int, actorID int64) (int64, error)
 	// TestJob starts the QA agent on the job's spec as deployed by dep and
 	// returns its agent run id.
 	TestJob(ctx context.Context, j store.Job, dep store.Deployment, actorID int64) (int64, error)
@@ -99,12 +100,17 @@ func (o *Orchestrator) qa(ctx context.Context, s *step) outcome {
 		return wait(j, "The test deployment runs no more: "+dep.Ended+". Deploy it again to test it, or continue without testing.")
 	}
 	if cp.Mode == checkpoint.TestHuman || person {
-		return ask(j, fmt.Sprintf("Deployed %s to %s%s. Test it by the spec's testing steps, then accept it or decline it with a comment.",
-			short(j.HeadCommit), target.Label(), at(dep.URL)))
+		return ask(j, testIt(j, target, dep))
 	}
 	out := s.agentTest(ctx, dep)
 	if out.status == store.JobWaiting {
-		if err := s.update(context.WithoutCancel(ctx), store.JobFields{"qa_person_head": j.HeadCommit}); err != nil {
+		// It stays up for them where there is a place for that, and the next
+		// change is tested beside it.
+		bg := context.WithoutCancel(ctx)
+		if err := s.update(bg, store.JobFields{"qa_person_head": j.HeadCommit, "qa_person_since": isoTime(s.o.Now()), "qa_deploy_head": ""}); err != nil {
+			return fail(j, err.Error())
+		}
+		if err := s.o.store.SetForPerson(bg, dep.ID, store.ForPersonKept); err != nil {
 			return fail(j, err.Error())
 		}
 	}
@@ -189,7 +195,11 @@ func (s *step) deployForTest(ctx context.Context, target store.DeployTarget) out
 	if s.o.QA == nil {
 		return wait(j, "This server can't deploy for testing. Continue without testing, or test it elsewhere and accept it.")
 	}
-	id, err := s.o.QA.DeployJob(ctx, j, target.Env, s.o.systemActor(ctx))
+	who := store.ForTest
+	if j.QAPersonHead == j.HeadCommit {
+		who = store.ForPersonAsks
+	}
+	id, err := s.o.QA.DeployJob(ctx, j, target.Env, who, s.o.systemActor(ctx))
 	var verr store.ValidationError
 	switch {
 	case errors.Is(err, store.ErrDeployRunning):

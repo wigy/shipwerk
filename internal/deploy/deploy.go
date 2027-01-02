@@ -41,7 +41,10 @@ type Deployer struct {
 	HealthTimeout time.Duration
 	// HealthEvery is the pause between URL checks (default 3 seconds).
 	HealthEvery time.Duration
-	HTTP        *http.Client
+	// RoomAfter is how long a launch waits for room on a QA Runner before it
+	// makes some, or gives up (default 1 minute).
+	RoomAfter time.Duration
+	HTTP      *http.Client
 	// Version names a build that isn't given a version: a release's, or a
 	// release candidate's. nil leaves it unnamed.
 	Version func(ctx context.Context, projectID int64, commit string) (string, error)
@@ -72,6 +75,7 @@ type Request struct {
 	JobID     int64  // the job whose head it deploys for testing, if any
 	Commit    string // empty: the head of the default branch
 	Version   string // empty: named by Deployer.Version
+	ForPerson int    // who it is for, on a QA Runner (store.ForTest, …)
 	ActorID   int64
 }
 
@@ -128,12 +132,12 @@ func (d *Deployer) Deploy(ctx context.Context, req Request) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	runnerAPI := ""
+	runnerAPI, forPerson := "", store.ForTest
 	if t.Runner() {
-		runnerAPI = t.RunnerAPI // so a restart resumes it
+		runnerAPI, forPerson = t.RunnerAPI, req.ForPerson // the address, so a restart resumes it
 	}
 	id, err := d.Store.StartDeployment(ctx, store.Deployment{ProjectID: projectID, Env: env, WorkRunID: req.WorkRunID, JobID: req.JobID,
-		Repository: t.RepoName, Commit: commit, Version: ver, Host: t.Where(), URL: t.URL, RunnerAPI: runnerAPI}, req.ActorID)
+		Repository: t.RepoName, Commit: commit, Version: ver, Host: t.Where(), URL: t.URL, RunnerAPI: runnerAPI, ForPerson: forPerson}, req.ActorID)
 	if err != nil {
 		return 0, err
 	}

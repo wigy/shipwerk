@@ -393,3 +393,63 @@ func TestRunnerRepoAndCredentials(t *testing.T) {
 		t.Errorf("with a helper: %q %v", pw, err)
 	}
 }
+
+// personDeploy deploys the head for a person, as the orchestrator does.
+func (e *env) personDeploy(t *testing.T, who int) store.Deployment {
+	t.Helper()
+	id, err := e.d.Deploy(context.Background(), Request{ProjectID: 1, Env: store.EnvQA, ForPerson: who, ActorID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.d.Wait()
+	return e.deployment(t, id)
+}
+
+// A deployment to test and one for a person run side by side, each replaced
+// only by its own kind.
+func TestRunnerPersonPlace(t *testing.T) {
+	e := setup(t, "exit 1")
+	f := newFakeRunner(t)
+	e.runnerTarget(t, f.URL)
+	e.deploy(t)                            // d1
+	e.personDeploy(t, store.ForPersonKept) // d2
+	if f.stops() != "" {
+		t.Fatalf("stopped %q", f.stops())
+	}
+	e.deploy(t) // d3
+	if f.stops() != "d1" {
+		t.Fatalf("stopped %q, want d1", f.stops())
+	}
+	e.personDeploy(t, store.ForPersonAsks) // d4
+	if f.stops() != "d1 d2" {
+		t.Fatalf("stopped %q, want d1 d2", f.stops())
+	}
+}
+
+// On a full server a deployment to test takes the place of one kept for a
+// person, unless the person asked for it; one to keep gives up.
+func TestRunnerNoRoom(t *testing.T) {
+	e := setup(t, "exit 1")
+	f := newFakeRunner(t)
+	e.runnerTarget(t, f.URL)
+	e.d.RoomAfter = time.Millisecond
+	full := []string{"queued", "queued", "queued", "queued", "queued", "running"}
+	kept := e.personDeploy(t, store.ForPersonKept) // d1
+	f.steps = full
+	if d := e.deploy(t); d.Status != store.DeployDone || f.stops() != "d1" { // d2
+		t.Fatalf("%s %q, stopped %q", d.Status, d.Error, f.stops())
+	}
+	if d := e.deployment(t, kept.ID); d.Up() || !strings.Contains(d.Ended, "needed its place") {
+		t.Errorf("kept: %q", d.Ended)
+	}
+	if d := e.personDeploy(t, store.ForPersonKept); d.Status != store.DeployFailed || d.Error != store.NoRoom || f.stops() != "d1 d3" { // d3
+		t.Fatalf("%s %q, stopped %q", d.Status, d.Error, f.stops())
+	}
+	f.steps = []string{"running"}
+	e.personDeploy(t, store.ForPersonAsks) // d4
+	f.steps = full
+	e.deploy(t) // d5: replaces d2, and leaves d4; d3 failed, so it is stopped once more
+	if f.stops() != "d1 d3 d3 d2" {
+		t.Fatalf("stopped %q", f.stops())
+	}
+}

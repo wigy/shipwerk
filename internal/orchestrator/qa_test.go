@@ -19,23 +19,27 @@ type fakeQA struct {
 	mu      sync.Mutex
 	replies []string
 	deploys int
+	runner  string      // the QA Runner's address, if it is one
 	fail    bool        // deployments fail
+	error   string      // why (default: build failed)
 	tested  []store.Job // as the QA agent got them
 	gone    []string    // answers of Gone, in turn; none left: it runs
 }
 
-func (f *fakeQA) DeployJob(ctx context.Context, j store.Job, env string, actorID int64) (int64, error) {
+func (f *fakeQA) DeployJob(ctx context.Context, j store.Job, env string, forPerson int, actorID int64) (int64, error) {
 	f.mu.Lock()
 	f.deploys++
 	f.mu.Unlock()
 	id, err := f.st.StartDeployment(ctx, store.Deployment{ProjectID: j.ProjectID, Env: env, JobID: j.ID,
-		Repository: "shipwerk", Commit: j.HeadCommit, Host: "this machine", URL: "http://127.0.0.1:8081"}, actorID)
+		Repository: "shipwerk", Commit: j.HeadCommit, Host: "this machine", URL: "http://127.0.0.1:8081", RunnerAPI: f.runner, ForPerson: forPerson}, actorID)
 	if err != nil {
 		return 0, err
 	}
 	msg := ""
 	if f.fail {
-		msg = "build failed"
+		if msg = f.error; msg == "" {
+			msg = "build failed"
+		}
 	}
 	return id, f.st.FinishDeployment(ctx, id, msg)
 }
@@ -261,6 +265,14 @@ func TestQAServerFreeWhileWaiting(t *testing.T) {
 	}
 	if err := e.o.Act(ctx, 1, a, e.wigy.ID, ActAcceptTest, ""); err == nil {
 		t.Fatal("accepted a change the server no longer runs")
+	}
+	// It says where its deployment went, and still what the agent found.
+	if err := e.st.EndDeployment(ctx, e.job(t, a).QADeployment, "deployment 2 replaced it"); err != nil {
+		t.Fatal(err)
+	}
+	if j := e.job(t, a); !strings.HasPrefix(j.Reason, "The QA agent left this change to a person") || !strings.Contains(j.Reason, "runs no more: deployment 2 replaced it.") ||
+		!strings.Contains(j.Reason, "\nQA agent: needs a card") {
+		t.Fatalf("a's reason: %q", j.Reason)
 	}
 	e.act(t, a, ActDeployTest, "")
 	j := e.settle(t, a, time.Minute)

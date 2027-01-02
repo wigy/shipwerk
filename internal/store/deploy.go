@@ -292,6 +292,7 @@ type Deployment struct {
 	RunnerAPI  string // the QA Runner it runs on, if any
 	RunnerID   string // its id there
 	Ended      string // why it runs no more on QA Runner; empty: it does
+	ForPerson  int    // ForTest, or for a person on a QA Runner
 }
 
 // Up reports whether the deployment succeeded and hasn't ended since. A
@@ -304,10 +305,13 @@ var ErrDeployRunning = errors.New("another deployment to this environment is run
 
 // StartDeployment records a running deployment and returns its id.
 func (s *Store) StartDeployment(ctx context.Context, d Deployment, actorID int64) (int64, error) {
+	if d.RunnerAPI == "" {
+		d.ForPerson = ForTest // such a server runs one version at a time
+	}
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO deployments (project_id, env, work_run_id, job_id, repository, commit_sha, version, host, url, runner_api, started_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.ProjectID, d.Env, nullID(d.WorkRunID), nullID(d.JobID), d.Repository, d.Commit, d.Version, d.Host, d.URL, d.RunnerAPI, actorID)
+		INSERT INTO deployments (project_id, env, work_run_id, job_id, repository, commit_sha, version, host, url, runner_api, for_person, started_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ProjectID, d.Env, nullID(d.WorkRunID), nullID(d.JobID), d.Repository, d.Commit, d.Version, d.Host, d.URL, d.RunnerAPI, d.ForPerson, actorID)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return 0, ErrDeployRunning
@@ -373,7 +377,7 @@ func (s *Store) ResumableDeployments(ctx context.Context) ([]Deployment, error) 
 }
 
 const deploymentColumns = `d.id, d.project_id, d.env, COALESCE(d.work_run_id, 0), COALESCE(d.job_id, 0), d.repository, d.commit_sha, d.version, d.host, d.url,
-	d.status, d.log, d.error, a.name, d.started_at, COALESCE(d.finished_at, ''), d.runner_api, d.runner_id, d.ended
+	d.status, d.log, d.error, a.name, d.started_at, COALESCE(d.finished_at, ''), d.runner_api, d.runner_id, d.ended, d.for_person
 	FROM deployments d JOIN actors a ON a.id = d.started_by`
 
 func (s *Store) queryDeployments(ctx context.Context, where string, args ...any) ([]Deployment, error) {
@@ -387,7 +391,7 @@ func (s *Store) queryDeployments(ctx context.Context, where string, args ...any)
 		var d Deployment
 		if err := rows.Scan(&d.ID, &d.ProjectID, &d.Env, &d.WorkRunID, &d.JobID, &d.Repository, &d.Commit, &d.Version, &d.Host, &d.URL,
 			&d.Status, &d.Log, &d.Error, &d.StartedBy, &d.StartedAt, &d.FinishedAt,
-			&d.RunnerAPI, &d.RunnerID, &d.Ended); err != nil {
+			&d.RunnerAPI, &d.RunnerID, &d.Ended, &d.ForPerson); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -412,9 +416,10 @@ func (s *Store) Deployments(ctx context.Context, projectID int64, limit int) ([]
 	return s.queryDeployments(ctx, `WHERE d.project_id = ? ORDER BY d.id DESC LIMIT ?`, projectID, limit)
 }
 
-// LatestDeployment returns the newest deployment to env, or ErrNotFound.
+// LatestDeployment returns the newest deployment to env, or ErrNotFound,
+// leaving out those kept for a person beside it (ForPerson).
 func (s *Store) LatestDeployment(ctx context.Context, projectID int64, env string) (Deployment, error) {
-	ds, err := s.queryDeployments(ctx, `WHERE d.project_id = ? AND d.env = ? ORDER BY d.id DESC LIMIT 1`, projectID, env)
+	ds, err := s.queryDeployments(ctx, `WHERE d.project_id = ? AND d.env = ? AND d.for_person = 0 ORDER BY d.id DESC LIMIT 1`, projectID, env)
 	if err != nil {
 		return Deployment{}, err
 	}

@@ -96,11 +96,12 @@ func New(st *store.Store, runs *runctl.Controller, worktreeRoot string) *Orchest
 }
 
 // Start dispatches due jobs now and then every interval (for jobs that
-// check again later), and looks for comments on pull requests, until ctx
-// ends.
+// check again later), looks for comments on pull requests and keeps changes
+// up for people to test (PlaceForPeople), until ctx ends.
 func (o *Orchestrator) Start(ctx context.Context, interval time.Duration) {
 	o.Dispatch(ctx)
 	go o.watchComments(ctx, CommentInterval)
+	go o.watchPlaces(ctx, PlaceInterval)
 	go func() {
 		t := time.NewTicker(interval)
 		defer t.Stop()
@@ -470,23 +471,28 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 		if j.Stage == store.StageQA {
 			f["qa_run"], f["qa_person_head"] = nil, "" // the QA agent tests again
 			if dep, err := o.store.Deployment(ctx, projectID, j.QADeployment); err == nil {
-				latest, err := o.store.LatestDeployment(ctx, projectID, dep.Env)
+				runs, err := o.serverRuns(ctx, dep)
 				if err != nil {
 					return err
 				}
-				if dep.Status == store.DeployFailed || dep.Ended != "" || latest.ID != dep.ID {
+				job, err := o.store.QAHolder(ctx, projectID, dep.Env)
+				if err != nil {
+					return err
+				}
+				item, err := o.store.QAItemHolder(ctx, projectID, dep.Env)
+				if err != nil {
+					return err
+				}
+				held := (job != 0 && job != j.ID) || item != 0
+				if runs && !(held && dep.ForPerson != store.ForTest) {
+					// It is there still: tested where it is.
+					if err := o.store.SetForPerson(ctx, dep.ID, store.ForTest); err != nil {
+						return err
+					}
+				} else {
 					f["qa_deploy_head"], f["qa_deployment"] = j.HeadCommit, nil
 					msg = "Retry: deploy again."
-					// Another's test on the server goes on: wait for a turn.
-					job, err := o.store.QAHolder(ctx, projectID, dep.Env)
-					if err != nil {
-						return err
-					}
-					item, err := o.store.QAItemHolder(ctx, projectID, dep.Env)
-					if err != nil {
-						return err
-					}
-					if (job != 0 && job != j.ID) || item != 0 {
+					if held { // another's test there goes on: wait for a turn
 						f["qa_deploy_head"] = ""
 					}
 				}
@@ -572,17 +578,26 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 	case ActDeployTest:
 		f["qa_deploy_head"], f["qa_deployment"], f["qa_run"] = j.HeadCommit, nil, nil
 		msg = "Deploy " + short(j.HeadCommit) + " for testing."
+		// Up already, or on its way, for a person: it goes on, and stays.
+		if dep, err := o.store.Deployment(ctx, projectID, j.QADeployment); err == nil && j.QAPersonHead == j.HeadCommit && dep.Commit == j.HeadCommit &&
+			dep.ForPerson == store.ForPersonKept && (dep.Up() || dep.Status == store.DeployRunning) {
+			if err := o.store.SetForPerson(ctx, dep.ID, store.ForPersonAsks); err != nil {
+				return err
+			}
+			delete(f, "qa_deployment")
+			msg = "Keep " + short(j.HeadCommit) + " up for testing."
+		}
 	case ActAcceptTest, ActDeclineTest:
 		dep, err := o.store.Deployment(ctx, projectID, j.QADeployment)
 		if err != nil {
 			return err
 		}
 		if action == ActAcceptTest {
-			latest, err := o.store.LatestDeployment(ctx, projectID, dep.Env)
+			runs, err := o.serverRuns(ctx, dep)
 			if err != nil {
 				return err
 			}
-			if dep.Commit != j.HeadCommit || !dep.Up() || latest.ID != dep.ID {
+			if dep.Commit != j.HeadCommit || !dep.Up() || !runs {
 				return store.ValidationError("the test server doesn't run this change now: deploy it, test it, then accept it")
 			}
 			stage, f["tested_head"], f["test_status"] = store.StageMerge, j.HeadCommit, store.TestPassed
@@ -619,6 +634,17 @@ func (o *Orchestrator) Act(ctx context.Context, projectID, jobID, actorID int64,
 	}
 	o.Dispatch(context.Background())
 	return nil
+}
+
+// serverRuns tells whether dep is what a tester finds on the server: a QA
+// Runner gives each deployment its own address, another server runs only the
+// latest.
+func (o *Orchestrator) serverRuns(ctx context.Context, dep store.Deployment) (bool, error) {
+	if dep.RunnerAPI != "" {
+		return dep.Up(), nil
+	}
+	latest, err := o.store.LatestDeployment(ctx, dep.ProjectID, dep.Env)
+	return err == nil && dep.Status != store.DeployFailed && dep.Ended == "" && latest.ID == dep.ID, err
 }
 
 func latestReview(reviews []store.JobReview, head string) (store.JobReview, bool) {

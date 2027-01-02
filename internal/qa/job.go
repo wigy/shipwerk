@@ -16,10 +16,10 @@ type JobQA struct {
 	Deployer *deploy.Deployer
 }
 
-// DeployJob deploys the job's head to env for testing and returns the
-// deployment's id.
-func (q JobQA) DeployJob(ctx context.Context, j store.Job, env string, actorID int64) (int64, error) {
-	return q.Deployer.Deploy(ctx, deploy.Request{ProjectID: j.ProjectID, Env: env, JobID: j.ID, Commit: j.HeadCommit, ActorID: actorID})
+// DeployJob deploys the job's head to env, to be tested or for a person, and
+// returns the deployment's id.
+func (q JobQA) DeployJob(ctx context.Context, j store.Job, env string, forPerson int, actorID int64) (int64, error) {
+	return q.Deployer.Deploy(ctx, deploy.Request{ForPerson: forPerson, ProjectID: j.ProjectID, Env: env, JobID: j.ID, Commit: j.HeadCommit, ActorID: actorID})
 }
 
 // Gone tells why a deployment runs no more, or "" when it does.

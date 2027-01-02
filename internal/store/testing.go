@@ -75,12 +75,13 @@ func (s *Store) TestingJobs(ctx context.Context, projectID int64) ([]Job, error)
 // stage and not yet tested. A job that waits for a person over a problem
 // (the QA agent gave up, say) holds it no more: nobody may come for hours,
 // and they deploy again when they do. One that asked a person to test does.
-// 0 if none does.
+// On a QA Runner a change kept for a person (ForPerson) has a place of its
+// own and holds nothing. 0 if none does.
 func (s *Store) QAHolder(ctx context.Context, projectID int64, env string) (int64, error) {
 	var id int64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT j.id FROM deployments d JOIN jobs j ON j.id = d.job_id
-		WHERE d.id = (SELECT MAX(id) FROM deployments WHERE project_id = ? AND env = ?)
+		WHERE d.id = (SELECT MAX(id) FROM deployments WHERE project_id = ? AND env = ? AND for_person = 0)
 		  AND d.status != 'failed' AND j.stage = 'qa' AND j.status IN ('queued', 'running', 'waiting')
 		  AND NOT (j.status = 'waiting' AND j.asks = 0)
 		  AND d.ended = '' AND j.head_commit = d.commit_sha AND j.tested_head != j.head_commit`, projectID, env).Scan(&id)
@@ -110,7 +111,7 @@ func (s *Store) QAItemHolder(ctx context.Context, projectID int64, env string) (
 	var id int64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT r.work_item_id FROM deployments d JOIN work_item_runs r ON r.id = d.work_run_id
-		WHERE d.id = (SELECT MAX(id) FROM deployments WHERE project_id = ? AND env = ?)
+		WHERE d.id = (SELECT MAX(id) FROM deployments WHERE project_id = ? AND env = ? AND for_person = 0)
 		  AND d.status != 'failed' AND d.ended = '' AND r.status = 'active'
 		  AND r.external_ref NOT LIKE 'untested:%'`, projectID, env).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -129,10 +130,10 @@ func (s *Store) ReplacedBy(ctx context.Context, d Deployment) (int64, error) {
 }
 
 // TestDeployments counts how often what d deployed was deployed for the
-// same job or work item run.
+// same job or work item run, to be tested.
 func (s *Store) TestDeployments(ctx context.Context, d Deployment) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM deployments WHERE project_id = ? AND env = ? AND commit_sha = ?
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM deployments WHERE project_id = ? AND env = ? AND commit_sha = ? AND for_person = 0
 		AND COALESCE(job_id, 0) = ? AND COALESCE(work_run_id, 0) = ?`, d.ProjectID, d.Env, d.Commit, d.JobID, d.WorkRunID).Scan(&n)
 	return n, err
 }
